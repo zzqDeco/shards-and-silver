@@ -17,9 +17,18 @@ using namespace JPH;
 namespace {
 struct Contacts final: ContactListener {
     float peak=0;
+#ifdef SHARDS_PROBES
+    uint64_t contacts[64]{};
+#endif
     void OnContactAdded(const Body& a,const Body& b,const ContactManifold& m,ContactSettings&) override {
         const float speed=std::abs((a.GetLinearVelocity()-b.GetLinearVelocity()).Dot(m.mWorldSpaceNormal));
         peak=std::max(peak,speed);
+#ifdef SHARDS_PROBES
+        if(speed>0.22f) {
+            contacts[a.GetUserData()]|=uint64_t(1)<<b.GetUserData();
+            contacts[b.GetUserData()]|=uint64_t(1)<<a.GetUserData();
+        }
+#endif
     }
 };
 struct World {
@@ -67,6 +76,9 @@ void physics_clear() {
     for(int i=0;i<world->count;i++) body_drop(i);
     world->count=0;
     world->contacts.peak=0;
+#ifdef SHARDS_PROBES
+    for(auto &mask:world->contacts.contacts)mask=0;
+#endif
 }
 void physics_close() {
     physics_clear();
@@ -91,6 +103,7 @@ int body_add(int type,float x,float y,float z,float sx,float sy,float sz,float y
     }
     int i=world->count++;
     if(i>=64) std::abort();
+    settings.mUserData=uint64_t(i);
     world->ids[i]=world->sys.GetBodyInterface().CreateAndAddBody(settings,dynamic?EActivation::Activate:EActivation::DontActivate);
     if(world->ids[i].IsInvalid()) std::abort();
     return i;
@@ -113,3 +126,7 @@ int physics_step() {
     return int(world->sys.GetNumActiveBodies(EBodyType::RigidBody));
 }
 float impact(){float p=world->contacts.peak;world->contacts.peak=0;return p;}
+
+#ifdef SHARDS_PROBES
+extern "C" uint64_t body_contacts(int id){return world->contacts.contacts[id];}
+#endif

@@ -75,3 +75,52 @@ pub fn testMatch() c_int {
     _ = printf("PASS restart, tie, out, empty table, tower displacement %0.3f\n", @as(f64, @sqrt(d.dot(delta, delta))));
     return 0;
 }
+
+extern fn body_contacts(id: c_int) u64;
+pub fn stress() c_int {
+    var g = r.Game{};
+    var f: d.Frame = undefined;
+    d.out = &f;
+    var chain = false;
+    var bounced = false;
+    var knocked = false;
+    var maxSteps: usize = 0;
+    for (0..90) |index| {
+        g.round = (index / 15) % 3;
+        g.table = (index / 45) % 2;
+        g.layout();
+        g.player = 0;
+        g.enter(.aim);
+        const origin = g.bodies[0].pos();
+        const target = g.bodies[if (index % 2 == 0) @as(usize, 10) else 16].pos();
+        const offset = (d.rand(index * 17) - 0.5) * 1.9;
+        const direction = d.norm((target - origin + d.v(offset, 0, 0)) * d.v(1, 0, 1));
+        const before = [3]d.V{ g.bodies[3].pos(), g.bodies[4].pos(), g.bodies[5].pos() };
+        g.fire(direction * d.s(7.3 + 3.2 * d.rand(index + 14)));
+        var n: usize = 0;
+        while (n < 1440 and g.phase == .rolling) : (n += 1) {
+            g.time += 1.0 / 120.0;
+            g.move(1.0 / 120.0);
+        }
+        if (g.phase == .rolling) {
+            _ = printf("not asleep index=%d\n", @as(c_int, @intCast(index)));
+            return 16;
+        }
+        maxSteps = @max(n, maxSteps);
+        for (0..3) |i| {
+            const coin = g.bodies[i + 3];
+            const mask = body_contacts(coin.id);
+            const delta = coin.pos() - before[i];
+            // Table is id 0, crests 1..3, coins 4..6, mugs 7..8, shards
+            // 9..10, blocks 11..22. Exclude direct hits by other moving pieces.
+            if (mask >> 11 != 0 and (mask & 0x1fe) == 0 and d.dot(delta, delta) > 0.0025) chain = true;
+        }
+        if ((body_contacts(1) & 0x600) != 0) bounced = true;
+        for (g.bodies[10..22]) |b| if (@abs(b.pose.qx) + @abs(b.pose.qz) > 0.4) {
+            knocked = true;
+        };
+    }
+    _ = printf("90 shots: settled, slowest=%d steps, tilted block=%d indirect coin=%d shard contact=%d\n", @as(c_int, @intCast(maxSteps)), @as(c_int, @intFromBool(knocked)), @as(c_int, @intFromBool(chain)), @as(c_int, @intFromBool(bounced)));
+    if (!knocked or !chain or !bounced) return 17;
+    return 0;
+}
