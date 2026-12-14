@@ -1,0 +1,66 @@
+name: Shards
+options:
+  minimumXcodeGenVersion: 2.40.0
+  deploymentTarget:
+    iOS: '17.0'
+  createIntermediateGroups: true
+settings:
+  base:
+    CLANG_CXX_LANGUAGE_STANDARD: c++17
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+    ENABLE_BITCODE: NO
+    CLANG_ENABLE_OBJC_ARC: YES
+    GCC_ENABLE_CPP_RTTI: NO
+    TARGETED_DEVICE_FAMILY: 1
+    ARCHS: arm64
+    SUPPORTED_PLATFORMS: iphoneos iphonesimulator
+    CODE_SIGN_STYLE: Automatic
+    SUPPORTS_MACCATALYST: NO
+targets:
+  Shards:
+    type: application
+    platform: iOS
+    sources:
+      - path: src
+        excludes: ["*.zig", "*.inl"]
+      - path: ios
+        excludes: ["*.xcconfig", "Info.plist"]
+    configFiles:
+      Debug: ios/Signing.xcconfig
+      Release: ios/Signing.xcconfig
+    preBuildScripts:
+      - name: Build Zig, Vulkan shaders, SDL and Jolt
+        script: |
+          "$SRCROOT/scripts/ios-prebuild.sh"
+        basedOnDependencyAnalysis: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: games.emberhall.shardsandsilver.demo
+        PRODUCT_NAME: Shards
+        INFOPLIST_FILE: ios/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        MARKETING_VERSION: 0.1.0
+        CURRENT_PROJECT_VERSION: 1
+        HEADER_SEARCH_PATHS:
+          - $(SRCROOT)/.deps
+          - $(SRCROOT)/.deps/MoltenVK/MoltenVK/include
+          - $(SRCROOT)/.deps/JoltPhysics-5.7.0
+          - $(SRCROOT)/build/$(PLATFORM_NAME)
+          - $(SRCROOT)/build/$(PLATFORM_NAME)/sdl/include/SDL2
+          - $(SRCROOT)/.deps/SDL2-2.32.10/include
+        GCC_PREPROCESSOR_DEFINITIONS: $(inherited) NDEBUG JPH_OBJECT_LAYER_BITS=16 JPH_OBJECT_STREAM JPH_USE_CPU_COMPUTE
+        OTHER_LDFLAGS: >-
+          $(inherited) -Wl,-exported_symbol,_vkGetInstanceProcAddr
+          "$(SRCROOT)/build/$(PLATFORM_NAME)/game.o"
+          "$(SRCROOT)/build/$(PLATFORM_NAME)/jolt/libJolt.a"
+          "$(SRCROOT)/build/$(PLATFORM_NAME)/sdl/libSDL2main.a"
+          "$(SRCROOT)/build/$(PLATFORM_NAME)/sdl/libSDL2.a"
+          "$(SRCROOT)/build/$(PLATFORM_NAME)/libMoltenVK.a"
+          -framework UIKit -framework Foundation -framework CoreGraphics -framework CoreText
+          -framework QuartzCore -framework CoreAudio -framework CoreVideo -framework AudioToolbox
+          -framework AVFoundation -framework GameController -framework Metal -framework IOSurface
+          -framework CoreMedia -framework VideoToolbox -framework MetalKit -lz -lc++
+    scheme:
+      gatherCoverageData: false
+      run:
+        config: Release
