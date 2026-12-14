@@ -1,0 +1,269 @@
+// Immediate triangle batches shared by the two Apple targets. Y up, +Z faces the player.
+pub const V = @Vector(3, f32);
+pub const pi: f32 = 3.14159265;
+pub const tau = 2 * pi;
+pub const zero: V = .{ 0, 0, 0 };
+pub const X: V = .{ 1, 0, 0 };
+pub const Y: V = .{ 0, 1, 0 };
+pub const Z: V = .{ 0, 0, 1 };
+pub const Vertex = extern struct { p: [3]f32, n: [3]f32, rgba: u32, kind: f32 };
+pub const Camera = extern struct { eye: [4]f32, right: [4]f32, up: [4]f32, front: [4]f32, key: [4]f32, fill: [4]f32 };
+pub const Frame = extern struct {
+    vertices: [*]Vertex,
+    count: u32,
+    split: u32,
+    camera: Camera,
+    quit: c_int,
+    state: c_int,
+    round: c_int,
+    player: c_int,
+    shots: c_int,
+    capture: c_int,
+};
+pub const Input = extern struct {
+    dt: f32,
+    x: f32,
+    y: f32,
+    keys: u32,
+    down: c_int,
+    pressed: c_int,
+    released: c_int,
+    cancel: c_int,
+    autoplay: c_int,
+};
+pub const Point = struct { x: f32, y: f32 };
+pub const Pose = extern struct {
+    x: f32,
+    y: f32,
+    z: f32,
+    qx: f32,
+    qy: f32,
+    qz: f32,
+    qw: f32,
+    speed: f32,
+    pub fn pos(p: Pose) V {
+        return v(p.x, p.y, p.z);
+    }
+};
+pub fn fl(i: anytype) f32 {
+    return @floatFromInt(i);
+}
+pub fn v(x: f32, y: f32, z: f32) V {
+    return .{ x, y, z };
+}
+pub fn s(f: f32) V {
+    return @splat(f);
+}
+pub fn dot(a: V, b: V) f32 {
+    return @reduce(.Add, a * b);
+}
+pub fn norm(a: V) V {
+    return a / s(@max(0.00001, @sqrt(dot(a, a))));
+}
+pub fn cross(a: V, b: V) V {
+    return v(a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]);
+}
+pub fn clamp(t: f32) f32 {
+    return @min(1, @max(0, t));
+}
+pub fn ease(t: f32) f32 {
+    const f = clamp(t);
+    return f * f * (3 - 2 * f);
+}
+pub fn mix(a: V, b: V, t: f32) V {
+    return a + (b - a) * s(t);
+}
+pub fn rand(k: usize) f32 {
+    var u: u32 = @truncate(k +% 21);
+    u = (u ^ (u >> 16)) *% 0x7feb352d;
+    u = (u ^ (u >> 15)) *% 0x846ca68b;
+    return fl((u ^ (u >> 16)) & 65535) / 65536;
+}
+pub const T = struct {
+    p: V = zero,
+    x: V = X,
+    y: V = Y,
+    z: V = Z,
+    pub fn dir(t: T, b: V) V {
+        return t.x * s(b[0]) + t.y * s(b[1]) + t.z * s(b[2]);
+    }
+    pub fn at(t: T, b: V) V {
+        return t.p + t.dir(b);
+    }
+    pub fn move(t: T, a: f32, b: f32, c: f32) T {
+        var r = t;
+        r.p = t.at(v(a, b, c));
+        return r;
+    }
+    pub fn scale(t: T, k: f32) T {
+        var r = t;
+        r.x *= s(k);
+        r.y *= s(k);
+        r.z *= s(k);
+        return r;
+    }
+    pub fn yaw(t: T, k: f32) T {
+        var r = t;
+        r.x = t.dir(v(@cos(k), 0, -@sin(k)));
+        r.z = t.dir(v(@sin(k), 0, @cos(k)));
+        return r;
+    }
+    pub fn pitch(t: T, k: f32) T {
+        var r = t;
+        r.y = t.dir(v(0, @cos(k), @sin(k)));
+        r.z = t.dir(v(0, -@sin(k), @cos(k)));
+        return r;
+    }
+    pub fn roll(t: T, k: f32) T {
+        var r = t;
+        r.x = t.dir(v(@cos(k), @sin(k), 0));
+        r.y = t.dir(v(-@sin(k), @cos(k), 0));
+        return r;
+    }
+};
+pub fn tr(x: f32, y: f32, z: f32) T {
+    return .{ .p = v(x, y, z) };
+}
+fn rotate(p: Pose, a: V) V {
+    const q = v(p.qx, p.qy, p.qz);
+    const u = cross(q, a) * s(2);
+    return a + u * s(p.qw) + cross(q, u);
+}
+pub fn rigid(p: Pose) T {
+    return .{ .p = p.pos(), .x = rotate(p, X), .y = rotate(p, Y), .z = rotate(p, Z) };
+}
+pub var out: *Frame = undefined;
+var eye: V = zero;
+var right: V = X;
+var up: V = Y;
+var front: V = Z;
+var focal: f32 = 1;
+fn four(p: V, w: f32) [4]f32 {
+    return .{ p[0], p[1], p[2], w };
+}
+pub fn camera(frame: *Frame, from: V, target: V, zoom: f32, time: f32, bar: f32, shade: f32, shift: f32) void {
+    out = frame;
+    out.count = 0;
+    eye = from;
+    front = norm(target - from);
+    right = norm(cross(front, Y));
+    up = cross(right, front);
+    focal = zoom;
+    out.camera = .{ .eye = four(eye, time), .right = four(right, zoom), .up = four(up, shade), .front = four(front, 23 - 13 * bar), .key = four(mix(v(shift - 3.75, 2.7, 1.05), v(0.15, 1.42, -9.1), bar), 2.25), .fill = four(mix(v(shift + 4.05, 2.2, -1.75), v(3.8, 2.41, -10.75), bar), 1.72) };
+}
+pub fn project(p: V) Point {
+    const delta = p - eye;
+    const k = focal * 360 / @max(0.01, dot(front, delta));
+    return .{ .x = 640 + dot(delta, right) * k, .y = 360 - dot(delta, up) * k };
+}
+pub fn packedColor(c: u32, alpha: u32) u32 {
+    return ((c & 255) << 16) | (c & 0xff00) | ((c >> 16) & 255) | (alpha << 24);
+}
+pub const Mat = enum(u8) { flat, wood, metal, lit, ink, beam, stone };
+fn put(p: V, n: V, c: u32, k: f32) void {
+    if (out.count >= 1200000) @panic("geometry capacity");
+    out.vertices[out.count] = .{ .p = p, .n = n, .rgba = c, .kind = k };
+    out.count += 1;
+}
+fn quadN(a: V, b: V, c: V, d: V, n: V, color: u32, mat: Mat, alpha: u32) void {
+    const col = packedColor(color, alpha);
+    const k = fl(@backingInt(mat));
+    put(a, n, col, k);
+    put(b, n, col, k);
+    put(c, n, col, k);
+    put(a, n, col, k);
+    put(c, n, col, k);
+    put(d, n, col, k);
+}
+pub fn quad(a: V, b: V, c: V, d: V, color: u32, mat: Mat) void {
+    quadN(a, b, c, d, norm(cross(b - a, d - a)), color, mat, 255);
+}
+pub fn box(t: T, w: f32, h: f32, l: f32, c: u32, m: Mat) void {
+    const a = t.x * s(w * 0.5);
+    const b = t.y * s(h * 0.5);
+    const d = t.z * s(l * 0.5);
+    const p = t.p;
+    if (dot(p - eye, front) < -1.8 - @max(w, h, l)) return;
+    const tx = norm(t.x);
+    const ty = norm(t.y);
+    const tz = norm(t.z);
+    const q = eye - p;
+    if (dot(tx, q) > 0) quadN(p + a - b + d, p + a - b - d, p + a + b - d, p + a + b + d, tx, c, m, 255) else quadN(p - a - b - d, p - a - b + d, p - a + b + d, p - a + b - d, -tx, c, m, 255);
+    if (dot(ty, q) > 0) quadN(p - a + b + d, p + a + b + d, p + a + b - d, p - a + b - d, ty, c, m, 255) else quadN(p - a - b - d, p + a - b - d, p + a - b + d, p - a - b + d, -ty, c, m, 255);
+    if (dot(tz, q) > 0) quadN(p - a - b + d, p + a - b + d, p + a + b + d, p - a + b + d, tz, c, m, 255) else quadN(p + a - b - d, p - a - b - d, p - a + b - d, p + a + b - d, -tz, c, m, 255);
+}
+pub fn rect(t: T, x: f32, y: f32, z: f32, w: f32, h: f32, l: f32, c: u32, m: Mat) void {
+    box(t.move(x, y, z), w, h, l, c, m);
+}
+pub fn circle(angle: f32) V {
+    return v(@cos(angle), 0, @sin(angle));
+}
+pub fn tube(t: T, rb: f32, rt: f32, h: f32, steps: usize, c: u32, m: Mat) void {
+    const b = t.p - t.y * s(h * 0.5);
+    const top = t.p + t.y * s(h * 0.5);
+    var a = t.x;
+    const yn = norm(t.y);
+    const above = dot(eye - t.p, yn) > 0;
+    const col = packedColor(c, 255);
+    const k = fl(@backingInt(m));
+    for (0..steps) |i| {
+        const d = t.dir(circle(tau * fl(i + 1) / fl(steps)));
+        const normal = norm((a + d) * s(h * 0.5) + t.y * s(rb - rt));
+        if (dot(eye - t.p, normal) > 0) quadN(b + a * s(rb), b + d * s(rb), top + d * s(rt), top + a * s(rt), normal, c, m, 255);
+        const center = if (above) top else b;
+        const radius = s(if (above) rt else rb);
+        const n = if (above) yn else -yn;
+        put(center, n, col, k);
+        put(center + a * radius, n, col, k);
+        put(center + d * radius, n, col, k);
+        a = d;
+    }
+}
+pub fn cyl(t: T, r: f32, h: f32, steps: usize, c: u32, m: Mat) void {
+    tube(t, r, r, h, steps, c, m);
+}
+pub fn arc(t: T, r: f32, width: f32, steps: usize, c: u32, m: Mat, alpha: u32, skip: usize) void {
+    var a = t.x;
+    for (0..steps) |i| {
+        const b = t.dir(circle(tau * fl(i + 1) / fl(steps)));
+        if (skip == 0 or i % skip != 0) quadN(t.p + a * s(r), t.p + b * s(r), t.p + b * s(r - width), t.p + a * s(r - width), norm(t.y), c, m, alpha);
+        a = b;
+    }
+}
+pub fn shadow(t: T, rx: f32, rz: f32, alpha: u32) void {
+    var a = t.x * s(rx);
+    for (0..16) |i| {
+        const b = t.dir(circle(tau * fl(i + 1) / 16) * v(rx, 0, rz));
+        const col = packedColor(0x190d20, alpha);
+        put(t.p, Y, col, 4);
+        put(t.p + a, Y, col, 4);
+        put(t.p + b, Y, col, 4);
+        a = b;
+    }
+}
+pub fn plane(x: f32, y: f32, w: f32, h: f32, c: u32, alpha: u32, k: f32) void {
+    const col = packedColor(c, alpha);
+    const a = v(x, y, 0);
+    const b = v(x + w, y, 0);
+    const e = v(x + w, y + h, 0);
+    const d = v(x, y + h, 0);
+    put(a, zero, col, k);
+    put(b, X, col, k);
+    put(e, X + Y, col, k);
+    put(a, zero, col, k);
+    put(e, X + Y, col, k);
+    put(d, Y, col, k);
+}
+pub fn ui() void {
+    out.split = out.count;
+    plane(0, 0, 1280, 720, 0xffffff, 255, -1);
+}
+pub fn fill(x: f32, y: f32, w: f32, h: f32, c: u32, alpha: u32) void {
+    plane(x, y, w, h, c, alpha, 0);
+}
+pub fn line(x: f32, y: f32, x2: f32, y2: f32, width: f32, c: u32, alpha: u32) void {
+    const a = v(x, y, 0);
+    const b = v(x2, y2, 0);
+    const d = norm(v(y - y2, x2 - x, 0)) * s(width * 0.5);
+    quadN(a - d, b - d, b + d, a + d, zero, c, .flat, alpha);
+}
