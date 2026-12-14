@@ -11,7 +11,7 @@ extern fn body_launch(c_int, f32, f32) void;
 extern fn physics_step() c_int;
 extern fn impact() f32;
 pub extern fn sound(c_int, f32) void;
-extern fn sound_mute(c_int) void;
+pub extern fn sound_mute(c_int) void;
 extern fn printf([*:0]const u8, ...) c_int;
 pub const State = enum(c_int) { welcome, choose, walk, arrive, aim, rolling, settle, finish };
 pub const Kind = enum { crest, coin, cup, log, shard };
@@ -33,6 +33,7 @@ pub const radius = 0.405;
 pub const halfW = 5.7;
 pub const halfL = 3.62;
 pub const Game = struct {
+    role: u8 = 0, // 0 local, 1 table host, 2 remote guest
     phase: State = .welcome,
     time: f32 = 0,
     clock: f32 = 0,
@@ -63,6 +64,12 @@ pub const Game = struct {
     seed: usize = 0,
     totalShots: usize = 0,
     deals: usize = 0,
+    pub fn pull(g: *Game, input: d.Input) void {
+        const drag = v(g.start.x - input.x, 0, (g.start.y - input.y) * 1.18);
+        const length = @sqrt(d.dot(drag, drag));
+        g.aim = d.norm(drag);
+        g.power = d.clamp((length - 8) / 166);
+    }
     pub fn enter(g: *Game, state: State) void {
         g.phase = state;
         g.time = 0;
@@ -122,7 +129,7 @@ pub const Game = struct {
         const muted = g.muted;
         const time = g.clock;
         const seed = g.seed;
-        g.* = .{ .clock = time, .table = table, .muted = muted, .seed = seed };
+        g.* = .{ .clock = time, .role = g.role, .table = table, .muted = muted, .seed = seed };
         g.layout();
         g.enter(.walk);
     }
@@ -345,6 +352,7 @@ pub fn update(g: *Game, input: d.Input) void {
             }
         },
         .aim => {
+            if (g.player == 1 and g.role == 1) return;
             if (g.player != 0) {
                 const velocity = g.opponent();
                 g.aim = d.norm(velocity);
@@ -361,10 +369,7 @@ pub fn update(g: *Game, input: d.Input) void {
                     g.drag = true;
                 }
                 if (g.drag) {
-                    const drag = v(g.start.x - input.x, 0, (g.start.y - input.y) * 1.18);
-                    const length = @sqrt(d.dot(drag, drag));
-                    g.aim = d.norm(drag);
-                    g.power = d.clamp((length - 8) / 166);
+                    g.pull(input);
                     if (input.released != 0) {
                         if (g.power > 0.035) g.fire(g.aim * s(0.7 + 9.8 * g.power));
                         g.drag = false;

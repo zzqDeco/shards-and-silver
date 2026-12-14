@@ -12,7 +12,10 @@
 #if __APPLE__
 #include <TargetConditionals.h>
 #endif
+extern "C" void net_test_loopback();
+extern "C" void net_close();
 namespace {
+int lanTest=0;
 bool tour=false,asTouch=false,windowed=false;
 int w,h;
 float scale,left,top;
@@ -41,7 +44,7 @@ void push(float x,float y,int state){
 }
 void click(float x,float y){push(x,y,1);push(x,y,2);}
 struct Tour {
-    int age=0,previous=-1,frames=0;
+    int age=0,previous=-1,frames=0,joined=0;
     bool replay=false,returning=false;
     std::string dir;
     Tour(){
@@ -61,21 +64,38 @@ struct Tour {
         switch(f.state){
             case 0: if(returning)return true;
                     if(age==10)click(346,488); break;
-            case 1: if(age==16)click(882,391);break;
+            case 1:
+                if(lanTest && f.capture==6)throw std::runtime_error("LAN tour failed");
+                if(lanTest==1){
+                    if(age==4)click(461,606);
+                    if(f.capture==4 && ++joined==6)click(882,391);
+                }else if(lanTest==2){
+                    if(age==4)click(819,606);
+                    if(age>=7&&age<17){
+                        const int sequence[]={10,10,0,0,1,2,3,4,5,11};
+                        int i=sequence[age-7];
+                        click(476+(i%3)*164,320+(i/3)*74);
+                    }
+                }else if(age==16)click(882,391);
+                break;
             case 2: break;
             case 3: if(replay && age==6){click(76,54);returning=true;}break;
-            case 4: if(f.player==0){
+            case 4: if(f.player==(lanTest==2?1:0)){
                         if(age==3)push(660,370,1);
                         if(age>=4&&age<13)push(660+(f.shots%4-1)*5*(age-3),370+11*(age-3),0);
                         if(age==13)push(660+(f.shots%4-1)*43,478,2);
                     }break;
             case 6: if(age==21)click(640,541);break;
-            case 7: if(age==17){click(640,520);replay=true;}break;
+            case 7: if(lanTest!=0 && age==11)return true; if(age==17){click(640,520);replay=true;}break;
         }
         return false;
     }
     std::string capture(const Frame &f){
         if(!tour||previous!=f.state)return "";
+        if(lanTest){
+            if(f.state==7 && age==5)return dir+(lanTest==1?"lan-host.ppm":"lan-guest.ppm");
+            return "";
+        }
         const char *name=nullptr;
         if(f.state==0&&age==5)name="01-tavern";
         if(f.state==1&&age==14)name="02-tables";
@@ -95,11 +115,14 @@ int main(int argc,char **argv) {
     setbuf(stdout,nullptr);
     bool silent=false;
     for(int i=1;i<argc;i++){
+        if(!strcmp(argv[i],"--lan-host-test"))lanTest=1;
+        if(!strcmp(argv[i],"--lan-guest-test"))lanTest=2;
         if(!strcmp(argv[i],"--tour"))tour=true;
         if(!strcmp(argv[i],"--touch"))asTouch=true;
         if(!strcmp(argv[i],"--window"))windowed=true;
         if(!strcmp(argv[i],"--silent"))silent=true;
     }
+    if(lanTest){tour=true;net_test_loopback();}
 #ifdef KOSMIC
     auto base=SDL_GetBasePath();
     if(!base)return 3;
@@ -134,7 +157,9 @@ int main(int argc,char **argv) {
     int old=-1;
     while(!quit && !frame.quit) {
         input.pressed=input.released=input.cancel=input.keys=0;
-        if(runner.step(frame)){printf("tour complete frames=%d replay=1 returned=1\n",runner.frames);
+        if(runner.step(frame)){
+            if(lanTest){printf("LAN tour complete frames=%d\n",runner.frames);break;}
+            printf("tour complete frames=%d replay=1 returned=1\n",runner.frames);
 #if TARGET_OS_IPHONE
             auto result=fopen((runner.dir+"verified.txt").c_str(),"w");
             if(result){fprintf(result,"Vulkan frames=%d complete=1 replay=1 returned=1 touch-events=%d\n",runner.frames-1,asTouch);fclose(result);}
@@ -202,6 +227,6 @@ int main(int argc,char **argv) {
         if(snap)path="captures/snapshot.ppm";
         vk_frame(frame,path.empty()?nullptr:path.c_str());
     }
-    sound_close();physics_close();vk_stop();SDL_DestroyWindow(win);SDL_Quit();
+    net_close();sound_close();physics_close();vk_stop();SDL_DestroyWindow(win);SDL_Quit();
     return 0;
 }

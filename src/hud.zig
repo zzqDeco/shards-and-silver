@@ -1,3 +1,4 @@
+const lan = @import("online.zig");
 const d = @import("draw.zig");
 const r = @import("rules.zig");
 const m = @import("models.zig");
@@ -47,6 +48,10 @@ fn typeShadow(x: f32, y: f32, size: f32, c: u32, str: []const u8) void {
     text(x, y, size, c, str);
 }
 fn num(x: f32, y: f32, size: f32, c: u32, n: usize) void {
+    if (n == 100) {
+        text(x, y, size, c, "100");
+        return;
+    }
     const buf = [_]u8{ @intCast(48 + n / 10), @intCast(48 + n % 10) };
     text(x, y, size, c, if (n > 9) &buf else buf[1..]);
 }
@@ -81,7 +86,7 @@ fn ornament(x: f32, y: f32, w: f32, c: u32) void {
         diamond(x + side * w / 2, y, 1, c);
     }
 }
-fn button(input: d.Input, x: f32, y: f32, w: f32, label: []const u8) void {
+fn button(input: d.Input, x: f32, y: f32, w: f32, title: []const u8) void {
     const hot = r.inside(input, x, y, w, 70);
     const cy = if (hot and input.down != 0) y + 3 else y;
     cut(x, cy + 6, w + 8, 76, ink, 252);
@@ -95,7 +100,7 @@ fn button(input: d.Input, x: f32, y: f32, w: f32, label: []const u8) void {
         diamond(x + side * (w / 2 - 29), cy, 2.45, 0x77351d);
         diamond(x + side * (w / 2 - 29), cy, 1.1, 0xffdf87);
     }
-    text(x, cy - 1, 29, 0x381c1c, label);
+    text(x, cy - 1, 29, 0x381c1c, title);
 }
 fn icon(x: f32, y: f32, id: usize, size: f32, c: u32) void {
     for (m.emblems[id], 0..) |bits, row| for (0..11) |col| {
@@ -174,7 +179,7 @@ fn welcome(g: *const r.Game, in: d.Input) void {
 fn choose(in: d.Input) void {
     fill(0, 0, 1280, 720, ink, 134);
     typeShadow(640, 140, 43, paper, "挑一张酒桌");
-    typeShadow(640, 201, 22, honey, "三轮争银   /   你和两名电脑骑士");
+    typeShadow(640, 201, 22, honey, if (lan.mode == .host) "好友已入座   /   选择一张长桌开局" else "三轮争银   /   你和两名电脑骑士");
     for (0..2) |i| {
         const x = 398 + 484 * fl(i);
         const hot = r.inside(in, x, 391, 418, 254);
@@ -189,7 +194,53 @@ fn choose(in: d.Input) void {
         text(x, 447, 29, honey, if (i == 0) "赤隼长桌" else "苍鹿长桌");
         text(x, 487, 18, faded, if (i == 0) "深色橡木   /   西厅" else "暖色橡木   /   炉边");
     }
-    typeShadow(640, 608, 23, paper, "轻点桌面入座");
+    if (lan.mode == .solo) {
+        panel(461, 606, 308, 63, bronze);
+        panel(819, 606, 308, 63, bronze);
+        text(461, 605, 23, paper, "局域网开桌");
+        text(819, 605, 23, paper, "加入好友");
+    } else typeShadow(640, 608, 23, honey, "两位真人  ·  一名电脑骑士");
+}
+fn lobby() void {
+    panel(640, 360, 688, 582, brass);
+    if (lan.mode == .entering) {
+        text(640, 141, 32, honey, "输入好友的九位桌号");
+        for (lan.digits, 0..) |ch, i| {
+            const x = 456 + fl(i) * 46;
+            fill(x - 17, 245, 34, 2, bronze, 255);
+            text(x, 212, 33, paper, &.{ch});
+        }
+        for (0..12) |i| {
+            const x = 476 + fl(i % 3) * 164;
+            const y = 320 + fl(i / 3) * 74;
+            panel(x, y, 148, 61, if (i == 11) honey else bronze);
+            if (i == 9 or i == 11) text(x, y, 22, honey, if (i == 9) "删去" else "加入") else num(x, y, 27, paper, if (i == 10) 0 else i + 1);
+        }
+        text(640, 604, 19, faded, "两台设备请连接同一无线网络");
+        return;
+    }
+    ornament(640, 173, 341, bronze);
+    text(640, 245, 33, honey, switch (lan.mode) {
+        .waiting => "等待好友入座",
+        .joining => "正在连接酒桌",
+        .guest => "已连接，等待房主选桌",
+        else => "未能连接酒桌",
+    });
+    if (lan.mode == .waiting) {
+        text(640, 335, 24, faded, "让好友在加入界面输入桌号");
+        text(640, 411, 45, paper, &lan.digits);
+        text(640, 514, 21, faded, "同一无线网络  /  房主执苍鹿，好友执赤隼");
+    } else if (lan.mode == .failed) {
+        text(640, 359, 22, paper, "请确认同一网段、桌号和本地网络权限");
+        text(640, 495, 23, honey, "点击返回选桌");
+    } else text(640, 398, 24, paper, "你执赤隼  /  房主执苍鹿  /  暮鸦由电脑出手");
+}
+fn label(g: *const r.Game, id: usize) []const u8 {
+    return switch (id) {
+        0 => if (g.role == 2) "苍鹿  房主" else "苍鹿  /  你",
+        1 => if (g.role == 2) "赤隼  /  你" else if (g.role == 1) "赤隼  好友" else "赤隼  电脑",
+        else => "暮鸦  电脑",
+    };
 }
 fn scoreBar(g: *const r.Game) void {
     panel(241, 54, 189, 54, bronze);
@@ -200,7 +251,7 @@ fn scoreBar(g: *const r.Game) void {
         const active = g.player == id and g.bodies[id].alive;
         panel(x, 54, 231, 68, if (active) c else 0x78503b);
         icon(x - 86, 53, id, 3, if (g.bodies[id].alive) c else 0x837575);
-        text(x - 16, 43, 20, if (active) paper else faded, ([3][]const u8{ "苍鹿  /  你", "赤隼  电脑", "暮鸦  电脑" })[id]);
+        text(x - 9, 43, 20, if (active) paper else faded, label(g, id));
         num(x + 81, 53, 33, honey, g.scores[id]);
         if (g.bodies[id].alive) {
             for (0..3) |j| diamond(x - 45 + fl(j) * 26, 69, 2, if (j + g.shots[id] < 3) c else 0x5e4847);
@@ -248,7 +299,7 @@ fn markers(g: *const r.Game) void {
             if (k > len - 8) break;
             fill(pos.x + x * k - 2, pos.y + y * k - 2, 5, 5, paper, 222);
         }
-    } else if (g.player == 0) {
+    } else if (g.player == @as(usize, @intFromBool(g.role == 2))) {
         const y = pos.y - 58 + 3 * @sin(g.clock * 4);
         for (r.sides) |side| line(pos.x, y, pos.x + side * 10, y - 11, 5, 0x69ffe2, 255);
     }
@@ -263,10 +314,10 @@ fn battle(g: *const r.Game) void {
             const color: u32 = if (i < 11) @as(u32, 0x4ceac3) else if (i < 15) honey else 0xff7951;
             fill(528 + fl(i) * 15, 642, 12, 19, if (fl(i) < g.power * 18) color else 0x564248, 255);
         }
-        num(837, 650, 22, honey, @intFromFloat(g.power * 99.9));
+        num(837, 650, 22, honey, @intFromFloat(@round(g.power * 100)));
         if (g.power > 0.04) typeShadow(640, 596, 19, paper, "松手弹射    /    拖回起点取消");
     } else {
-        const note = if (g.drop > 0) (if (g.lost < 3) "家徽出界，本轮退场" else "银币落地，本轮作废") else if (g.phase == .rolling) "等待桌面停稳" else if (g.player != 0) "电脑骑士正在瞄准" else "按住向后拖动，松手弹射";
+        const note = if (g.drop > 0) (if (g.lost < 3) "家徽出界，本轮退场" else "银币落地，本轮作废") else if (g.phase == .rolling) "等待桌面停稳" else if (g.player == @as(usize, @intFromBool(g.role == 2))) "按住向后拖动，松手弹射" else if (g.role != 0 and g.player < 2) "等待好友弹射" else "电脑骑士正在瞄准";
         panel(640, 653, 442, 60, bronze);
         diamond(454, 652, 2.7, r.colors[g.player]);
         diamond(826, 652, 2.7, r.colors[g.player]);
@@ -298,42 +349,45 @@ fn results(g: *const r.Game, in: d.Input) void {
             text(x - 19, 468, 20, r.colors[i], r.names[i]);
             num(x + 34, 468, 24, paper, g.scores[i]);
         }
-        button(in, 640, 541, 310, if (g.round == 2) "查看总成绩" else "下一轮");
+        if (g.role == 2) text(640, 542, 23, honey, "等待房主继续") else button(in, 640, 541, 310, if (g.round == 2) "查看总成绩" else "下一轮");
     } else {
         const w = g.winner();
         text(640, 191, 38, honey, if (w < 0) "并列夺魁" else ([3][]const u8{ "苍鹿获胜", "赤隼获胜", "暮鸦获胜" })[@intCast(w)]);
         for (0..3) |i| {
             const y = 277 + fl(i) * 65;
             icon(469, y, i, 4, r.colors[i]);
-            text(608, y, 24, paper, ([3][]const u8{ "苍鹿   你", "赤隼   电脑", "暮鸦   电脑" })[i]);
+            text(608, y, 24, paper, label(g, i));
             num(778, y, 28, honey, g.scores[i]);
             text(835, y, 19, faded, "银币");
         }
-        button(in, 640, 520, 320, "再来一局");
-        text(640, 595, 21, paper, "返回酒馆");
+        if (lan.mode == .ended) text(640, 522, 22, faded, "好友已离桌，轻点返回") else if (g.role == 2) text(640, 522, 23, honey, "等待房主重开") else button(in, 640, 520, 320, "再来一局");
+        if (g.role != 2 and lan.mode != .ended) text(640, 595, 21, paper, "返回酒馆");
     }
 }
 pub fn draw(g: *const r.Game, in: d.Input) void {
     d.ui();
     switch (g.phase) {
         .welcome => welcome(g, in),
-        .choose => choose(in),
+        .choose => if (lan.mode == .solo or lan.mode == .host) choose(in) else lobby(),
         .walk, .arrive => {
             panel(640, 644, 460, 58, bronze);
-            const msg = if (g.phase == .walk) "正在入座  ·  本地匹配" else if (g.time < 1.35) "赤隼骑士加入  ·  电脑" else if (g.time < 4.17) "暮鸦骑士加入  ·  电脑" else "三位骑士已入座";
+            const msg = if (g.phase == .walk) (if (g.role == 0) "正在入座  ·  本地匹配" else "正在入座  ·  好友同桌") else if (g.time < 1.35) (if (g.role == 0) "赤隼骑士加入  ·  电脑" else "赤隼骑士加入  ·  真人") else if (g.time < 4.17) "暮鸦骑士加入  ·  电脑" else "三位骑士已入座";
             text(640, 644, 23, paper, msg);
         },
         .aim, .rolling => battle(g),
         .settle, .finish => results(g, in),
     }
-    controls(g, in);
+    if (g.phase == .choose and lan.mode != .solo and lan.mode != .host) {
+        panel(76, 54, 98, 49, bronze);
+        text(76, 53, 21, paper, "返回");
+    } else controls(g, in);
     if (g.help) {
         fill(0, 0, 1280, 720, ink, 167);
         panel(640, 360, 823, 573, brass);
         text(640, 146, 37, honey, "酒馆牌局");
         ornament(640, 194, 438, brass);
         const lines = [_][]const u8{
-            "你执苍鹿家徽，与两名电脑骑士轮流出手。",
+            if (g.role == 0) "你执苍鹿家徽，与两名电脑骑士轮流出手。" else "房主执苍鹿，好友执赤隼，电脑执暮鸦。",
             "按住任意空处向后拖，松手反向弹射。拖回起点取消。",
             "共三轮，轮换先手。每人每轮三弹，从上次落点继续。",
             "断剑固定可反弹。酒杯、木堆和银币都能撞动。",

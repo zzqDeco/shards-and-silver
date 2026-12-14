@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		1A299E1A245BC1975C76796C /* font.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 82C111E5A883D1E0C85822E7 /* font.cpp */; };
 		431B4A3682CB93BEA345604B /* physics.cpp in Sources */ = {isa = PBXBuildFile; fileRef = D33DB17C7ACF520172F9AB88 /* physics.cpp */; };
+		879E9906C09FAAAB5D5E240C /* lan.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 50C0196DE8CFE4E7E69B53CE /* lan.cpp */; };
 		8FAF44B353284F3F5F894ADD /* main.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 7C441A4D675CFA05131B6D46 /* main.cpp */; };
 		C9484E45E8F019CEF750F201 /* vk.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 52FAA4FC4A200A3493FF2F69 /* vk.cpp */; };
 		ED3CBF993957E2799BDD2DE0 /* audio.mm in Sources */ = {isa = PBXBuildFile; fileRef = B62E5900696B5019BFBB7E00 /* audio.mm */; };
@@ -16,6 +17,7 @@
 
 /* Begin PBXFileReference section */
 		3023B6BAD755AB696C54CE10 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
+		50C0196DE8CFE4E7E69B53CE /* lan.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = lan.cpp; sourceTree = "<group>"; };
 		52FAA4FC4A200A3493FF2F69 /* vk.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = vk.cpp; sourceTree = "<group>"; };
 		7ACF96FBBE6C1C87DAFA7275 /* Shards.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Shards.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		7C441A4D675CFA05131B6D46 /* main.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = main.cpp; sourceTree = "<group>"; };
@@ -41,6 +43,7 @@
 				B62E5900696B5019BFBB7E00 /* audio.mm */,
 				80649BAAA199718F42ED0405 /* bridge.h */,
 				82C111E5A883D1E0C85822E7 /* font.cpp */,
+				50C0196DE8CFE4E7E69B53CE /* lan.cpp */,
 				7C441A4D675CFA05131B6D46 /* main.cpp */,
 				D33DB17C7ACF520172F9AB88 /* physics.cpp */,
 				52FAA4FC4A200A3493FF2F69 /* vk.cpp */,
@@ -149,6 +152,7 @@
 			files = (
 				ED3CBF993957E2799BDD2DE0 /* audio.mm in Sources */,
 				1A299E1A245BC1975C76796C /* font.cpp in Sources */,
+				879E9906C09FAAAB5D5E240C /* lan.cpp in Sources */,
 				8FAF44B353284F3F5F894ADD /* main.cpp in Sources */,
 				431B4A3682CB93BEA345604B /* physics.cpp in Sources */,
 				C9484E45E8F019CEF750F201 /* vk.cpp in Sources */,
