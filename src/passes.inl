@@ -1,4 +1,4 @@
-// Vulkan 1.1. Geometry at 640 x 360, separate nearest-neighbour composite and UI.
+// Vulkan 1.1. Geometry at half resolution, separate nearest-neighbour composite and UI.
 #include "spirv.h"
 struct Texture {
     VkImage image;
@@ -182,9 +182,10 @@ void drawPasses(const Frame &f,VkImage image,bool capture) {
     geometry.run(f);composite.run(f);
     VkImageBlit blit{};
     blit.srcSubresource=blit.dstSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
-    blit.srcOffsets[1]={W,H,1};
+    blit.srcOffsets[0]={(W-cropW)/2,(H-cropH)/2,0};
+    blit.srcOffsets[1]={(W+cropW)/2,(H+cropH)/2,1};
     const int w=int(size.width),h=int(size.height);
-    const int dw=std::min(w,h*16/9),dh=std::min(h,w*9/16);
+    const int dw=std::min(w,h*W/720),dh=std::min(h,w*H/1280);
     const int x=(w-dw)/2,y=(h-dh)/2;
     if(dw!=w||dh!=h){
         VkClearColorValue c{{0.033f,0.022f,0.041f,1}};
@@ -195,7 +196,7 @@ void drawPasses(const Frame &f,VkImage image,bool capture) {
     blit.dstOffsets[0]={x,y,0};blit.dstOffsets[1]={x+dw,y+dh,1};
     vkCmdBlitImage(cmd,finalImage.image,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,&blit,VK_FILTER_NEAREST);
     if(capture) {
-        VkBufferImageCopy copy{}; copy.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1}; copy.imageExtent={W,H,1};
+        VkBufferImageCopy copy{}; copy.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1}; copy.imageOffset=blit.srcOffsets[0]; copy.imageExtent={uint32_t(cropW),uint32_t(cropH),1};
         vkCmdCopyImageToBuffer(cmd,finalImage.image,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,readback.buf,1,&copy);
     }
 }

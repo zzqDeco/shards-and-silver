@@ -12,5 +12,6 @@ void main(){
     vec3 d=position-c.eye.xyz;
     float z=dot(d,c.front.xyz);
     gl_Position=vec4(dot(d,c.right.xyz)*c.right.w*.5625,-dot(d,c.up.xyz)*c.right.w,(z-.06)*1.00075,z);
+    gl_Position.xy*=vec2(1280./1600.,720./864.);
     pos=position; n=normal; tint=color; mat=material;
 }

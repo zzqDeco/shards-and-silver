@@ -117,6 +117,19 @@ fn hall(time: f32, near: bool) void {
     for ([_]f32{ 3.748, 5.038, 5.603 }) |y| box(tr(0, y, -12.624), 47, 0.402, 0.66, 0x4e221a, .wood);
     bar(time);
     if (!near) {
+        // Side walls and the exposed rafters stay in frame on wider phones.
+        for ([_]f32{ -21.5, 11.8 }) |side| {
+            const wall = tr(side, 1.5, -2.5).yaw(if (side > 0) -d.pi / 2 else d.pi / 2);
+            box(wall, 25, 8.4, 0.34, 0x442736, .stone);
+            for (0..6) |i| {
+                const support = wall.move(fl(i) * 4 - 10, 0, 0.29);
+                box(support, 0.45, 8.75, 0.456, beam, .beam);
+                if (i % 2 == 0) window(support.move(2.0, 0, 0.026)) else flag(support.move(2.0, 0, 0.28), 1);
+                m.lamp(support.move(0, 0.85, 0.675), time);
+            }
+        }
+        box(tr(-4.85, 5.942, 0), 34, 0.435, 28, 0x321b25, .wood);
+        for (0..9) |i| box(tr(-4.85, 5.416, fl(i) * 3.5 - 12), 34, 0.594, 0.396, 0x502424, .wood);
         for (0..38) |i| box(tr(-5, -2.591, (fl(i) - 19) * 0.747), 45, 0.266, 0.739, if (i % 3 == 0) 0x503034 else 0x44252b, .wood);
         for ([_]f32{ -18.54, -9.89, 9.335 }) |x| {
             for ([_]f32{ -7.85, 4.5 }) |z| {

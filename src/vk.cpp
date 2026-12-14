@@ -22,7 +22,10 @@ void check(VkResult result,const char *name,int line) {
     }
 }
 #define VK(x) check((x),#x,__LINE__)
-constexpr int W=1280,H=720;
+// Render a little beyond the 1280 x 720 safe area. Crop to the drawable
+// aspect at the final blit, so phone notches never cover interactive elements.
+constexpr int W=1600,H=864;
+int cropW=1280,cropH=720;
 constexpr uint32_t maxVertices=1200000;
 VkInstance instance;
 VkPhysicalDevice gpu;
@@ -99,6 +102,9 @@ void makeSwap() {
     if(it==formats.end()) throw std::runtime_error("No BGRA8 UNORM surface");
     size=caps.currentExtent;
     if(size.width==UINT32_MAX) size={W,H};
+    const double ratio=double(size.width)/size.height;
+    cropW=std::clamp(int(720*ratio+1)&~1,1280,W);
+    cropH=std::clamp(int(1280/ratio+1)&~1,720,H);
     VkSwapchainCreateInfoKHR s{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
     s.surface=surface;
     s.minImageCount=std::max(3u,caps.minImageCount);
@@ -236,12 +242,12 @@ void vk_frame(const Frame &f,const char* capture) {
         VK(vkWaitForFences(dev,1,&fence,VK_TRUE,UINT64_MAX));
         auto file=fopen(capture,"wb");
         if(!file) throw std::runtime_error("Cannot save readback");
-        fprintf(file,"P6\n%d %d\n255\n",W,H);
+        fprintf(file,"P6\n%d %d\n255\n",cropW,cropH);
         auto rgba=static_cast<const unsigned char*>(readback.data);
-        std::vector<unsigned char> rgb(W*H*3);
-        for(int i=0;i<W*H;i++) memcpy(&rgb[i*3],rgba+4*i,3);
+        std::vector<unsigned char> rgb(cropW*cropH*3);
+        for(int i=0;i<cropW*cropH;i++) memcpy(&rgb[i*3],rgba+4*i,3);
         fwrite(rgb.data(),1,rgb.size(),file); fclose(file);
-        printf("vkCmdCopyImageToBuffer %s vertices=%u world=%u\n",capture,f.count,f.split);
+        printf("vkCmdCopyImageToBuffer %s vertices=%u world=%u\n",strrchr(capture,'/')?strrchr(capture,'/')+1:capture,f.count,f.split);
     }
 }
 void vk_stop() {
