@@ -11,6 +11,9 @@
 #include <stdexcept>
 #include <string>
 
+extern unsigned char *letters;
+extern bool dirtyLetters;
+
 namespace {
 void check(VkResult result,const char *name,int line) {
     if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR) {

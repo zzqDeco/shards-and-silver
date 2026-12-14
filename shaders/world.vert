@@ -1,0 +1,16 @@
+#version 450
+layout(location=0) in vec3 position;
+layout(location=1) in vec3 normal;
+layout(location=2) in vec4 color;
+layout(location=3) in float material;
+layout(location=0) out vec3 pos;
+layout(location=1) out vec3 n;
+layout(location=2) out vec4 tint;
+layout(location=3) flat out float mat;
+layout(push_constant) uniform Scene {vec4 eye,right,up,front,key,fill;} c;
+void main(){
+    vec3 d=position-c.eye.xyz;
+    float z=dot(d,c.front.xyz);
+    gl_Position=vec4(dot(d,c.right.xyz)*c.right.w*.5625,-dot(d,c.up.xyz)*c.right.w,(z-.06)*1.00075,z);
+    pos=position; n=normal; tint=color; mat=material;
+}
