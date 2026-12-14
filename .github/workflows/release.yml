@@ -1,0 +1,43 @@
+name: Immutable game release
+on:
+  push:
+    branches: ['release/v*.*.*']
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: macos-26
+    timeout-minutes: 40
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Require a new archive branch
+        if: ${{ !github.event.created || github.event.deleted || github.event.forced }}
+        run: exit 1
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Check exact main and CI result
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/release-guard.sh
+      - name: Rebuild both targets and run the tests
+        run: |
+          command -v cmake || brew install cmake
+          command -v ninja || brew install ninja
+          scripts/check.sh
+          scripts/package.sh "${GITHUB_REF_NAME#release/}"
+      - name: Recheck heads and create a matching tag and release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          scripts/release-guard.sh
+          tag="${GITHUB_REF_NAME#release/}"
+          gh release create "$tag" --target "$GITHUB_SHA" --title "Shards & Silver $tag" \
+            --notes "Mac arm64 版首次运行按校验值下载本地 Vulkan 运行库。iOS 提供源码与 Xcode 工程，需要自行签名，不含可直接安装的 IPA。构建提交 $GITHUB_SHA。" \
+            build/packages/*.zip build/packages/SHA256SUMS-*.txt

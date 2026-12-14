@@ -1,0 +1,25 @@
+name: Apple CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: macos-26
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Check native tools
+        run: |
+          command -v cmake || brew install cmake
+          command -v ninja || brew install ninja
+      - name: Play three rounds in Jolt and build macOS and unsigned iOS
+        run: scripts/check.sh
