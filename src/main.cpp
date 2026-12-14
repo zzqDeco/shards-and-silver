@@ -228,7 +228,11 @@ int main(int argc,char **argv) {
             printf("scene=%d round=%d player=%d shots=%d\n",frame.state,frame.round+1,frame.player,frame.shots);old=frame.state;
         }
         std::string path=runner.capture(frame);
-        if(snap)path="captures/snapshot.ppm";
+        if(snap){
+            if(auto dir=SDL_GetPrefPath("Ember","Shards")){
+                path=std::string(dir)+"snapshot.ppm";SDL_free(dir);
+            }
+        }
         vk_frame(frame,path.empty()?nullptr:path.c_str());
     }
     net_close();sound_close();physics_close();vk_stop();SDL_DestroyWindow(win);SDL_Quit();

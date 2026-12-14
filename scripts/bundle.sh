@@ -1,0 +1,27 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+out="build/Shards & Silver.app"
+stage=$(mktemp -d build/bundle.XXXXXX)
+app="$stage/Shards & Silver.app"
+base="$app/Contents"
+mkdir -p "$base"/{MacOS,Frameworks,Resources}
+cp macos/Info.plist "$base/"
+cp macos/Crest.icns "$base/Resources/"
+cp build/macosx/Shards "$base/MacOS/"
+cp ThirdPartyNotices.txt "$base/Resources/"
+if [[ $(cat build/macosx/driver.txt) == kosmic ]]; then
+    sdk=.deps/sdk/macOS
+    cp -L "$sdk/lib/libvulkan.1.dylib" "$sdk/lib/libvulkan_kosmickrisp.dylib" "$base/Frameworks/"
+    sed 's@../../../lib/@../Frameworks/@' "$sdk/share/vulkan/icd.d/libkosmickrisp_icd.json" > "$base/Resources/libkosmickrisp_icd.json"
+else
+    cp build/macosx/libMoltenVK.dylib "$base/Frameworks/"
+    /usr/libexec/PlistBuddy -c "Set LSMinimumSystemVersion 14.0" "$base/Info.plist"
+fi
+codesign --force -s - --timestamp=none "$app"
+codesign --verify --deep --strict "$app"
+if [[ -d "$out" ]];then mv "$out" "$stage/prior.app";fi
+mv "$app" "$out"
+# Only the prior generated app from this build is retired.
+python3 -c 'import shutil,sys;shutil.rmtree(sys.argv[1])' "$stage"
+echo "Built $out"
