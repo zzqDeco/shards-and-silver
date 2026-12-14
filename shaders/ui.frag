@@ -14,7 +14,7 @@ void main(){
             vec3 l=texture(picture,uv+vec2(i,j)/vec2(230.,130.)).rgb;
             glow+=l*smoothstep(.68,1.,dot(l,vec3(.37,.55,.08)));
         }
-        rgb+=glow*.018;
+        rgb+=glow*.010;
         vec2 q=uv*2.-1.;
         rgb*=1.-.235*dot(q,q);
         rgb*=1.-c.up.w*(1.-smoothstep(.13,.67,uv.x))*.74;

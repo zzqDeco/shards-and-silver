@@ -45,9 +45,11 @@ void main(){
         float spec=pow(max(0.,dot(refl,normalize(vec3(-.5,.74,.46)))),9.);
         float rim=pow(1.-abs(dot(n,v)),3.);
         float band=sin(9.*refl.y+refl.x*4.);
-        rgb+=vec3(.31,.52,.74)*(.44*step(.65,band)+.7*rim+.35*step(.92,band));
-        rgb+=vec3(1.,.8,.43)*(.5*step(.32,spec)+.54*step(.82,spec)+.20*step(.79,dot(refl,normalize(key))));
+        rgb=base*(min(light,vec3(1.28,1.2,1.28))+noise)+vec3(.02,.014,.047);
+        rgb+=vec3(.23,.37,.55)*(.44*step(.65,band)+.7*rim+.35*step(.92,band));
+        rgb+=vec3(1.,.8,.43)*(.30*step(.32,spec)+.29*step(.82,spec)+.15*step(.79,dot(refl,normalize(key))));
     }
+    if(mat==2.) rgb=min(rgb,vec3(.99,.93,.85)+vec3(0.,.04,.15)*step(base.r,base.b));
     if(mat==3. || mat==4.)rgb=base;
     if(mat!=4.){
         float fog=smoothstep(c.front.w,c.front.w+15.,d);
