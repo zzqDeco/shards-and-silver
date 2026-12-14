@@ -365,7 +365,7 @@ pub fn update(g: *Game, input: d.Input) void {
                     return;
                 }
                 if (press) {
-                    g.start = .{ .x = input.x, .y = input.y };
+                    g.start = .{ .x = input.pressX, .y = input.pressY };
                     g.drag = true;
                 }
                 if (g.drag) {

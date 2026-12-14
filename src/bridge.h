@@ -11,7 +11,8 @@ struct Frame {
 struct Input {
     float dt,x,y;
     uint32_t keys;
-    int down,pressed,released,cancel,autoplay;
+    int down,pressed,released,cancel;
+    float pressX,pressY;
 };
 struct Pose { float x,y,z,qx,qy,qz,qw,speed; };
 extern "C" {

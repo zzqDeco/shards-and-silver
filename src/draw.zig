@@ -29,7 +29,8 @@ pub const Input = extern struct {
     pressed: c_int,
     released: c_int,
     cancel: c_int,
-    autoplay: c_int,
+    pressX: f32 = 0,
+    pressY: f32 = 0,
 };
 pub const Point = struct { x: f32, y: f32 };
 pub const Pose = extern struct {

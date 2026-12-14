@@ -5,7 +5,7 @@ fn send(g: *r.Game, input: d.Input) void {
     r.update(g, input);
 }
 fn click(g: *r.Game, x: f32, y: f32) void {
-    send(g, .{ .dt = 0.02, .x = x, .y = y, .keys = 0, .down = 1, .pressed = 1, .released = 0, .cancel = 0, .autoplay = 0 });
+    send(g, .{ .dt = 0.02, .x = x, .y = y, .keys = 0, .down = 1, .pressX = x, .pressY = y, .pressed = 1, .released = 0, .cancel = 0 });
 }
 pub fn testMatch() c_int {
     var g = r.Game{};
@@ -14,7 +14,7 @@ pub fn testMatch() c_int {
     click(&g, 346, 488);
     click(&g, 882, 391);
     if (g.phase != .walk) return 1;
-    const idle = d.Input{ .dt = 1.0 / 60.0, .x = 0, .y = 0, .keys = 0, .down = 0, .pressed = 0, .released = 0, .cancel = 0, .autoplay = 0 };
+    const idle = d.Input{ .dt = 1.0 / 60.0, .x = 0, .y = 0, .keys = 0, .down = 0, .pressed = 0, .released = 0, .cancel = 0 };
     var starters = [_]usize{ 99, 99, 99 };
     var seen = [_]bool{ false, false, false };
     for (0..15000) |_| {
@@ -73,6 +73,17 @@ pub fn testMatch() c_int {
     const delta = old - g.bodies[14].pos();
     if (d.dot(delta, delta) < 0.02 or g.phase == .rolling) return 10;
     _ = printf("PASS restart, tie, out, empty table, tower displacement %0.3f\n", @as(f64, @sqrt(d.dot(delta, delta))));
+    g.layout();
+    g.enter(.aim);
+    var quick = idle;
+    quick.pressX = 780;
+    quick.pressY = 300;
+    quick.x = 741;
+    quick.y = 387;
+    quick.pressed = 1;
+    quick.released = 1;
+    send(&g, quick);
+    if (g.phase != .rolling or g.shots[0] != 1) return 11;
     return 0;
 }
 

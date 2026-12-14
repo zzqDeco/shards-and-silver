@@ -26,7 +26,7 @@ void adjust(SDL_Window *win){
 }
 void point(Input& in,float x,float y,int state){
     in.x=(x-left)/scale;in.y=(y-top)/scale;
-    if(state==1){in.down=1;in.pressed=1;}
+    if(state==1){in.down=1;in.pressed=1;in.pressX=in.x;in.pressY=in.y;}
     if(state==2){in.down=0;in.released=1;}
 }
 void push(float x,float y,int state){
@@ -204,7 +204,7 @@ int main(int argc,char **argv) {
 #endif
                     }break;
                 case SDL_MOUSEMOTION:
-                    if(e.motion.which!=SDL_TOUCH_MOUSEID&&finger==-1)point(input,e.motion.x,e.motion.y,0);
+                    if(e.motion.which!=SDL_TOUCH_MOUSEID&&finger==-1&&!input.released)point(input,e.motion.x,e.motion.y,0);
                     break;
                 case SDL_MOUSEBUTTONDOWN:case SDL_MOUSEBUTTONUP:
                     if(e.button.which==SDL_TOUCH_MOUSEID||finger!=-1)break;

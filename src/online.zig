@@ -140,7 +140,7 @@ fn guest(g: *r.Game, in: d.Input) void {
         move = .{ .serial = @intCast(g.totalShots), .round = @intCast(g.round), .dx = 0, .dz = 0, .power = 0, .release = 0 };
         if (g.phase == .aim and g.player == 1) {
             if (in.pressed != 0) {
-                g.start = .{ .x = in.x, .y = in.y };
+                g.start = .{ .x = in.pressX, .y = in.pressY };
                 g.drag = true;
             }
             if (in.cancel != 0) g.drag = false;
