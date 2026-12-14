@@ -16,7 +16,7 @@ extern "C" void net_test_loopback();
 extern "C" void net_close();
 namespace {
 int lanTest=0;
-bool tour=false,asTouch=false,windowed=false;
+bool tour=false,asTouch=false,windowed=false,switchTest=false;
 int w,h;
 float scale,left,top;
 void adjust(SDL_Window *win){
@@ -61,6 +61,9 @@ struct Tour {
         if(++frames>4000)throw std::runtime_error("Tour stalled");
         if(previous!=f.state){age=0;previous=f.state;}
         age++;
+        if(switchTest && (frames==3||frames==93)){
+            SDL_Event key{};key.type=SDL_KEYDOWN;key.key.keysym.sym=SDLK_f;SDL_PushEvent(&key);
+        }
         switch(f.state){
             case 0: if(returning)return true;
                     if(age==10)click(346,488); break;
@@ -119,6 +122,7 @@ int main(int argc,char **argv) {
         if(!strcmp(argv[i],"--lan-guest-test"))lanTest=2;
         if(!strcmp(argv[i],"--tour"))tour=true;
         if(!strcmp(argv[i],"--touch"))asTouch=true;
+        if(!strcmp(argv[i],"--switch-test"))switchTest=tour=true;
         if(!strcmp(argv[i],"--window"))windowed=true;
         if(!strcmp(argv[i],"--silent"))silent=true;
     }
@@ -176,7 +180,7 @@ int main(int argc,char **argv) {
                 case SDL_APP_WILLENTERBACKGROUND:hidden=true;break;
                 case SDL_APP_DIDENTERFOREGROUND:hidden=false;break;
                 case SDL_WINDOWEVENT:
-                    if(e.window.event==SDL_WINDOWEVENT_SIZE_CHANGED)adjust(win);
+                    if(e.window.event==SDL_WINDOWEVENT_SIZE_CHANGED || e.window.event==SDL_WINDOWEVENT_DISPLAY_CHANGED)adjust(win);
                     if(e.window.event==SDL_WINDOWEVENT_MINIMIZED)hidden=true;
                     if(e.window.event==SDL_WINDOWEVENT_RESTORED)hidden=false;
                     if(e.window.event==SDL_WINDOWEVENT_FOCUS_LOST){

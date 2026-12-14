@@ -177,7 +177,7 @@ fn welcome(g: *const r.Game, in: d.Input) void {
     fill(135 - 6 * sparkle, 147 + bob, sparkle * 12, 3, 0xfff8d6, 215);
 }
 fn choose(in: d.Input) void {
-    fill(0, 0, 1280, 720, ink, 134);
+    fill(-160, -72, 1600, 864, ink, 134);
     typeShadow(640, 140, 43, paper, "挑一张酒桌");
     typeShadow(640, 201, 22, honey, if (lan.mode == .host) "好友已入座   /   选择一张长桌开局" else "三轮争银   /   你和两名电脑骑士");
     for (0..2) |i| {
@@ -325,7 +325,7 @@ fn battle(g: *const r.Game) void {
     }
 }
 fn results(g: *const r.Game, in: d.Input) void {
-    fill(0, 0, 1280, 720, ink, 141);
+    fill(-160, -72, 1600, 864, ink, 141);
     panel(640, 355, 637, 554, brass);
     ornament(640, 132, 324, brass);
     if (g.phase == .settle) {
@@ -382,7 +382,7 @@ pub fn draw(g: *const r.Game, in: d.Input) void {
         text(76, 53, 21, paper, "返回");
     } else controls(g, in);
     if (g.help) {
-        fill(0, 0, 1280, 720, ink, 167);
+        fill(-160, -72, 1600, 864, ink, 167);
         panel(640, 360, 823, 573, brass);
         text(640, 146, 37, honey, "酒馆牌局");
         ornament(640, 194, 438, brass);

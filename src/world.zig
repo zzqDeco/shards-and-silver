@@ -327,7 +327,7 @@ pub fn draw(g: *const r.Game, f: *d.Frame) void {
         return;
     }
     if (g.phase == .walk or g.phase == .arrive) hall(time, false) else {
-        for (0..18) |i| box(tr(shift, -2.59, (fl(i) - 9) * 0.881), 27, 0.26, 0.869, if (i % 2 == 0) 0x453038 else 0x37212a, .wood);
+        for (0..24) |i| box(tr(shift, -2.59, (fl(i) - 12) * 0.881), 34, 0.26, 0.869, if (i % 2 == 0) 0x453038 else 0x37212a, .wood);
     }
     if (g.phase == .walk or g.phase == .arrive) table(tr(r.shift[1 - g.table], 0, 0), 1 - g.table);
     const t = tr(shift, 0, 0);

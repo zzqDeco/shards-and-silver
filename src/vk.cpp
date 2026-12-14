@@ -33,6 +33,9 @@ VkDevice dev;
 uint32_t family;
 VkQueue queue;
 VkSurfaceKHR surface;
+SDL_Window *window;
+int drawableW=0,drawableH=0;
+bool resizePending=false;
 VkSwapchainKHR swap;
 VkExtent2D size;
 std::vector<VkImage> images;
@@ -100,8 +103,13 @@ void makeSwap() {
     VK(vkGetPhysicalDeviceSurfaceFormatsKHR(gpu,surface,&n,formats.data()));
     auto it=std::find_if(formats.begin(),formats.end(),[](auto f){return f.format==VK_FORMAT_B8G8R8A8_UNORM;});
     if(it==formats.end()) throw std::runtime_error("No BGRA8 UNORM surface");
+    SDL_Vulkan_GetDrawableSize(window,&drawableW,&drawableH);
     size=caps.currentExtent;
-    if(size.width==UINT32_MAX) size={W,H};
+    if(size.width==UINT32_MAX) {
+        size.width=std::clamp(uint32_t(drawableW),caps.minImageExtent.width,caps.maxImageExtent.width);
+        size.height=std::clamp(uint32_t(drawableH),caps.minImageExtent.height,caps.maxImageExtent.height);
+    }
+    resizePending=false;
     const double ratio=double(size.width)/size.height;
     cropW=std::clamp(int(720*ratio+1)&~1,1280,W);
     cropH=std::clamp(int(1280/ratio+1)&~1,720,H);
@@ -133,6 +141,7 @@ void dropSwap() {
 #endif
 }
 void vk_start(SDL_Window *win) {
+    window=win;
     uint32_t n;
     if(!SDL_Vulkan_GetInstanceExtensions(win,&n,nullptr)) throw std::runtime_error(SDL_GetError());
     std::vector<const char*> exts(n);
@@ -204,10 +213,23 @@ void vk_start(SDL_Window *win) {
 }
 Vertex *vk_begin() {
     VK(vkWaitForFences(dev,1,&fence,VK_TRUE,UINT64_MAX));
+    int w,h;
+    SDL_Vulkan_GetDrawableSize(window,&w,&h);
+    if(w>0 && h>0 && (w!=drawableW || h!=drawableH || resizePending)) {
+        // Cocoa may deliver the drawable resize after the SDL event. Check
+        // capabilities again on subsequent frames until the new size lands.
+        VkSurfaceCapabilitiesKHR caps;
+        VK(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(gpu,surface,&caps));
+        if(caps.currentExtent.width && caps.currentExtent.height &&
+           (caps.currentExtent.width!=size.width || caps.currentExtent.height!=size.height)) {
+            dropSwap();makeSwap();
+        }
+    }
     VK(vkResetFences(dev,1,&fence));
     while(true) {
         auto r=vkAcquireNextImageKHR(dev,swap,UINT64_MAX,acquired,nullptr,&indexNow);
         if(r==VK_ERROR_OUT_OF_DATE_KHR){dropSwap();makeSwap();continue;}
+        if(r==VK_SUBOPTIMAL_KHR)resizePending=true;
         VK(r); break;
     }
     startCommands();
@@ -236,6 +258,7 @@ void vk_frame(const Frame &f,const char* capture) {
     pi.waitSemaphoreCount=1; pi.pWaitSemaphores=&ready[indexNow];
     pi.swapchainCount=1; pi.pSwapchains=&swap; pi.pImageIndices=&indexNow;
     auto r=vkQueuePresentKHR(queue,&pi);
+    if(r==VK_SUBOPTIMAL_KHR)resizePending=true;
     if(r==VK_ERROR_OUT_OF_DATE_KHR) {dropSwap();makeSwap();}
     else {VK(r); if(!presents++) printf("vkQueuePresentKHR=%d vertices=%u\n",r,f.count);}
     if(capture) {
