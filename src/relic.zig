@@ -140,6 +140,11 @@ fn crown(t: T, short: bool, style: Style) void {
     relief(t, &.{ .{ 0.653, 0 }, .{ 0.773, -0.159 }, .{ 0.913, -0.142 }, .{ 1.008, 0 }, .{ 0.913, 0.142 }, .{ 0.773, 0.159 } }, 0.109, style);
     for ([_]T{ t, t.pitch(d.pi) }) |face| {
         const socket = face.move(shapes.socket, 0, 0.108);
+        // A beaded bezel follows the raised rim on both faces.
+        for (0..8) |n| {
+            const stud = socket.roll((fl(n) + 0.5) * d.pi / 4).move(0.127, 0, -0.002);
+            d.cyl(stud.pitch(d.pi / 2), 0.017, 0.022, 6, style.rim, style.metal);
+        }
         if (short) {
             d.cyl(socket.pitch(d.pi / 2), 0.119, 0.022, 10, 0x114349, .metal);
             jewel(socket.move(0, 0, 0.012), 0.106, 0.091, 0.053, style);
@@ -194,6 +199,14 @@ fn enamel(t: T, short: bool, style: Style) void {
     }
     for ([_]T{ t, t.pitch(d.pi) }) |face| {
         const vein = face.move(0.511, 0, 0.066);
+        // Offset the traceries so they taper into the fractured edge.
+        for ([_]f32{ -1, 1 }) |side| {
+            for (0..4) |i| {
+                const a = vein.move(-0.212 + 0.104 * fl(i), side * (0.046 + 0.011 * fl(i)), -0.007);
+                d.box(a.roll(0.34 * side), 0.073, 0.016, 0.01, style.rim, style.metal);
+                d.box(a.move(0.011, 0.013 * side, 0).roll(-0.28 * side), 0.044, 0.009, 0.012, style.cast, style.metal);
+            }
+        }
         d.box(vein, 0.374, 0.013, 0.006, style.glow, .lit);
         for (0..3) |i| {
             const p = vein.move(fl(i) * 0.111 - 0.11, 0, 0.004);

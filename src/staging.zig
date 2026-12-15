@@ -75,13 +75,22 @@ fn carry(g: *const r.Game, i: usize, time: f32) T {
     const extension = seat + start.x * s(0.41) + forward * s(2.55) + d.Y * s(liftHeight);
     const arc = 0.145 + 0.063 * fl(i);
     var contact = d.mix(lift, extension, push) + d.Y * s(arc * @sin(d.pi * push));
-    const lower = ease((time + 0.341) / 0.341);
+    // A small anticipation, followed by a quick landing. The hand and
+    // its prop use the same contact point throughout the arc.
+    const windup = ease((time + 0.63) / 0.38);
+    const fall = d.clamp(1 + time / 0.252);
+    const lower = fall * fall;
+    contact += d.Y * s((0.13 + 0.043 * fl(i)) * windup);
     const end = d.rigid(g.bodies[r.propIndex(i)].pose);
     const place = relic.anchor(end, r.shardWidths[i]);
     const across = ease((time + 0.583) / 0.513);
     contact += (place - contact) * v(across, lower, across);
+    // The prop has stopped but the wrist continues through the release.
+    const release = ease(time / 0.276);
+    contact += (d.Y * s(0.122) - forward * s(0.175)) * s(release);
     const fingers = d.norm(d.mix(start.z, forward, push));
     var wrist = (T{ .x = d.cross(fingers, d.Y), .z = fingers }).pitch(0.61 * (1 - rise) - 0.137 * @sin(push * d.pi) + 0.53 * lower);
+    wrist = wrist.roll((fl(i) - 0.7) * (0.18 * @sin(d.pi * push) + 0.11 * release));
     wrist.p = contact - wrist.dir(grasp);
     return wrist;
 }

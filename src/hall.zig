@@ -468,6 +468,40 @@ fn taproom(time: f32) void {
     cask(tr(15.26, floor, 14.49), time, false);
 }
 
+// Smaller public tables frame the central aisle. Keep the play space open
+// for the travelling camera, including the longer side of the third seat.
+fn supperTable(top: T, time: f32, occupied: bool) void {
+    d.shadow(top.move(0, -2.13, 0), 1.65, 1.6, 113);
+    for (0..3) |i| {
+        const foot = top.yaw(fl(i) * d.tau / 3);
+        box(foot.move(0, -1.978, 0.485), 0.274, 0.298, 1.10, dark, .wood);
+        box(foot.move(0, -0.535, 0.496).pitch(-0.89), 0.196, 1.01, 0.228, grain, .beam);
+    }
+    tube(top.move(0, -1.053, 0), 0.247, 0.186, 1.78, 10, grain, .beam);
+    for ([_]f32{ -1.86, -1.64, -0.68 }) |h| cyl(top.move(0, h, 0), 0.27, 0.084, 10, iron, .metal);
+    cyl(top.move(0, -0.202, 0), 1.59, 0.174, 18, dark, .wood);
+    cyl(top.move(0, -0.085, 0), 1.641, 0.119, 18, brass, .brass);
+    tube(top.move(0, -0.045, 0), 1.66, 1.609, 0.09, 18, if (occupied) 0x884a28 else 0x773820, .oak);
+    d.arc(top.move(0, 0.004, 0), 1.473, 0.032, 18, brass, .inlay, 255, 0);
+    const glass = top.move(-0.586, 0.0, -0.188);
+    bottle(glass, if (occupied) 2 else 5);
+    for (sides) |side| {
+        const seat = top.move(0.18 * side, -2.142, side * 2.317).yaw(if (side > 0) pi - 0.21 else 0.125);
+        tallSeat(seat);
+        if (occupied and side < 0) people.patron(seat.move(0, 0.32, 0), 1, time);
+        const mug = top.move(0.138 * side, 0, side * 0.978);
+        d.arc(mug, 0.325, 0.046, 15, dark, .wood, 185, 4);
+        m.mug(mug.move(0.03, 0.364, -0.04).yaw(side * 0.58).scale(0.75));
+    }
+    const plate = top.move(0.612, 0.048, -0.089);
+    tube(plate, 0.346, 0.446, 0.092, 14, 0xb57942, .brass);
+    for (0..3) |i| {
+        const bun = plate.yaw(fl(i) * d.tau / 3).move(0.195, 0.113, 0);
+        tube(bun, 0.151, 0.116, 0.14, 8, 0xc67e3b, .wood);
+        cyl(bun.move(0, 0.078, 0), 0.088, 0.031, 8, 0xedad5d, .wood);
+    }
+}
+
 fn backRoom(time: f32) void {
     // The inn's kitchen is tucked under the beam beside the chimney.
     rack(tr(-2.718, 0, -13.981), 266);
@@ -630,6 +664,8 @@ pub fn room(g: *const r.Game) void {
         wall(tr(midX, 0, north), hallWidth, 5);
         for (layout.northWindows) |p| lancet(p);
         backRoom(time);
+        if (inView(-6.21, -4.87, 3.14, 3.32)) supperTable(tr(-6.21, -0.318, -4.87).yaw(0.43), time, true);
+        if (inView(3.46, -6.2, 3.03, 3.33)) supperTable(tr(3.46, -0.318, -6.2).yaw(-0.76), time, false);
     }
     if (inView(west + 1, midZ, 2.15, hallDepth * 0.5 + 1)) {
         const left = tr(west, 0, midZ).yaw(pi / 2);
