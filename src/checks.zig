@@ -1061,6 +1061,11 @@ fn testTables() !void {
         rest(&g, 200);
         if (g.inn.mode != .online) return error.OnlineDesk;
         step(&g, click(if (table == 1) ui.join else ui.host));
+        if (table == 1) {
+            if (g.inn.mode != .entry or !g.inn.profile.loading()) return error.NoRankPreview;
+            g.inn.profile = .{};
+            step(&g, click(ui.host));
+        }
         if (g.inn.ranked != (table == 1) or g.phase != .walk or g.net.mode != .solo or g.role != 0) return error.FalseMatch;
         try finishPhase(&g, .walk, r.walkSeconds, .wait);
         try returnToInn(&g);
@@ -1105,9 +1110,45 @@ fn testTables() !void {
     _ = printf("PASS both online practice entries, touch walking, all three practice seats on two layouts, five repeat shots then reset while moving\n");
 }
 
+fn testRanked() !void {
+    const rank = @import("rank.zig");
+    const std = @import("std");
+    var buf: [96]u8 = undefined;
+    for (0..16) |i| {
+        const entry = rank.Rank{ .lp = @intCast(i * 100), .played = 5 };
+        for ([_]@import("i18n.zig").Language{ .en, .zh }) |locale| {
+            const w = locale.copy();
+            const str = entry.label(w, &buf);
+            if (!std.mem.startsWith(u8, str, w.tiers[i / 3]) or !std.mem.endsWith(u8, str, "0 LP")) return error.WrongTier;
+            const provisional = rank.Rank{ .lp = entry.lp, .played = 4 };
+            if (!std.mem.startsWith(u8, provisional.label(w, &buf), w.placement)) return error.EarlyTier;
+        }
+    }
+    const en = @import("i18n.zig").Language.en.copy();
+    const below = rank.Rank{ .lp = 1499, .played = 6 };
+    if (!std.mem.eql(u8, below.label(en, &buf), "Diamond I   99 LP")) return error.WrongDivision;
+    var g = r.Game{ .phase = .welcome, .inn = .{ .mode = .online } };
+    step(&g, click(ui.join));
+    if (g.inn.mode != .entry) return error.SkipConfirmation;
+    step(&g, click(ui.host));
+    if (g.phase != .welcome) return error.NotReady;
+    g.inn.profile = .{ .status = .ready, .offer = 19, .eligible = true };
+    step(&g, click(ui.join));
+    step(&g, click(ui.host));
+    if (g.inn.ranked or g.net.offer != 0 or g.phase != .walk) return error.CasualOffer;
+    g = .{ .phase = .welcome, .inn = .{ .mode = .entry, .profile = .{ .status = .ready, .offer = 19, .eligible = true } } };
+    step(&g, click(ui.host));
+    if (!g.inn.ranked or g.net.offer != 19 or g.phase != .walk) return error.MissingOffer;
+    g = .{ .phase = .welcome, .inn = .{ .mode = .gift, .profile = .{ .status = .ready, .period = 17 } } };
+    step(&g, click(ui.chat));
+    step(&g, click(ui.chat));
+    if (g.inn.profile.status != .claim or g.inn.profile.claimed or g.inn.mode != .gift) return error.OptimisticGrant;
+}
+
 pub fn run() !void {
     var f: d.Frame = undefined;
     d.scene.out = &f;
+    try testRanked();
     try testMenu();
     try testTables();
     try testGuests();

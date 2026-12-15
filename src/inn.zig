@@ -6,7 +6,7 @@ const math = @import("std").math;
 const v = d.v;
 
 pub const Place = enum { counter, online, lan };
-pub const Mode = enum { floor, sitting, stool, talking, gift, rising, online, lan };
+pub const Mode = enum { floor, sitting, stool, talking, gift, rising, online, lan, entry };
 pub const entrance = v(7.68, 2.75, 13.60);
 // The small table faces the aisle. A south-facing chair would back the
 // aim camera into the mullions of the front window.
@@ -34,6 +34,7 @@ pub const State = struct {
     x: f32 = 0,
     y: f32 = 0,
     ranked: bool = false,
+    profile: @import("rank.zig").Profile = .{},
 
     pub fn atBar() State {
         return .{ .mode = .stool, .sit = 1, .pos = stops[0].pos, .yaw = stops[0].yaw };
@@ -55,6 +56,7 @@ pub const State = struct {
             .stool, .sitting, .rising => .rising,
             .talking => .stool,
             .gift => .talking,
+            .entry => .online,
             .online, .lan => .floor,
         };
         return true;
@@ -188,14 +190,33 @@ pub fn tick(g: *r.Game, in: d.Input) void {
                 return;
             }
             if (use or (press and ui.chat.hot(in))) {
+                if (self.mode == .gift) {
+                    if (self.profile.loading()) return;
+                    if (self.profile.canClaim()) {
+                        self.profile.status = .claim;
+                        return;
+                    }
+                }
                 self.reply = 1;
                 self.mode = switch (self.mode) {
                     .stool => .talking,
-                    .talking => .gift,
+                    .talking => blk: {
+                        self.profile = .{ .status = .query };
+                        break :blk .gift;
+                    },
                     else => .talking,
                 };
                 r.sound(0, 0.39);
             }
+        },
+        .entry => {
+            if (press and ui.join.hot(in)) self.mode = .online;
+            if (!press or !ui.host.hot(in) or self.profile.loading()) return;
+            self.mode = .online;
+            self.ranked = true;
+            g.net = .{ .offer = if (self.profile.canQueue()) self.profile.offer else 0 };
+            g.role = 0;
+            g.reset(g.nextTable);
         },
         .online, .lan => {
             if (press and ui.layout.hot(in)) {
@@ -203,8 +224,11 @@ pub fn tick(g: *r.Game, in: d.Input) void {
                 return;
             }
             if (self.mode == .online) {
-                if (press and (ui.host.hot(in) or ui.join.hot(in))) {
-                    self.ranked = ui.join.hot(in);
+                if (press and ui.join.hot(in)) {
+                    self.mode = .entry;
+                    self.profile = .{ .status = .query };
+                } else if (press and ui.host.hot(in)) {
+                    self.ranked = false;
                     g.net = .{};
                     g.role = 0;
                     g.reset(g.nextTable);

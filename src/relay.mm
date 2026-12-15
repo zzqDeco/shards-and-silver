@@ -21,9 +21,11 @@ static NSURL *endpoint() {
     NSMutableArray<NSData *> *inbox[2];
     NSMutableArray<NSData *> *outbox;
     int seat, waiting;
-    BOOL failed, leaving;
+    BOOL failed, leaving, ranked, paused, single, ended;
+    uint64_t game;
+    uint32_t receipt[3];
 }
-- (void)open:(NSURL *)url layout:(uint8_t)layout;
+- (void)open:(NSURL *)url layout:(uint8_t)layout operation:(uint8_t)op reference:(uint64_t)ref;
 - (int)status;
 - (void)send:(NSData *)data;
 - (int)read:(int)slot into:(void *)dst length:(unsigned)n;
@@ -38,7 +40,7 @@ static NSURL *endpoint() {
     complete(nil);
 }
 
-- (void)open:(NSURL *)url layout:(uint8_t)layout {
+- (void)open:(NSURL *)url layout:(uint8_t)layout operation:(uint8_t)op reference:(uint64_t)ref {
     NSURLSessionConfiguration *config = NSURLSessionConfiguration.ephemeralSessionConfiguration;
     config.HTTPShouldSetCookies = NO;
     config.URLCredentialStorage = nil;
@@ -50,8 +52,11 @@ static NSURL *endpoint() {
     socket = [session webSocketTaskWithURL:url];
     socket.maximumMessageSize = 1544;
     [socket resume];
-    const uint8_t hello[] = {'S','S',10,layout};
-    [self send:[NSData dataWithBytes:hello length:sizeof(hello)]];
+    ranked = op == 'R' || op == 'U';
+    single = op == 'P' || op == 'G';
+    uint8_t hello[12] = {'S',op,10,layout};
+    memcpy(hello+4, &ref, 8);
+    [self send:[NSData dataWithBytes:hello length:op == 'P' || op == 'S' ? 4 : 12]];
     [self receive];
 }
 
@@ -67,15 +72,37 @@ static NSURL *endpoint() {
 
 - (BOOL)accept:(NSData *)data {
     const auto *b = (const uint8_t *)data.bytes;
+    if (single) {
+        if (data.length != 98 || b[0] != 'A') return NO;
+        [inbox[0] addObject:data];
+        return YES;
+    }
+    if (ranked && data.length == 1 && b[0] == 'D') {
+        ended = YES;
+        return NO;
+    }
     if (seat == 0) {
-        if (data.length != 2 || b[1] == 0) return NO;
-        if (b[0] == 'W' && b[1] <= 2) waiting = b[1];
-        else if (b[0] == 'S' && b[1] <= 3) seat = b[1];
-        else return NO;
+        if (data.length < 2 || b[1] == 0) return NO;
+        if (b[0] == 'W' && data.length == 2 && b[1] <= 2) waiting = b[1];
+        else if (b[0] == 'S' && data.length == (ranked ? 10 : 2) && b[1] <= 3) {
+            if (ranked) {
+                memcpy(&game,b+2,8);
+                if (!game) return NO;
+            }
+            seat = b[1];
+        } else return NO;
+        return YES;
+    }
+    if (ranked && data.length == 13 && b[0] == 'T') {
+        memcpy(receipt,b+1,sizeof(receipt));
+        return YES;
+    }
+    if (ranked && data.length == 2 && b[0] == 'P') {
+        paused = b[1] != 0;
         return YES;
     }
     unsigned slot = 0;
-    if (seat == 1) {
+    if (seat == 1 && !ranked) {
         if (data.length != 44 || (b[0] != 2 && b[0] != 3)) return NO;
         slot = b[0]-2;
     } else if (data.length != 1544) return NO;
@@ -92,7 +119,7 @@ static NSURL *endpoint() {
                 [self stop];
                 return;
             }
-            [self receive];
+            if (!self->single) [self receive];
         }
     }];
 }
@@ -129,12 +156,19 @@ static NSURL *endpoint() {
 - (int)read:(int)slot into:(void *)dst length:(unsigned)n {
     @synchronized(self) {
         NSData *data = inbox[slot].firstObject;
-        if (!data) return failed ? -1 : 0;
+        if (!data) return ended ? -2 : failed ? -1 : 0;
         if (data.length != n) return -1;
         [data getBytes:dst length:n];
         [inbox[slot] removeObjectAtIndex:0];
         return 1;
     }
+}
+
+- (uint64_t)matchID {
+    @synchronized(self) { return game; }
+}
+- (int)progress:(uint32_t *)dst {
+    @synchronized(self) { memcpy(dst,receipt,sizeof(receipt)); return paused; }
 }
 
 - (void)leave {
@@ -151,10 +185,13 @@ extern "C" int relay_configured() {
     static const bool available = endpoint() != nil;
     return available;
 }
-extern "C" void relay_open(unsigned layout) {
+extern "C" void relay_open(unsigned layout, unsigned op, uint64_t reference) {
+    [current leave];
     current = [SSRelay new];
-    [current open:endpoint() layout:layout];
+    [current open:endpoint() layout:layout operation:op reference:reference];
 }
+extern "C" uint64_t relay_match() { return [current matchID]; }
+extern "C" int relay_progress(uint32_t *dst) { return [current progress:dst]; }
 extern "C" int relay_status() { return [current status]; }
 extern "C" int relay_read(int slot,void *p,unsigned n) {
     return [current read:slot into:p length:n];

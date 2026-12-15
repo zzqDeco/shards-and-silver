@@ -41,7 +41,7 @@ struct Session {
     bool rematch=false,restarted=false,left=false,back=false,first=true,exitGuest=false;
     int age=0,frames=0,previous=-1,oldShot=-1,aimAge=0,keypad=0;
     int fps=15,practiceAge=0,retryAge=0;
-    bool discover=false,tour=false,relay=false,loss=false;
+    bool discover=false,tour=false,ranked=false,relay=false,loss=false;
     float x=0,y=0,dx=0,dy=0;
     std::string dir;
     std::ofstream timeline,audio;
@@ -51,6 +51,7 @@ struct Session {
             if(arg=="--desk"){replay=false;dir=argv[++i];}
             else if(arg=="--out")dir=argv[++i];
             else if(arg=="--tour"){tour=true;film=true;host=true;}
+            else if(arg=="--ranked")ranked=true;
             else if(arg=="--relay")relay=true;
             else if(arg=="--relay-loss")loss=true;
             else if(arg=="--discover")discover=true;
@@ -217,6 +218,7 @@ struct Session {
             swipe(10.92f,1.0f,613,771);
             swipe(12.48f,2.81f,1040,242);
             if(age==at(15.68f))click(640,632);
+            if(age==at(22.65f))click(ui::host);
             if(age==at(21.7f)){
                 if(f.inn!=6)throw std::runtime_error("Route to online table blocked");
                 click(ui::join);
@@ -258,10 +260,12 @@ struct Session {
             }else if(age==at(1.f))click(395,632);
             else if(age==at(3.4f))click(ui::chat);
             else if(age==at(4.1f))click(ui::chat);
+            else if(ranked&&age==at(4.52f))click(ui::chat);
             else if(age==at(4.8f))click(ui::stand);
             else if(age==at(5.8f))click(relay?640:885,632);
             else if(age==at(8.1f)&&(host||relay)&&second)click(ui::layout);
-            else if(age==at(8.8f)&&!discover)click((host||relay)?ui::host:ui::join);
+            else if(age==at(8.8f)&&!discover)click((host||relay)&&!ranked?ui::host:ui::join);
+            else if(ranked&&age==at(9.8f))click(ui::host);
             else if(discover&&age>=at(8.8f)&&f.rooms>0)click(505,324);
             if(age==at(9.5f))printf("Floor mode=%d rooms=%d\n",f.inn,f.rooms);
             if(age>at(14))throw std::runtime_error("Table or discovery missing");
@@ -303,7 +307,7 @@ struct Session {
         case Round: if(host&&age==at(2.35f))click(ui::next);break;
         case Final:
             left=true;
-            if(host&&age==at(2.f))click(rematch?ui::rematch:ui::leave);
+            if((host||ranked)&&age==at(2.f))click(rematch?ui::rematch:ui::leave);
             break;
         case Return:
             if(!left && !loss)throw std::runtime_error("Left before settlement");
@@ -339,6 +343,8 @@ struct Session {
             if(age==at(3.1f))return "05-seat";
             if(age==at(3.8f))return "05-talk";
             if(age==at(4.5f))return "05-gift";
+            if(ranked&&age==at(4.74f))return "05-claimed";
+            if(ranked&&age==at(9.6f))return "05-rank";
             if(age==at(8.6f))return "05-lan";
             break;
         case Code: if(f.retry&&retryAge==1)return "05-retry";break;

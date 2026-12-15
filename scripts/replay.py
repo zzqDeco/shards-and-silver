@@ -43,7 +43,14 @@ def play(out, args):
                     flags += ("--relay-loss",)
                 if args.second and name != "host":
                     flags += ("--second",)
-            clients[name] = sp.Popen([*cmd, *flags], stdout=log, stderr=sp.STDOUT, env=env)
+            client_env = env.copy()
+            if args.ranked:
+                flags += ("--ranked",)
+                url = os.environ["SHARDS_FIXTURES"].split(",")[len(clients)]
+                if not re.fullmatch(r"ws://127\.0\.0\.1:\d+/shards/v1/play", url):
+                    raise ValueError("Ranked replay requires isolated loopback accounts")
+                client_env["SHARDS_ONLINE_URL"] = url
+            clients[name] = sp.Popen([*cmd, *flags], stdout=log, stderr=sp.STDOUT, env=client_env)
 
     def wait_for(name, marker, timeout):
         deadline = time.monotonic() + timeout
@@ -60,7 +67,7 @@ def play(out, args):
     env = dict(os.environ)
     env.pop("SHARDS_ONLINE_URL", None)
     try:
-        if args.relay:
+        if args.relay and not args.ranked:
             service = sp.Popen([ROOT / "build/relay", "-listen", "127.0.0.1:0"], stdout=sp.PIPE, text=True)
             addr = service.stdout.readline().strip().removeprefix("Listening on ")
             assert re.fullmatch(r"127\.0\.0\.1:\d+", addr)
@@ -137,8 +144,11 @@ def verify(seats, args):
         if n==3:
             assert "LAN discovered table 001123456" in logs[2]
         assert f"LAN begin players={n} table={int(args.second)}" in host
-    assert host.count(f"LAN all seated mask={mask} placed={mask}") == 1 + int(args.rematch)
-    rounds = re.findall(r"^round [123] shots=.*", host, re.M)
+    if args.ranked:
+        rounds = re.findall(r"^LAN guest (round [123] shots=.*?) nearest=", host, re.M)
+    else:
+        assert host.count(f"LAN all seated mask={mask} placed={mask}") == 1 + int(args.rematch)
+        rounds = re.findall(r"^round [123] shots=.*", host, re.M)
     assert len(rounds) == 3
     scores = [0, 0, 0]
     total = 0
@@ -166,6 +176,14 @@ def verify(seats, args):
         assert cups and all(0 <= float(x) < tolerance for x in cups)
         inputs = re.findall(rf"Input release seat={seat} serial=(\d+)", log)
         serials.extend(map(int, inputs))
+        if args.ranked:
+            assert "Profile ready=1 claimed=1 eligible=1" in log
+            assert log.count("Ranked result before=") == 1
+            assert "LAN all seated" not in log
+            assert "LAN guest final=" + "/".join(map(str, scores)) + f" shots={total}" in log
+            assert re.findall(r"^LAN guest (round [123] shots=.*?) nearest=", log, re.M) == rounds
+            assert inputs == re.findall(r"LAN guest confirmed serial=(\d+)", log)
+            continue
         if seat == 0:
             continue
         opening = re.findall(r"^LAN opening positionError=(\S+)", log, re.M)
@@ -207,6 +225,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for option in ("second", "duo", "rematch", "leave", "sim", "film"):
         parser.add_argument("--" + option, action="store_true")
+    parser.add_argument("--ranked", action="store_true", help="Use the Go test harness and isolated accounts")
     parser.add_argument("--relay-loss", action="store_true", help="Stop the local relay during practice")
     parser.add_argument("--relay", action="store_true", help="Launch the local casual relay and three Mac clients")
     parser.add_argument("--bilingual", action="store_true",
@@ -214,7 +233,9 @@ if __name__ == "__main__":
     parser.add_argument("--out", type=Path)
     parser.add_argument("--tour", choices=("en","zh"), help="Record the walk, hearth turn and local practice in stereo")
     opt = parser.parse_args()
-    if opt.relay_loss:
+    if opt.ranked and (opt.relay_loss or opt.rematch):
+        parser.error("Ranked matches require a new admission each time")
+    if opt.relay_loss or opt.ranked:
         opt.relay = True
     if opt.relay and (opt.duo or opt.sim or opt.tour):
         parser.error("--relay uses three Mac clients at the casual table")

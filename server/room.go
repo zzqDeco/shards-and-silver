@@ -18,6 +18,10 @@ const (
 )
 
 type player struct {
+	queued  time.Time
+	skill   float64
+	account string
+	offer   uint64
 	out     chan []byte
 	seat    int // 0 while queued, 1 for the host, 2 and 3 for guests
 	credit  float64
@@ -91,7 +95,7 @@ func (f *floor) leave(p *player) {
 
 func (p *player) spend(n int, now time.Time) bool {
 	rate := float64(frameBudget / 16)
-	if p.seat == 1 {
+	if p.seat == 1 && p.account == "" {
 		rate *= 14
 	}
 	p.credit = min(rate/2, p.credit+now.Sub(p.updated).Seconds()*rate)

@@ -53,7 +53,7 @@ pub const Range = struct {
                 lobby.camera.fromRange = view;
             }
             // The host has already rebuilt the world. Guests use snapshots.
-            if (lobby.role >= 2 or lobby.phase == .returning) physics_clear();
+            if (lobby.net.mode == .guest or lobby.phase == .returning) physics_clear();
             self.active = false;
             return lobby;
         }

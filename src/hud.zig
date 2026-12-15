@@ -1,3 +1,4 @@
+const format = @import("std").fmt.bufPrint;
 const ui = @import("ui.zig");
 const d = @import("draw.zig");
 const r = @import("rules.zig");
@@ -242,14 +243,32 @@ fn welcome(g: *const r.Game, in: d.Input) void {
             if (a.mode != .stool) {
                 plaque(640, 500, 732, 97, brass);
                 text(640, 480, 19, honey, if (a.mode == .gift) w.daily else w.bar);
-                fitted(640, 518, 22, 683, paper, if (a.mode == .gift) w.giftHint else w.greeting);
+                if (a.mode == .gift and a.profile.status == .ready) {
+                    var buf: [144]u8 = undefined;
+                    const detail = format(&buf, "{s} {s}     {s}  {s}", .{ if (a.profile.claimed) w.claimed else w.daily, a.profile.amount(1), w.balance, a.profile.amount(0) }) catch unreachable;
+                    fitted(640, 518, 22, 683, paper, detail);
+                } else fitted(640, 518, 22, 683, paper, if (a.mode != .gift) w.greeting else if (a.profile.loading()) w.dialing else w.giftHint);
             }
             button(in, ui.chat, switch (a.mode) {
                 .stool => w.talk,
                 .talking => w.daily,
-                else => w.back,
+                else => if (a.profile.loading()) w.dialing else if (a.profile.canClaim()) w.claim else w.back,
             });
             button(in, ui.stand, w.stand);
+        },
+        .entry => {
+            const profile = &a.profile;
+            folio(365, 756, 462);
+            text(640, 200, 33, honey, w.ranked);
+            filigree(640, 243, 252);
+            var buf: [128]u8 = undefined;
+            if (profile.status == .ready) {
+                fitted(640, 290, 29, 600, paper, profile.rank.label(w, &buf));
+                fitted(640, 357, 23, 650, honey, format(&buf, "{s}  {s}       {s}  {s}", .{ w.balance, profile.amount(0), w.entryFee, profile.amount(2) }) catch unreachable);
+                fitted(640, 423, 20, 637, faded, if (profile.canQueue()) w.searchInfo else w.ineligible);
+            } else fitted(640, 348, 23, 625, paper, if (profile.loading()) w.dialing else w.noRank);
+            if (!profile.loading()) button(in, ui.host, if (profile.canQueue()) w.confirmRanked else w.practice);
+            button(in, ui.join, w.back);
         },
         .online, .lan => {
             const lan = a.mode == .lan;
@@ -276,7 +295,7 @@ fn welcome(g: *const r.Game, in: d.Input) void {
                 }
             } else {
                 fitted(640, 286, 23, 654, paper, if (@import("online.zig").configured()) w.matchmaking else w.offline);
-                fitted(640, 342, 21, 634, faded, w.noRank);
+                fitted(640, 342, 21, 634, faded, if (@import("online.zig").configured()) w.rankHint else w.noRank);
             }
             const select = ui.layout.hot(in);
             plaque(ui.layout.x, ui.layout.y, ui.layout.w, ui.layout.h - 5, if (select) honey else bronze);
@@ -367,7 +386,7 @@ fn keypad(g: *const r.Game, in: d.Input) void {
 
 fn playerLabel(g: *const r.Game, id: usize) []const u8 {
     if (g.localPlayer() == id) return g.words().self[id];
-    return if (id == 0) g.words().owner else g.words().names[id];
+    return if (id == 0 and g.net.matchID == 0) g.words().owner else g.words().names[id];
 }
 
 fn fineAim(g: *const r.Game, in: d.Input) void {
@@ -481,7 +500,7 @@ fn results(g: *const r.Game, in: d.Input) void {
             text(x - 20, 465, 21, r.colors[i], g.words().names[i]);
             num(x + 42, 465, 24, paper, g.scores[i]);
         }
-        if (g.role != 1) text(640, 541, 23, honey, g.words().wait_next) else button(in, ui.next, if (g.round == 2) g.words().totals else g.words().next);
+        if (g.net.matchID != 0) text(640, 541, 22, honey, g.words().automatic) else if (g.role != 1) text(640, 541, 23, honey, g.words().wait_next) else button(in, ui.next, if (g.round == 2) g.words().totals else g.words().next);
     } else {
         const win = g.winner();
         text(640, 190, 37, honey, if (win < 0) g.words().tie else g.words().winners[@intCast(win)]);
@@ -494,7 +513,15 @@ fn results(g: *const r.Game, in: d.Input) void {
             num(754, y, 28, honey, g.scores[i]);
             text(806, y, 19, faded, g.words().points);
         }
-        if (g.role == 1) {
+        if (g.net.matchID != 0) {
+            const rank = g.inn.profile.rank;
+            const delta = @as(i64, rank.lp) - g.net.receipt[0];
+            var buf: [128]u8 = undefined;
+            var detail: [164]u8 = undefined;
+            const title = rank.label(g.words(), &buf);
+            const tied = g.scores[0] == g.scores[1] and g.scores[1] == g.scores[2];
+            fitted(640, 496, 26, 446, honey, if (tied) g.words().unscored else if (rank.played <= 5) title else format(&detail, "{s}   ({d})", .{ title, delta }) catch unreachable);
+        } else if (g.role == 1) {
             button(in, ui.rematch, g.words().rematch);
         } else {
             text(640, 520, 23, honey, g.words().wait_rematch);
@@ -546,6 +573,10 @@ fn practice(g: *const r.Game, in: d.Input) void {
         }
     }
     if (g.phase == .aim and (g.drag or g.controls.precision)) cancelTarget(g, in);
+    if (g.net.paused and g.phase != .finish) {
+        plaque(640, 140, 620, 60, brass);
+        fitted(640, 140, 23, 585, honey, if (g.net.elapsed > 0) g.words().resuming else g.words().paused);
+    }
     controls(g, in);
 }
 
@@ -579,6 +610,10 @@ pub fn draw(g: *const r.Game, in: d.Input) void {
         .rolling => scoreboard(g, in),
         .settle => if (g.time < 1.5) scoreboard(g, in) else results(g, in),
         .finish => results(g, in),
+    }
+    if (g.net.paused and g.phase != .finish) {
+        plaque(640, 140, 620, 60, brass);
+        fitted(640, 140, 23, 585, honey, if (g.net.elapsed > 0) g.words().resuming else g.words().paused);
     }
     controls(g, in);
 }

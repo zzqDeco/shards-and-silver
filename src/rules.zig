@@ -286,6 +286,9 @@ pub const Game = struct {
         g.power = 0;
         g.aim = d.zero;
     }
+    fn remote(g: *const Game) bool {
+        return g.role >= 2 or g.net.mode == .guest;
+    }
     fn add(g: *Game, kind: Kind, p: V, size: V, yaw: f32, mass: f32, fr: f32, re: f32) void {
         const shape: c_int = switch (kind) {
             .crest, .coin => 1,
@@ -293,7 +296,7 @@ pub const Game = struct {
             .shard => 3,
             else => 0,
         };
-        const id: c_int = if (g.role >= 2) @intCast(g.n + 1) else body_add(shape, p[0], p[1], p[2], size[0], size[1], size[2], yaw, mass, fr, re);
+        const id: c_int = if (g.remote()) @intCast(g.n + 1) else body_add(shape, p[0], p[1], p[2], size[0], size[1], size[2], yaw, mass, fr, re);
         g.bodies[g.n] = .{ .id = id, .kind = kind, .local = g.n - groupStart(kind), .dim = size, .pose = .{ .x = p[0], .y = p[1], .z = p[2], .qx = 0, .qy = @sin(yaw * 0.5), .qz = 0, .qw = @cos(yaw * 0.5), .speed = 0 } };
         g.n += 1;
     }
@@ -301,7 +304,7 @@ pub const Game = struct {
         g.add(.cup, maps[g.table].mugs[i], v(shapes.cupRadius, 2 * shapes.cupBase, shapes.cupRadius), cupAngle(g.table, i), 0.98, 0.45, 0.26);
     }
     pub fn prepare(g: *Game) void {
-        if (g.role < 2) physics_clear();
+        if (!g.remote()) physics_clear();
         g.n = 0;
         g.placed = 0;
         g.tick = 0;
@@ -312,7 +315,7 @@ pub const Game = struct {
         g.player = if (g.training) g.localPlayer() else g.round % g.players;
         g.gains = .{ 0, 0, 0 };
         g.awarded = @splat(-1);
-        if (g.role < 2) _ = body_add(0, 0, -0.20, 0, halfW * 2, 0.40, halfL * 2, 0, 0, 0.34, 0.02);
+        if (!g.remote()) _ = body_add(0, 0, -0.20, 0, halfW * 2, 0.40, halfL * 2, 0, 0, 0.34, 0.02);
         const map = maps[g.table];
         for (0..3) |i| g.add(.crest, spawn(g.table, i), v(radius, 2 * crestHalf, radius), 0, 1.15, 0.195, 0.53);
         for (map.coins[g.round], coinRadii) |p, rad| {
@@ -332,7 +335,7 @@ pub const Game = struct {
             if (if (g.training) id == g.localPlayer() else id < g.players) continue;
             for ([_]usize{ id, cupIndex(id) }) |i| {
                 const body = &g.bodies[i];
-                if (g.role < 2) body_drop(body.id);
+                if (!g.remote()) body_drop(body.id);
                 body.alive = false;
             }
         }
@@ -372,7 +375,7 @@ pub const Game = struct {
         const cup = &g.bodies[cupIndex(i)];
         const at = maps[g.table].mugs[i];
         const yaw = cupAngle(g.table, i);
-        if (g.role < 2) {
+        if (!g.remote()) {
             body_place(cup.id, at[0], at[1], at[2], yaw);
             body_read(cup.id, &cup.pose);
         }

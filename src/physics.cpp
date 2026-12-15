@@ -113,7 +113,9 @@ void physics_init() {
     Factory::sInstance=new Factory();
     RegisterTypes();
     world=new World;
+#ifndef SHARDS_HEADLESS
     puts("Jolt 5.7.0 / rigid bodies / 120 Hz / single threaded");
+#endif
 }
 void body_drop(int id) {
     auto &b=world->sys.GetBodyInterface();
