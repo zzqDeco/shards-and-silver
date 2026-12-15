@@ -1,4 +1,9 @@
 #include "vk.h"
+#include <vector>
+#ifdef SHARDS_TEST
+#include "../tests/probe.h"
+#endif
+#include "abi.h"
 #include "sokol_time.h"
 #include <SDL.h>
 #include <SDL_vulkan.h>
@@ -24,18 +29,15 @@ void adjust(SDL_Window *win){
     scale=std::min(w/1280.f,h/720.f);
     left=(w-1280*scale)/2;top=(h-720*scale)/2;
 }
-void point(Input& in,float x,float y,int state){
-    const float previousX=in.x,previousY=in.y;
+void point(Input& in,std::vector<PointerSample>& samples,float x,float y,int state){
+    const PointerSample previous{in.x,in.y};
     in.x=(x-left)/scale;in.y=(y-top)/scale;
     if(state==1){
         in.down=in.pressed=1;
         in.pressX=in.x;in.pressY=in.y;
-        in.cancelHit=0;in.maxTravel2=0;
     }else if(in.down){
-        // SDL may deliver a complete excursion and return between two draws.
-        const float dx=in.x-in.pressX,dy=in.y-in.pressY;
-        in.maxTravel2=std::max(in.maxTravel2,dx*dx+dy*dy);
-        in.cancelHit|=cancel_hit(in.pressX,previousX,previousY,in.x,in.y);
+        if(samples.empty())samples.push_back(previous);
+        samples.push_back({in.x,in.y});
     }
     if(state==2){in.down=0;in.released=1;}
 }
@@ -83,12 +85,18 @@ int main(int argc,char **argv) {
     printf("window=%dx%d fullscreen=%d\n",w,h,!windowed);
     vk_start(win);physics_init();
     stm_setup();
-    Input input{};Frame frame{};
+    Input input{};
+    std::vector<PointerSample> samples;
+#ifdef SHARDS_TEST
+    ObservedFrame frame{};
+#else
+    Frame frame{};
+#endif
     input.touch=TARGET_OS_IPHONE;
 #ifdef SHARDS_TEST
     session.start();
     input.touch=session.touch;
-    input.tour=session.replay;
+    if(session.replay)enable_replay();
     const bool offline=session.film;
     silent=true;
 #else
@@ -106,6 +114,7 @@ int main(int argc,char **argv) {
     while(!quit && !frame.quit) {
         input.pressed=input.released=input.keys=0;
         input.wheel=0;
+        samples.clear();
 #ifdef SHARDS_TEST
         if(session.before(frame))break;
 #endif
@@ -153,7 +162,7 @@ int main(int argc,char **argv) {
 #ifdef SHARDS_TEST
                     if(e.motion.which!=replayMouse)break;
 #endif
-                    if(e.motion.which!=SDL_TOUCH_MOUSEID&&finger==-1&&!input.released)point(input,e.motion.x,e.motion.y,0);
+                    if(e.motion.which!=SDL_TOUCH_MOUSEID&&finger==-1&&!input.released)point(input,samples,e.motion.x,e.motion.y,0);
                     break;
                 case SDL_MOUSEBUTTONDOWN:case SDL_MOUSEBUTTONUP:
 #ifdef SHARDS_TEST
@@ -161,12 +170,12 @@ int main(int argc,char **argv) {
 #endif
                     if(e.button.which==SDL_TOUCH_MOUSEID||finger!=-1)break;
                     if(e.button.button==SDL_BUTTON_RIGHT&&e.type==SDL_MOUSEBUTTONDOWN)input.cancel=1;
-                    if(e.button.button==SDL_BUTTON_LEFT)point(input,e.button.x,e.button.y,e.type==SDL_MOUSEBUTTONDOWN?1:2);
+                    if(e.button.button==SDL_BUTTON_LEFT)point(input,samples,e.button.x,e.button.y,e.type==SDL_MOUSEBUTTONDOWN?1:2);
                     break;
                 case SDL_FINGERDOWN:case SDL_FINGERMOTION:case SDL_FINGERUP:
                     if(e.type==SDL_FINGERDOWN && finger==-1)finger=e.tfinger.fingerId;
                     if(finger!=e.tfinger.fingerId)break;
-                    point(input,e.tfinger.x*w,e.tfinger.y*h,e.type==SDL_FINGERDOWN?1:e.type==SDL_FINGERUP?2:0);
+                    point(input,samples,e.tfinger.x*w,e.tfinger.y*h,e.type==SDL_FINGERDOWN?1:e.type==SDL_FINGERUP?2:0);
                     if(e.type==SDL_FINGERUP)finger=-1;
                     break;
             }
@@ -181,9 +190,12 @@ int main(int argc,char **argv) {
         if(session.replay)input.dt=1.f/session.fps;
 #endif
         frame.vertices=vk_begin();
+        input.samples=samples.data();
+        input.sampleCount=samples.size();
         game_update(&input,&frame);
         input.cancel=0;
 #ifdef SHARDS_TEST
+        observe(&frame,&frame.camera);
         session.present(frame,input);
 #else
         std::string path;

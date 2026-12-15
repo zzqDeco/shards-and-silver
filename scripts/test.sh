@@ -9,8 +9,8 @@ clang++ -O2 -std=c++17 -fno-rtti -DNDEBUG -DSHARDS_PROBES -DJPH_OBJECT_LAYER_BIT
 for name in logic bounce; do
   objects=(build/test-physics.o build/macosx/jolt/libJolt.a)
   if [[ $name == logic ]];then objects=(build/logic.o "${objects[@]}");fi
-  clang++ -O2 -std=c++17 -Isrc "tests/$name.cpp" "${objects[@]}" -o "build/test-$name"
+  clang++ -O2 -std=c++17 -DSHARDS_PROBES -Isrc "tests/$name.cpp" "${objects[@]}" -o "build/test-$name"
   "build/test-$name"
 done
-clang++ -O2 -std=c++17 -I.deps tests/audio.mm -framework Foundation -framework CoreAudio -framework AudioToolbox -o build/test-audio
+clang++ -O2 -std=c++17 -DSHARDS_TEST -I.deps tests/audio.mm -framework Foundation -framework CoreAudio -framework AudioToolbox -o build/test-audio
 build/test-audio

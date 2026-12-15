@@ -79,7 +79,10 @@ pub fn boardPoint(g: *const Game, p: V) V {
 pub fn launchSpeed(power: f32) f32 {
     return 0.7 + 11.0 * power;
 }
-pub var tracing = false;
+pub fn tracing() bool {
+    const root = @import("root");
+    return @hasDecl(root, "replay") and root.replay;
+}
 pub const coinValues = [_]u8{ 1, 1, 3, 1 };
 pub const coinRadii = [_]f32{ 0.283, 0.283, 0.435, 0.283 };
 pub const coinStart = 3;
@@ -344,7 +347,7 @@ pub const Game = struct {
         }
         g.placed |= @as(u32, 1) << @intCast(i);
         const delta = cup.pos() - at;
-        if (tracing) _ = printf("cup landing table=%d seat=%d body=%d positionError=%.6f yaw=%.3f\n", @as(c_int, @intCast(g.table)), @as(c_int, @intCast(i)), cup.id, @as(f64, @sqrt(d.dot(delta, delta))), @as(f64, yaw));
+        if (tracing()) _ = printf("cup landing table=%d seat=%d body=%d positionError=%.6f yaw=%.3f\n", @as(c_int, @intCast(g.table)), @as(c_int, @intCast(i)), cup.id, @as(f64, @sqrt(d.dot(delta, delta))), @as(f64, yaw));
     }
     fn refresh(g: *Game) void {
         for (g.bodies[0..g.n], 0..) |*b, i| {
@@ -407,7 +410,7 @@ pub const Game = struct {
         }
         g.enter(.settle);
         sound(5, 0.75);
-        if (tracing) _ = printf("round %d shots=%d/%d/%d awards=%d,%d,%d,%d totals=%d/%d/%d\n", @as(c_int, @intCast(g.round + 1)), @as(c_int, g.shots[0]), @as(c_int, g.shots[1]), @as(c_int, g.shots[2]), g.awarded[0], g.awarded[1], g.awarded[2], g.awarded[3], @as(c_int, g.scores[0]), @as(c_int, g.scores[1]), @as(c_int, g.scores[2]));
+        if (tracing()) _ = printf("round %d shots=%d/%d/%d awards=%d,%d,%d,%d totals=%d/%d/%d\n", @as(c_int, @intCast(g.round + 1)), @as(c_int, g.shots[0]), @as(c_int, g.shots[1]), @as(c_int, g.shots[2]), g.awarded[0], g.awarded[1], g.awarded[2], g.awarded[3], @as(c_int, g.scores[0]), @as(c_int, g.scores[1]), @as(c_int, g.scores[2]));
     }
     pub fn highScore(g: *const Game) u8 {
         var high: u8 = 0;
@@ -433,7 +436,7 @@ pub const Game = struct {
         g.focus = b.pos();
         sound(1, 0.44 + @sqrt(d.dot(velocity, velocity)) * 0.041);
         g.enter(.rolling);
-        if (tracing) _ = printf("launch player=%d serial=%d contact=(%.3f,%.3f) speed=%.3f\n", @as(c_int, @intCast(g.player)), @as(c_int, @intCast(g.totalShots)), @as(f64, g.strike[0]), @as(f64, g.strike[2]), @as(f64, @sqrt(d.dot(velocity, velocity))));
+        if (tracing()) _ = printf("launch player=%d serial=%d contact=(%.3f,%.3f) speed=%.3f\n", @as(c_int, @intCast(g.player)), @as(c_int, @intCast(g.totalShots)), @as(f64, g.strike[0]), @as(f64, g.strike[2]), @as(f64, @sqrt(d.dot(velocity, velocity))));
     }
     pub fn move(g: *Game, dt: f32) void {
         g.tick += dt;

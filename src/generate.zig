@@ -40,6 +40,11 @@ pub fn main() void {
     parts("cup", &shapes.cup);
     parts("shortRelic", &shapes.shortRelic);
     parts("longRelic", &shapes.longRelic);
+    _ = printf("// abi.h\n");
+    inline for (.{ "Vertex", "Camera", "Frame", "PointerSample", "Input", "Pose", "Hit" }) |name| verify(@field(d, name), name);
+    _ = printf("#ifdef SHARDS_TEST\n");
+    verify(@import("observation.zig").Probe, "Probe");
+    _ = printf("#endif\n");
 }
 
 const shapes = @import("shapes.zig");
@@ -52,4 +57,11 @@ fn parts(name: [*:0]const u8, list: []const shapes.Part) void {
         _ = printf("%d},\n", @as(c_int, @intFromBool(part.cylinder)));
     }
     _ = printf("};\n");
+}
+
+fn verify(comptime T: type, comptime name: []const u8) void {
+    _ = printf("static_assert(sizeof(" ++ name ++ ")==%u && alignof(" ++ name ++ ")==%u);\n", @as(c_uint, @sizeOf(T)), @as(c_uint, @alignOf(T)));
+    inline for (@typeInfo(T).@"struct".field_names) |field| {
+        _ = printf("static_assert(offsetof(" ++ name ++ "," ++ field ++ ")==%u);\n", @as(c_uint, @offsetOf(T, field)));
+    }
 }

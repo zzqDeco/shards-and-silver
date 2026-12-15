@@ -15,4 +15,6 @@ scripts/libs.sh "$platform"
 scripts/shaders.sh "$platform"
 d=build/$platform
 ln -sfn "$PWD/.deps/all/MoltenVK/MoltenVK/static/MoltenVK.xcframework/$fragment/libMoltenVK.a" "$d/libMoltenVK.a"
-scripts/zig.sh build-obj src/game.zig -target "$target" -O ReleaseFast -lc -femit-bin="$d/game.o"
+root=src/game.zig
+if [[ ${OTHER_CPLUSPLUSFLAGS:-} == *-DSHARDS_TEST* ]]; then root=src/probe.zig; fi
+scripts/zig.sh build-obj "$root" -target "$target" -O ReleaseFast -lc -femit-bin="$d/game.o"

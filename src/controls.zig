@@ -26,7 +26,7 @@ fn inPad(start_x: f32, x: f32, y: f32) bool {
 
 // A swift swipe can cross the entire pad between two SDL motion samples.
 // Test the segment and pad on X, Y and the normal to the segment.
-pub export fn cancel_hit(start_x: f32, x0: f32, y0: f32, x1: f32, y1: f32) bool {
+pub fn crossesPad(start_x: f32, x0: f32, y0: f32, x1: f32, y1: f32) bool {
     const p = pad(start_x);
     const dx = x1 - x0;
     const dy = y1 - y0;
@@ -153,9 +153,24 @@ fn force(p: d.Point, dx: f32, dy: f32, len: f32) f32 {
     return 0.04 + 0.96 * stretch * (0.72 + 0.28 * stretch);
 }
 
+// SDL can deliver an entire flick and return between two draws. The
+// first sample is the previous pointer position of the same gesture.
+fn sampleMotion(g: *r.Game, in: d.Input) void {
+    if (in.sampleCount == 0) return;
+    const points = in.samples.?[0..in.sampleCount];
+    const c = &g.controls;
+    var last = points[0];
+    for (points[1..]) |p| {
+        const dx = p.x - in.pressX;
+        const dy = p.y - in.pressY;
+        if (dx * dx + dy * dy > clickSlop * clickSlop) c.pulled = true;
+        if (g.drag and crossesPad(g.start.x, last.x, last.y, p.x, p.y)) c.cancelled = true;
+        last = p;
+    }
+}
 fn pull(g: *r.Game, in: d.Input) bool {
     const c = &g.controls;
-    if (c.cancelled or in.cancelHit != 0 or inPad(g.start.x, in.x, in.y)) {
+    if (c.cancelled or inPad(g.start.x, in.x, in.y)) {
         c.cancelled = true;
         g.power = 0;
         if (in.released != 0) cancel(g);
@@ -166,7 +181,7 @@ fn pull(g: *r.Game, in: d.Input) bool {
     const dy = in.y - g.start.y;
     const len2 = dx * dx + dy * dy;
     if (in.pressed == 0) c.held += in.dt;
-    if (@max(len2, in.maxTravel2) > clickSlop * clickSlop) c.pulled = true;
+    if (len2 > clickSlop * clickSlop) c.pulled = true;
     g.power = force(g.start, dx, dy, @sqrt(len2));
     if (g.power > 0) {
         g.aim = d.norm(c.right * s(dx) + c.forward * s(dy));
@@ -192,6 +207,7 @@ pub fn update(g: *r.Game, in: d.Input) bool {
         }
         press(g, .{ .x = in.pressX, .y = in.pressY });
     }
+    if (g.drag or c.orbit) sampleMotion(g, in);
     if (g.drag) return pull(g, in);
 
     var dx: f32 = 0;
@@ -201,7 +217,7 @@ pub fn update(g: *r.Game, in: d.Input) bool {
         dy = in.y - c.last.y;
         if (in.released != 0) c.orbit = false;
         // A click away deselects; only an intentional drag steers the shot.
-        if (!c.pulled and @max(dx * dx + dy * dy, in.maxTravel2) <= clickSlop * clickSlop) {
+        if (!c.pulled and dx * dx + dy * dy <= clickSlop * clickSlop) {
             if (in.released != 0 and c.precision) cancel(g);
             return false;
         }

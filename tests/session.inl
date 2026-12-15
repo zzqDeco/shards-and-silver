@@ -106,7 +106,7 @@ struct Session {
         return false;
     }
     int at(float seconds) const {return int(std::round(seconds*fps));}
-    void aim(const Frame &f){
+    void aim(const ObservedFrame &f){
         ++aimAge;
         if(restarted)return;
         auto pad=[&]{return x<450?1125:155;};
@@ -157,7 +157,7 @@ struct Session {
         }
         if(aimAge>start+duration+at(5))throw std::runtime_error("Release not accepted");
     }
-    bool before(const Frame &f){
+    bool before(const ObservedFrame &f){
         if(!replay)return desk();
         if(!frames)return false;
         if(frames>at(480))throw std::runtime_error("Client stalled");
@@ -215,7 +215,7 @@ struct Session {
         }
         return false;
     }
-    const char* snapshot(const Frame &f) const {
+    const char* snapshot(const ObservedFrame &f) const {
         if(previous!=f.state) {
             if(f.state==Wait)return "09-lobby";
             if(f.state==Roll && f.shots==1)return "13-release";
@@ -296,7 +296,7 @@ struct Session {
         }
         return nullptr;
     }
-    void present(const Frame &f,const Input &input){
+    void present(const ObservedFrame &f,const Input &input){
         if(!replay){
             vk_frame(f,answer?(dir+"pending.ppm").c_str():nullptr);
             if(answer){

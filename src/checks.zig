@@ -665,11 +665,13 @@ fn testQuickGestures() !void {
     for (0..24) |_| step(&g, held);
     step(&g, release(held));
     try expectCancelled(&g);
-    if (!controls.cancel_hit(570, 265, 542, 45, 542) or controls.cancel_hit(570, 268, 575, 237, 610)) return error.CancelSwipe;
+    if (!controls.crossesPad(570, 265, 542, 45, 542) or controls.crossesPad(570, 268, 575, 237, 610)) return error.CancelSwipe;
     // Motion can cross the cancel pad or return to the starting point
     // between two rendered frames. Check the input accumulated for that frame.
     var returned = drag(face(&g, 0), 3, 0);
-    returned.maxTravel2 = 80 * 80;
+    const excursion = [_]d.Point{ .{ .x = returned.pressX, .y = returned.pressY }, .{ .x = returned.pressX, .y = returned.pressY + 80 }, .{ .x = returned.x, .y = returned.y } };
+    returned.samples = &excursion;
+    returned.sampleCount = excursion.len;
     step(&g, returned);
     try expectCancelled(&g);
     step(&g, drag(face(&g, 0), 12, 0));
@@ -686,7 +688,9 @@ fn testQuickGestures() !void {
     g.shots = .{ 2, 2, 2 };
     var crossed = drag(face(&g, 0), 0, 87);
     crossed.touch = 1;
-    crossed.cancelHit = 1;
+    const swipe = [_]d.Point{ .{ .x = crossed.pressX, .y = crossed.pressY }, .{ .x = 265, .y = 542 }, .{ .x = 45, .y = 542 }, .{ .x = crossed.x, .y = crossed.y } };
+    crossed.samples = &swipe;
+    crossed.sampleCount = swipe.len;
     step(&g, crossed);
     if (g.phase != .aim or g.totalShots != 6 or g.shots[0] != 2) return error.CancelChangedCounts;
     var shot = drag(face(&g, 0), 0, controls.returnRadius + 2);

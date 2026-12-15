@@ -15,25 +15,6 @@ pub const Frame = extern struct {
     split: u32,
     camera: Camera,
     quit: c_int,
-    state: c_int,
-    round: c_int,
-    player: c_int,
-    shots: c_int,
-    capture: c_int,
-    pawnX: f32,
-    pawnY: f32,
-    pawnR: f32,
-    canShoot: c_int,
-    power: f32,
-    topView: c_int,
-    contact: c_int,
-    eyeX: f32,
-    eyeY: f32,
-    eyeZ: f32,
-    local: c_int,
-    duo: c_int,
-    live: c_int,
-    placed: c_int,
 };
 pub const Input = extern struct {
     dt: f32,
@@ -50,9 +31,8 @@ pub const Input = extern struct {
     wheel: f32 = 0,
     turn: f32 = 0,
     lift: f32 = 0,
-    tour: c_int = 0,
-    cancelHit: c_int = 0,
-    maxTravel2: f32 = 0,
+    samples: ?[*]const Point = null,
+    sampleCount: usize = 0,
 };
 pub const Hit = extern struct {
     x: f32 = 0,
@@ -68,7 +48,8 @@ pub const Hit = extern struct {
         return v(h.x, h.y, h.z);
     }
 };
-pub const Point = struct { x: f32, y: f32 };
+pub const Point = PointerSample;
+pub const PointerSample = extern struct { x: f32, y: f32 };
 pub const Pose = extern struct {
     x: f32,
     y: f32,

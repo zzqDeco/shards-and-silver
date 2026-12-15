@@ -236,11 +236,11 @@ fn sync(g: *r.Game, p: *const Snapshot, state: r.State) void {
         pending = null;
         if (state == .rolling) {
             r.sound(1, 0.44 + @sqrt(d.dot(p.velocity, p.velocity)) * 0.041);
-            if (r.tracing and p.player == g.localPlayer()) _ = printf("LAN guest confirmed serial=%d strike=%.4f,%.4f spin=%.4f role=%d\n", m.serial - 1, @as(f64, m.ox), @as(f64, m.oz), @as(f64, p.spin), @as(c_int, g.role));
+            if (r.tracing() and p.player == g.localPlayer()) _ = printf("LAN guest confirmed serial=%d strike=%.4f,%.4f spin=%.4f role=%d\n", m.serial - 1, @as(f64, m.ox), @as(f64, m.oz), @as(f64, p.spin), @as(c_int, g.role));
         }
         if (state == .aim) r.sound(0, 0.26);
         if (state == .settle or state == .finish) r.sound(5, 0.66);
-        if (r.tracing and state == .finish) _ = printf("LAN guest final=%d/%d/%d shots=%d\n", p.scores[0], p.scores[1], p.scores[2], m.serial);
+        if (r.tracing() and state == .finish) _ = printf("LAN guest final=%d/%d/%d shots=%d\n", p.scores[0], p.scores[1], p.scores[2], m.serial);
     }
     g.player = p.player;
     g.placed = p.placed;
@@ -271,7 +271,7 @@ fn sync(g: *r.Game, p: *const Snapshot, state: r.State) void {
     p.place(g);
     const pawn = p.poses[p.player];
     g.velocity = if (state == .rolling and p.time == 0) g.shotVelocity else d.v(pawn.vx, pawn.vy, pawn.vz);
-    if (r.tracing and changed and state == .settle) {
+    if (r.tracing() and changed and state == .settle) {
         _ = printf(
             "LAN guest round %d shots=%d/%d/%d awards=%d,%d,%d,%d totals=%d/%d/%d nearest=%d,%d,%d,%d alive=%u\n",
             @as(c_int, @intCast(g.round + 1)),
@@ -332,7 +332,7 @@ fn guest(g: *r.Game, in: d.Input) void {
             g.role = @intCast(role);
             g.reset(p.gesture.table);
             r.sound(5, 0.5);
-            if (r.tracing) _ = printf("LAN table=%u bodies=%u role=%d\n", p.gesture.table, @as(u32, @intCast(g.n)), role);
+            if (r.tracing()) _ = printf("LAN table=%u bodies=%u role=%d\n", p.gesture.table, @as(u32, @intCast(g.n)), role);
         } else if (role != g.role) {
             if (locked or g.role != 3 or role != 2) return leave(g, rejected);
             // Same chair in the room. Keep the walk and handoff on their
@@ -342,7 +342,7 @@ fn guest(g: *r.Game, in: d.Input) void {
                 g.placed = 0;
                 g.putDown(1);
             }
-            if (r.tracing) _ = printf("LAN reseated role=2 placed=%u\n", g.placed);
+            if (r.tracing()) _ = printf("LAN reseated role=2 placed=%u\n", g.placed);
         }
         if (locked and p.players != g.players) return leave(g, rejected);
         if (p.gesture.table != g.table) {
@@ -368,7 +368,7 @@ fn guest(g: *r.Game, in: d.Input) void {
             continue;
         }
         if (!locked) return leave(g, rejected);
-        if (r.tracing and !live) {
+        if (r.tracing() and !live) {
             var gap: f32 = 0;
             for (g.bodies, p.poses) |b, pose| {
                 const delta = b.pos() - pose.pos();
@@ -418,12 +418,12 @@ fn receive(g: *r.Game, slot: c_int, bit: u32) bool {
         }
         if (g.phase != .aim or g.player != role - 1 or m.serial != g.totalShots or m.round != g.round) continue;
         if (g.help and m.release == 1) continue;
-        if (r.tracing and g.power > 0 and m.power == 0) _ = printf("LAN guest cleared serial=%d strike=%.4f,%.4f role=%d\n", m.serial, @as(f64, m.ox), @as(f64, m.oz), role);
+        if (r.tracing() and g.power > 0 and m.power == 0) _ = printf("LAN guest cleared serial=%d strike=%.4f,%.4f role=%d\n", m.serial, @as(f64, m.ox), @as(f64, m.oz), role);
         m.apply(g);
         if (m.release == 1) {
             g.fire(g.aim * d.s(r.launchSpeed(g.power)));
             launchSpin = body_spin(g.bodies[g.player].id);
-            if (r.tracing) _ = printf("LAN guest shot accepted serial=%d strike=%.4f,%.4f spin=%.4f role=%d\n", m.serial, @as(f64, m.ox), @as(f64, m.oz), @as(f64, launchSpin), role);
+            if (r.tracing()) _ = printf("LAN guest shot accepted serial=%d strike=%.4f,%.4f spin=%.4f role=%d\n", m.serial, @as(f64, m.ox), @as(f64, m.oz), @as(f64, launchSpin), role);
         }
     }
     return true;
@@ -465,12 +465,12 @@ fn host(g: *r.Game, in: d.Input) void {
             locked = true;
             g.beginMatch(ready);
             canStartDuo = false;
-            if (r.tracing) _ = printf("LAN begin players=%d table=%d\n", @as(c_int, @intCast(g.players)), @as(c_int, @intCast(g.table)));
+            if (r.tracing()) _ = printf("LAN begin players=%d table=%d\n", @as(c_int, @intCast(g.players)), @as(c_int, @intCast(g.table)));
         }
     }
     if (!live and g.phase == .aim and (seated | 1) == links) {
         live = true;
-        if (r.tracing) _ = printf("LAN all seated mask=%d placed=%d\n", links, g.placed);
+        if (r.tracing()) _ = printf("LAN all seated mask=%d placed=%d\n", links, g.placed);
     }
     if (links != 1) share(g, null);
 }
@@ -499,7 +499,7 @@ fn open(g: *r.Game) void {
     room();
     g.role = 1;
     g.reset(g.nextTable);
-    if (r.tracing) _ = printf("LAN table=%u bodies=%u role=1\n", @as(u32, @intCast(g.table)), @as(u32, @intCast(g.n)));
+    if (r.tracing()) _ = printf("LAN table=%u bodies=%u role=1\n", @as(u32, @intCast(g.table)), @as(u32, @intCast(g.n)));
 }
 fn enterCode(g: *r.Game, in: d.Input) void {
     if (in.pressed == 0) return;

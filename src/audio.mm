@@ -231,4 +231,6 @@ void sound_init(){
     printf("sokol_audio valid=1 sample_rate=%d\n",saudio_sample_rate());
 }
 void sound_close(){saudio_shutdown();}
+#ifdef SHARDS_TEST
 extern "C" void sound_offline(float* data,int count){mix(data,count,1);}
+#endif
