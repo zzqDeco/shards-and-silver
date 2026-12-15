@@ -14,3 +14,5 @@ for name in logic bounce; do
 done
 clang++ -O2 -std=c++17 -DSHARDS_TEST -I.deps tests/audio.mm -framework Foundation -framework CoreAudio -framework AudioToolbox -o build/test-audio
 build/test-audio
+clang++ -O2 -std=c++17 tests/transport.cpp -o build/test-transport
+build/test-transport

@@ -1,4 +1,4 @@
-// Protocol 7. Each client animates its own walk and setup. Only the host
+// Protocol 8. Each client animates its own walk and setup. Only the host
 // advances physics. Seat zero is the host; each TCP stream owns one seat.
 const d = @import("draw.zig");
 const r = @import("rules.zig");
@@ -33,6 +33,11 @@ var links: u32 = 0;
 var waiting: u32 = 0;
 var seated: u32 = 0;
 var locked = false;
+var lastAction: ?Move = null;
+var heartbeat: f32 = 0;
+var nextPose: f32 = 0;
+var sentPhase: r.State = .opening;
+var sentLinks: u32 = 0;
 const disconnected = "连接中断，对局已结束";
 const rejected = "连接失败，请检查桌号、版本和局域网";
 
@@ -60,6 +65,9 @@ fn leave(g: *r.Game, hint: []const u8) void {
     seated = 0;
     locked = false;
     live = false;
+    lastAction = null;
+    nextPose = 0;
+    sentLinks = 0;
     room();
     errorHint = hint;
     mode = if (hint.len == 0) .solo else .failed;
@@ -209,8 +217,7 @@ fn share(g: *const r.Game, departing: ?u32) void {
         }
         p.awards = g.awarded;
     }
-    // Animate towards the host's settled poses, including the small settling
-    // distance between the map's spawn heights and the actual tabletop.
+    // All entrances and rematches end at the host’s actual poses.
     if (locked) {
         for (g.bodies, 0..) |b, i| {
             p.poses[i] = b.pose;
@@ -316,7 +323,7 @@ fn guest(g: *r.Game, in: d.Input) void {
     if (status == 0) return;
     g.contactCount = 0;
     var p: Snapshot = undefined;
-    for (0..8) |_| {
+    while (true) {
         const got = net_read(0, &p, @sizeOf(Snapshot));
         if (got < 0) return leave(g, if (g.phase == .finish) "" else disconnected);
         if (got == 0) break;
@@ -390,7 +397,14 @@ fn guest(g: *r.Game, in: d.Input) void {
     if (g.phase == .returning) return leave(g, "");
     // The same release is retried until the authoritative serial advances.
     const action = pending orelse Move.capture(g, false);
-    net_write(0, &action, @sizeOf(Move), 0);
+    heartbeat -= in.dt;
+    // Pointer changes and releases are immediate. An idle client only
+    // acknowledges its seat once a second; repeat a paused shot until ack.
+    if (lastAction == null or !@import("std").meta.eql(lastAction.?, action) or heartbeat <= 0) {
+        net_write(0, &action, @sizeOf(Move), 0);
+        lastAction = action;
+        heartbeat = if (action.release == 1) 0.12 else 1;
+    }
 }
 
 // Login/ready/arrival flags belong to the stream. A client cannot advance
@@ -401,7 +415,7 @@ fn receive(g: *r.Game, slot: c_int, bit: u32) bool {
     if (role == 0) return true;
     links |= bit;
     var m: Move = undefined;
-    for (0..8) |_| {
+    while (true) {
         const got = net_read(slot, &m, @sizeOf(Move));
         if (got < 0) return false;
         if (got == 0) break;
@@ -472,7 +486,15 @@ fn host(g: *r.Game, in: d.Input) void {
         live = true;
         if (r.tracing()) _ = printf("LAN all seated mask=%d placed=%d\n", links, g.placed);
     }
-    if (links != 1) share(g, null);
+    // Broadcast motion at 30 Hz. Never defer a phase change, contact,
+    // handoff, launch or disconnect behind an ordinary pose.
+    nextPose -= in.dt;
+    if (links != 1 and (nextPose <= 0 or g.phase != sentPhase or links != sentLinks or g.contactCount != 0 or g.time == 0)) {
+        share(g, null);
+        sentPhase = g.phase;
+        sentLinks = links;
+        nextPose = 1.0 / 30.0;
+    }
 }
 
 pub fn digit(x: f32, y: f32) ?u8 {

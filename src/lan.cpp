@@ -18,13 +18,23 @@
 
 namespace {
 constexpr uint16_t port=43672;
-constexpr uint32_t protocol=0x53535607;
+// Versioned records, including both sides of the handshake. Body fields
+// use the same little-endian Apple ABI; length always excludes this header.
+enum class Packet : uint8_t { hello=1, seat, move, table };
+struct Header {
+    uint32_t magic;
+    uint16_t bytes;
+    Packet kind;
+    uint8_t version;
+};
+static_assert(sizeof(Header)==8);
+constexpr uint32_t magic=0x53534c4e;
+constexpr uint8_t version=8;
 using Clock=std::chrono::steady_clock;
 using namespace std::chrono_literals;
 #ifdef SHARDS_TEST
 bool testOnly=false;
-#else
-constexpr bool testOnly=false;
+
 #endif
 bool host=false;
 int listener=-1;
@@ -37,7 +47,9 @@ bool configure(int fd){
         setsockopt(fd,IPPROTO_TCP,TCP_NODELAY,&on,sizeof(on))==0;
 }
 uint32_t chooseAddress(){
+#ifdef SHARDS_TEST
     if(testOnly)return INADDR_LOOPBACK;
+#endif
     ifaddrs *list=nullptr;
     if(getifaddrs(&list)!=0)return 0;
     uint32_t result=0;
@@ -59,10 +71,13 @@ struct Peer {
     int fd=-1;
     int role=0;
     bool connecting=false,lost=false;
-    // One frame in flight, plus room for the final departure notice.
-    uint8_t rx[2048],tx[2*sizeof(rx)];
+    // The receive cursor spans any number of short reads. Reserve a final
+    // record so the reason for leaving follows every accepted snapshot.
+    static constexpr size_t payload=4096;
+    static constexpr size_t record=sizeof(Header)+payload;
+    uint8_t rx[record],tx[16*record];
     size_t got=0,remaining=0,offset=0;
-    Clock::time_point received,sent;
+    Clock::time_point received,progress;
 
     void drop(){
         if(fd>=0)close(fd);
@@ -71,28 +86,44 @@ struct Peer {
     void flush(){
         if(!remaining)return;
         auto n=send(fd,tx+offset,remaining,0);
-        if(n>0){offset+=size_t(n);remaining-=size_t(n);}
+        if(n>0){offset+=size_t(n);remaining-=size_t(n);progress=Clock::now();}
         else if(n==0 || !transient())lost=true;
     }
-    void write(const void *p,size_t size,bool final=false){
-        // In-flight bytes belong to one complete record. Skip newer poses
-        // until these drain. The guest repeats any unacknowledged release.
-        if(remaining && !final)return;
-        if(!remaining)offset=0;
-        if(size>sizeof(tx)-offset-remaining){lost=true;return;}
-        memcpy(tx+offset+remaining,p,size);
-        remaining+=size;sent=Clock::now();
+    void write(Packet kind,const void *data,size_t size,bool final=false){
+        const size_t total=sizeof(Header)+size;
+        const size_t limit=sizeof(tx)-(final?0:record);
+        if(size>payload || total+remaining>limit) {
+            fprintf(stderr,"LAN seat %d exceeded send queue (%zu bytes pending)\n",role,remaining);
+            lost=true;
+            return;
+        }
+        if(!remaining){offset=0;progress=Clock::now();}
+        else if(offset+remaining+total>sizeof(tx)){
+            memmove(tx,tx+offset,remaining);
+            offset=0;
+        }
+        Header h{htonl(magic),htons(uint16_t(size)),kind,version};
+        auto *target=tx+offset+remaining;
+        memcpy(target,&h,sizeof(h));
+        memcpy(target+sizeof(h),data,size);
+        remaining+=total;
         flush();
     }
-    int read(void *p,size_t size){
-        if(size>sizeof(rx) || size<=got)return -1;
-        // Drain already buffered fragments of this record before yielding.
-        while(got<size){
-            auto n=recv(fd,rx+got,size-got,0);
+    int read(Packet kind,void *data,size_t size){
+        if(size>payload)return -1;
+        while(got<sizeof(Header)+size) {
+            const auto target=got<sizeof(Header)?sizeof(Header):sizeof(Header)+size;
+            auto n=recv(fd,rx+got,target-got,0);
             if(n<=0)return n<0 && transient()?0:-1;
             got+=size_t(n);
+            if(got==sizeof(Header)){
+                Header h;
+                memcpy(&h,rx,sizeof(h));
+                if(ntohl(h.magic)!=magic || h.version!=version || h.kind!=kind || ntohs(h.bytes)!=size)return -1;
+            }
         }
-        memcpy(p,rx,size);got=0;received=Clock::now();
+        memcpy(data,rx+sizeof(Header),size);
+        got=0;received=Clock::now();
         return 1;
     }
 } peers[2];
@@ -146,7 +177,10 @@ extern "C" int net_open(int server,uint32_t code){
         int on=1;
         if(setsockopt(fd,SOL_SOCKET,SO_REUSEADDR,&on,sizeof(on)) ||
            bind(fd,(sockaddr*)&addr,sizeof(addr)) || listen(fd,2)){net_close();return -1;}
-        pin=testOnly?123456:100000+arc4random_uniform(900000);
+        pin=100000+arc4random_uniform(900000);
+#ifdef SHARDS_TEST
+        if(testOnly)pin=123456;
+#endif
         return int((address&255)*1000000+pin);
     }
     auto &p=peers[0];
@@ -177,7 +211,7 @@ extern "C" int net_status(int slot){
     auto &p=peers[slot];
     if(p.fd<0)return 0;
     const auto now=Clock::now();
-    if(now-p.received>(p.role?18s:8s) || (p.remaining && now-p.sent>8s))return -1;
+    if(now-p.received>(p.role?18s:8s) || (p.remaining && now-p.progress>8s))return -1;
     if(p.connecting){
         pollfd event{p.fd,POLLOUT,0};
         const int ready=poll(&event,1,0);
@@ -185,27 +219,27 @@ extern "C" int net_status(int slot){
         int err=0;socklen_t len=sizeof(err);
         if(getsockopt(p.fd,SOL_SOCKET,SO_ERROR,&err,&len)||err)return -1;
         p.connecting=false;
-        const uint32_t login[]={protocol,pin};
-        p.write(login,sizeof(login));
+        const uint32_t login=htonl(pin);
+        p.write(Packet::hello,&login,sizeof(login));
     }
     p.flush();
     if(p.lost)return -1;
     if(p.role)return p.role;
-    uint32_t hello[2];
-    int received=p.read(hello,sizeof(hello));
+    uint32_t value;
+    int received=p.read(host?Packet::hello:Packet::seat,&value,sizeof(value));
     if(received<=0)return received;
-    if(hello[0]!=protocol)return -1;
+    value=ntohl(value);
     if(host){
-        if(hello[1]!=pin)return -1;
+        if(value!=pin)return -1;
         p.role=slot+2;
-        const uint32_t ok[]={protocol,uint32_t(p.role)};
-        p.write(ok,sizeof(ok));
+        const uint32_t ok=htonl(p.role);
+        p.write(Packet::seat,&ok,sizeof(ok));
     }else{
-        if(hello[1]!=2 && hello[1]!=3)return -1;
-        p.role=int(hello[1]);
+        if(value!=2 && value!=3)return -1;
+        p.role=int(value);
     }
-    printf("LAN authenticated role=%s loopback=%d protocol=%u seat=%d\n",host?"host":"guest",testOnly,protocol&255,p.role-1);
+    printf("LAN authenticated role=%s protocol=%u seat=%d\n",host?"host":"guest",version,p.role-1);
     return p.role;
 }
-extern "C" void net_write(int slot,const void *p,unsigned n,int final){peers[slot].write(p,n,final!=0);}
-extern "C" int net_read(int slot,void *p,unsigned n){return peers[slot].read(p,n);}
+extern "C" void net_write(int slot,const void *p,unsigned n,int final){peers[slot].write(host?Packet::table:Packet::move,p,n,final!=0);}
+extern "C" int net_read(int slot,void *p,unsigned n){return peers[slot].read(host?Packet::move:Packet::table,p,n);}
