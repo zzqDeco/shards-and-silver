@@ -12,7 +12,7 @@ mac="$work/Shards-Mac"
 mkdir -p "$mac"/{build/macosx,scripts}
 mkdir "$mac/macos"
 cp macos/{Info.plist,Crest.icns} "$mac/macos/"
-cp ThirdPartyNotices.txt "$mac/"
+cp LICENSE ThirdPartyNotices.txt "$mac/"
 cp scripts/{bundle,kosmic}.sh "$mac/scripts/"
 cp build/macosx/{Shards,driver.txt} "$mac/build/macosx/"
 grep -qx kosmic "$mac/build/macosx/driver.txt"
@@ -22,7 +22,7 @@ out="$PWD/build/packages"
 # Use an explicit source allowlist even when packaging in a signed local checkout.
 python3 - "$out/Shards-$version-iOS-source.zip" <<'PY'
 import sys,zipfile,pathlib
-roots=['src','scripts','shaders','ios','tests','macos','Shards.xcodeproj','project.yml','ThirdPartyNotices.txt','README.md','CONTRIBUTING.md','Play.command']
+roots=['src','scripts','shaders','ios','tests','macos','docs','Shards.xcodeproj','project.yml','LICENSE','ThirdPartyNotices.txt','README.md','CONTRIBUTING.md','Play.command']
 with zipfile.ZipFile(sys.argv[1],'w',zipfile.ZIP_DEFLATED) as out:
     for name in roots:
         node=pathlib.Path(name)

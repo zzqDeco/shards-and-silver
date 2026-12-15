@@ -10,7 +10,7 @@ mkdir -p "$base"/{MacOS,Frameworks,Resources}
 cp macos/Info.plist "$base/"
 cp macos/Crest.icns "$base/Resources/"
 cp build/macosx/Shards "$base/MacOS/"
-cp ThirdPartyNotices.txt "$base/Resources/"
+cp LICENSE ThirdPartyNotices.txt "$base/Resources/"
 if [[ $(cat build/macosx/driver.txt) == kosmic ]]; then
     sdk=.deps/sdk/macOS
     cp -L "$sdk/lib/libvulkan.1.dylib" "$sdk/lib/libvulkan_kosmickrisp.dylib" "$base/Frameworks/"
