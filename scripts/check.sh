@@ -2,6 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 scripts/deps.sh macosx
+tests/launchers.sh
 scripts/zig.sh fmt --check src/*.zig
 scripts/test.sh
 scripts/build.sh

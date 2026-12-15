@@ -16,23 +16,13 @@ cp ThirdPartyNotices.txt "$mac/"
 cp scripts/{bundle,kosmic}.sh "$mac/scripts/"
 cp build/macosx/{Shards,driver.txt} "$mac/build/macosx/"
 grep -qx kosmic "$mac/build/macosx/driver.txt"
-cat > "$mac/Play.command" <<'PLAY'
-#!/bin/bash
-set -eu
-cd "$(dirname "$0")"
-if [[ ! -x 'build/lan/Shards & Silver.app/Contents/MacOS/Shards' ]]; then
-  scripts/kosmic.sh
-  scripts/bundle.sh
-fi
-open "build/lan/Shards & Silver.app"
-PLAY
-chmod +x "$mac/Play.command"
+cp Play.command "$mac/"
 out="$PWD/build/packages"
 (cd "$work" && zip -qr "$out/Shards-$version-macOS-arm64.zip" Shards-Mac)
 # Use an explicit source allowlist even when packaging in a signed local checkout.
 python3 - "$out/Shards-$version-iOS-source.zip" <<'PY'
 import sys,zipfile,pathlib
-roots=['src','scripts','shaders','ios','tests','macos','Shards.xcodeproj','project.yml','ThirdPartyNotices.txt','README.md','CONTRIBUTING.md','Play Simulator.command','Install iPhone.command','Play.command']
+roots=['src','scripts','shaders','ios','tests','macos','Shards.xcodeproj','project.yml','ThirdPartyNotices.txt','README.md','CONTRIBUTING.md','Play.command']
 with zipfile.ZipFile(sys.argv[1],'w',zipfile.ZIP_DEFLATED) as out:
     for name in roots:
         node=pathlib.Path(name)
