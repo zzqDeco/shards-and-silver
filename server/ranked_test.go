@@ -68,10 +68,12 @@ func (a *sampleAccounts) authorize(_ context.Context, match uint64, layout byte,
 
 type arena struct {
 	*testing.T
-	ctx  context.Context
-	l    *league
-	a    *sampleAccounts
-	urls [4]string
+	ctx      context.Context
+	l        *league
+	a        *sampleAccounts
+	urls     [4]string
+	sessions [4]string
+	offers   [3]uint64
 }
 
 func isolated(t *testing.T, worker string) *arena {
@@ -95,7 +97,15 @@ func isolated(t *testing.T, worker string) *arena {
 }
 func (s *arena) open(i int, op byte, layout byte, order uint64) *websocket.Conn {
 	s.Helper()
-	c, _, err := websocket.Dial(s.ctx, s.urls[i], nil)
+	var opt websocket.DialOptions
+	if token := s.sessions[i]; token != "" {
+		opt.HTTPHeader = http.Header{"Authorization": {"Bearer " + token}}
+	}
+	url := s.urls[i]
+	if op != 'S' {
+		url = strings.TrimSuffix(url, playPath) + rankedPath
+	}
+	c, _, err := websocket.Dial(s.ctx, url, &opt)
 	if err != nil {
 		s.Fatal(err)
 	}
@@ -191,11 +201,15 @@ func (s *arena) seat(layout byte) ([3]*websocket.Conn, uint64) {
 	var c [3]*websocket.Conn
 	var id uint64
 	for i := range c {
-		c[i] = s.open(i, 'R', layout, 51+uint64(layout))
+		offer := s.offers[i]
+		if offer == 0 {
+			offer = 51 + uint64(layout)
+		}
+		c[i] = s.open(i, 'R', layout, offer)
 		if i < 2 {
 			s.until(c[i], 'W')
 		}
-		if i == 0 && s.read(s.open(0, 'R', layout, 51+uint64(layout)))[0] != 'X' {
+		if i == 0 && s.read(s.open(0, 'R', layout, offer))[0] != 'X' {
 			s.Fatal("duplicate entrant")
 		}
 	}
@@ -413,4 +427,98 @@ func TestRollingReconnect(t *testing.T) {
 	if b := s.read(c[1]); bytes.Equal(b, before) || b[32] != 1 {
 		t.Fatal("clock did not resume or shot repeated")
 	}
+}
+
+// Same identity, ledger and referee used by -players, with only the clock
+// accelerated. Exercise a cancelled match followed by a completed one.
+func TestPaidTable(t *testing.T) {
+	path := os.Getenv("SHARDS_REFEREE")
+	if path == "" {
+		t.Skip("set SHARDS_REFEREE")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	a := testHouse(t, demoRules)
+	l := newLeague(ctx, a, a.book, path)
+	l.grace = 150 * time.Millisecond
+	l.tick = 2 * time.Millisecond
+	h := httptest.NewServer(tableRoutes(ctx, &floor{}, l))
+	defer h.Close()
+	s := &arena{T: t, ctx: ctx, l: l}
+	var ids [3]string
+	for i, name := range []string{"apple", "berry", "cherry"} {
+		id, auth := fixtureUser(t, a, name)
+		ids[i] = id
+		s.urls[i] = strings.Replace(h.URL, "http:", "ws:", 1) + playPath
+		s.sessions[i] = auth.Session
+		profile := s.open(i, 'P', 0, 0)
+		s.offers[i] = le.Uint64(s.read(profile)[10:])
+		profile.CloseNow()
+	}
+	// A queued player may leave for free.
+	queue := s.open(0, 'R', 0, s.offers[0])
+	s.until(queue, 'W')
+	queue.CloseNow()
+	until := time.Now().Add(2 * time.Second)
+	for {
+		l.mu.Lock()
+		empty := len(l.lines[0]) == 0
+		l.mu.Unlock()
+		if empty {
+			break
+		}
+		if time.Now().After(until) {
+			t.Fatal("queue did not drain")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	balances(t, a.book, ids, [3]int64{10, 10, 10})
+	c, _ := s.seat(0)
+	balances(t, a.book, ids, [3]int64{5, 5, 5})
+	c[2].CloseNow()
+	s.until(c[0], 'D')
+	balances(t, a.book, ids, [3]int64{10, 10, 10})
+	c, id := s.seat(0)
+	for i, client := range c {
+		m := make([]byte, moveBytes)
+		m[0], m[8] = byte(i+1), 4
+		s.send(client, m)
+	}
+	var serial uint32
+	for {
+		b := s.read(c[0])
+		if b[0] == 'T' {
+			if le.Uint32(b[9:]) != 1 {
+				t.Fatal("placement missing")
+			}
+			for i, client := range c {
+				if i != 0 {
+					s.until(client, 'T')
+				}
+				if s.read(client)[28] != 7 {
+					t.Fatal("no final")
+				}
+			}
+			break
+		}
+		for _, p := range c[1:] {
+			s.read(p)
+		}
+		if b[28] != 4 || le.Uint32(b[32:]) != serial {
+			continue
+		}
+		m := bytes.Clone(b[20:64])
+		m[0], m[40] = b[12]+1, 1
+		le.PutUint32(m[20:], math.Float32bits(1))
+		le.PutUint32(m[28:], math.Float32bits(.36))
+		le.PutUint32(m[36:], math.Float32bits(.55))
+		s.send(c[b[12]], m)
+		serial++
+	}
+	balances(t, a.book, ids, [3]int64{5, 5, 5})
+	restored := reopen(t, filepath.Dir(a.book.path), demoRules)
+	if restored.book.Ledger.Admissions[id].Status != "spent" || len(restored.book.Receipts) != 1 || restored.book.lookup(ids[0]).Played != 1 {
+		t.Fatal("non-atomic game result")
+	}
+	t.Logf("three authenticated players, dropped table refunded, %d shots, one paid result persisted", serial)
 }

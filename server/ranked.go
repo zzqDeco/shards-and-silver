@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"io"
+	"log"
 	"os/exec"
 	"slices"
 	"sync"
@@ -218,7 +219,13 @@ func (t *contest) sendFrame(i int) bool {
 }
 
 func (l *league) run(t *contest) {
+	var id uint64
 	defer func() {
+		if id != 0 && t.finished.IsZero() {
+			if err := l.book.cancel(id); err != nil {
+				log.Print("ranked refund pending, reload durable state before reopening")
+			}
+		}
 		l.mu.Lock()
 		defer l.mu.Unlock()
 		for _, p := range t.peers {
@@ -250,7 +257,7 @@ func (l *league) run(t *contest) {
 	if _, err = input.Write([]byte{t.layout}); err != nil {
 		return
 	}
-	id, err := l.book.allocate()
+	id, err = l.book.allocate()
 	if err != nil || l.accounts.authorize(ctx, id, t.layout, t.ids, t.offers) != nil {
 		return
 	}

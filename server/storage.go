@@ -1,0 +1,262 @@
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+)
+
+type snapshotFile struct {
+	Version int
+	Data    json.RawMessage
+	Digest  [32]byte
+}
+
+func encodeSeason(state season) ([]byte, error) {
+	b, err := json.Marshal(state)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(snapshotFile{1, b, sha256.Sum256(b)})
+}
+
+var errDamaged = errors.New("inconsistent standings or ledger")
+
+func decodeSeason(b []byte) (season, error) {
+	var state season
+	var file snapshotFile
+	if err := json.Unmarshal(b, &file); err != nil {
+		return state, err
+	}
+	if file.Version != 0 {
+		if file.Version != 1 || sha256.Sum256(file.Data) != file.Digest {
+			return state, errDamaged
+		}
+		b = file.Data
+	}
+	if err := json.Unmarshal(b, &state); err != nil {
+		return state, err
+	}
+	if state.Ratings == nil || state.Receipts == nil {
+		return state, errDamaged
+	}
+	for id, entry := range state.Receipts {
+		if id == 0 || id > state.Next {
+			return state, errDamaged
+		}
+		for _, name := range entry.Result.Players {
+			if _, ok := state.Ratings[name]; !ok {
+				return state, errDamaged
+			}
+		}
+	}
+	// Only legacy ratings-only files had no version or checksum.
+	if v := state.Ledger; v != nil && (file.Version != 1 || !v.consistent(state)) {
+		return state, errDamaged
+	}
+	return state, nil
+}
+
+func (v *ledger) consistent(state season) bool {
+	if v.Players == nil || v.Admissions == nil {
+		return false
+	}
+	balances := map[string]int64{}
+	claims := map[string]uint64{}
+	names := map[string]bool{}
+	type payment struct {
+		id    string
+		match uint64
+	}
+	holds, refunds := map[payment]int64{}, map[payment]int64{}
+	for _, e := range v.Journal {
+		if _, ok := v.Players[e.Account]; !ok {
+			return false
+		}
+		key := payment{e.Account, e.Reference}
+		switch e.Kind {
+		case "welcome":
+			if _, exists := balances[e.Account]; exists || e.Change < 0 {
+				return false
+			}
+		case "daily":
+			if e.Change <= 0 || e.Reference <= claims[e.Account] {
+				return false
+			}
+			claims[e.Account] = e.Reference
+		case "hold":
+			if e.Change >= 0 || holds[key] != 0 {
+				return false
+			}
+			holds[key] = -e.Change
+		case "refund":
+			if e.Change <= 0 || holds[key] != e.Change || refunds[key] != 0 {
+				return false
+			}
+			refunds[key] = e.Change
+		default:
+			return false
+		}
+		balances[e.Account] += e.Change
+		if balances[e.Account] < 0 {
+			return false
+		}
+	}
+	for id, w := range v.Players {
+		balance, ok := balances[id]
+		if !ok || w.ID != id || id == "" || names[w.Name] || balance != w.Balance || claims[id] != w.Claimed {
+			return false
+		}
+		names[w.Name] = true
+	}
+	for id, h := range v.Admissions {
+		r, finished := state.Receipts[id]
+		if id == 0 || id > state.Next || h.Price <= 0 || (finished && r.Result.Players != h.Players) {
+			return false
+		}
+		switch h.Status {
+		case "held":
+			if finished {
+				return false
+			}
+		case "spent":
+			if !finished {
+				return false
+			}
+		case "refunded":
+		default:
+			return false
+		}
+		for _, who := range h.Players {
+			key := payment{who, id}
+			if holds[key] != h.Price || (h.Status == "refunded") != (refunds[key] == h.Price) {
+				return false
+			}
+			delete(holds, key)
+			delete(refunds, key)
+		}
+	}
+	for id := range state.Receipts {
+		if _, ok := v.Admissions[id]; !ok {
+			return false
+		}
+	}
+	return len(holds) == 0 && len(refunds) == 0
+}
+
+func loadStandings(path string) (*standings, error) {
+	s := &standings{path: path}
+	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		s.Ratings = map[string]rating{}
+		s.Receipts = map[uint64]receipt{}
+		return s, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	s.season, err = decodeSeason(b)
+	return s, err
+}
+
+// The private season directory has one writer. Publish the file and sync
+// its parent before acknowledging. Stop admissions on ambiguous disk errors.
+func writeState(path string, data []byte, replace bool) error {
+	dir, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	f, err := os.CreateTemp(dir.Name(), ".pending-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	if _, err = f.Write(data); err == nil {
+		err = f.Sync()
+	}
+	closeErr := f.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	if replace {
+		err = os.Rename(f.Name(), path)
+	} else {
+		err = os.Link(f.Name(), path)
+	}
+	if err != nil {
+		return err
+	}
+	return dir.Sync()
+}
+
+func (s *standings) commit(next season) error {
+	if s.failed != nil {
+		return s.failed
+	}
+	b, err := encodeSeason(next)
+	if err == nil {
+		err = writeState(s.path, b, true)
+	}
+	if err != nil {
+		s.failed = err
+		return err
+	}
+	s.season = next
+	return nil
+}
+
+// Snapshot and restore never replace an existing destination. An online
+// backup reads a single immutable inode even as the writer publishes a new one.
+func copyState(src, dst string) error {
+	b, err := os.ReadFile(src)
+	if err != nil {
+		return err
+	}
+	state, err := decodeSeason(b)
+	if err != nil {
+		return err
+	}
+	if state.Ledger == nil {
+		return errDamaged
+	}
+	if err = writeState(dst, b, false); err != nil {
+		return err
+	}
+	copy, err := os.ReadFile(dst)
+	if err != nil || sha256.Sum256(copy) != sha256.Sum256(b) {
+		return errors.New("snapshot verification failed")
+	}
+	return nil
+}
+
+func stateTask(dir, op, file string) error {
+	if !filepath.IsAbs(dir) {
+		return errors.New("private directory required")
+	}
+	target := filepath.Join(dir, "standings.json")
+	switch op {
+	case "init":
+		b, err := encodeSeason(season{Ledger: newLedger(), Ratings: map[string]rating{}, Receipts: map[uint64]receipt{}})
+		if err != nil {
+			return err
+		}
+		return writeState(target, b, false)
+	case "backup", "restore":
+		if !filepath.IsAbs(file) {
+			return errors.New("absolute snapshot path required")
+		}
+		if op == "backup" {
+			return copyState(target, file)
+		}
+		return copyState(file, target)
+	default:
+		return fmt.Errorf("unknown state action %q", op)
+	}
+}

@@ -8,8 +8,7 @@ import (
 	"strings"
 )
 
-// Account identity, the benefit period and the price are issued outside the
-// game. No user ID, amount, balance or date is accepted in the game protocol.
+// The authority sets the identity, benefit period and price. No user ID, amount, balance or date is accepted in the game protocol.
 type profile struct {
 	period, offer      uint64
 	balance, gift, fee string // exact decimal display strings, no rounding
@@ -56,6 +55,9 @@ func (l *league) handle(ctx context.Context, req *http.Request, p *player, b []b
 	}
 	p.account = l.accounts.identify(req)
 	if p.account == "" {
+		if _, ok := l.accounts.(*house); ok {
+			return []byte{'I'}, false
+		}
 		return []byte{'U'}, false
 	}
 	layout := b[3]
