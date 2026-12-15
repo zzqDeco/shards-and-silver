@@ -1,6 +1,25 @@
 # Ranked play · pre-release
 
-The public service runs casual matches. The Apple client has no production sign-in yet. Without verified identity, daily gifts are unavailable and the ranked page offers free practice. No real tokens have been issued or spent.
+The public service currently runs casual matches only. An isolated build supports private game accounts on Mac and iPhone. Visit the keeper or choose Ranked at Table I to sign in, register, or recover an account. Free practice and casual play need no account.
+
+## Game tokens
+
+| Event | Default | Server flag |
+| --- | --- | --- |
+| First registration | 10 once | `-welcome-tokens` |
+| Claim from the keeper | 30 per day | `-daily-tokens` |
+| New benefit day | 04:00 UTC+8 | `-reset-hour` |
+| Ranked entry | 5 per seat | `-ranked-cost` |
+
+These integers are game balances. There is no cash value, blockchain, shop, transfer or payout. The server owns the clock and admission price. A changed quote requires confirmation again. Waiting, local practice, casual matches and LAN matches are free.
+
+All three holds commit together after matchmaking. A failed admission leaves every balance untouched. After disconnection the hold remains until the player returns or the table times out. A cancellation, failed game, expired table or three-way tie returns each original hold once. A valid result consumes the holds in the same commit as the three updated ratings and match receipt. Partial ties count. At startup any remaining incomplete tables are refunded at the original prices.
+
+## Account and recovery
+
+A stable random player ID links balances and standings. The login name is a separate case-insensitive handle. Use 3–32 ASCII letters, digits, hyphens or underscores and a unique password of 15–128 characters. The service uses a random salt and PBKDF2-HMAC-SHA256 with 600,000 iterations. It limits concurrent verification and attempts per minute. The Apple client keeps a session in memory for at most 12 hours. Sign in again after restarting the client or service. Session secrets are excluded from snapshots.
+
+Save the single-use recovery code privately. A successful recovery retains the ID, balance, daily eligibility and ratings, rotates the code and invalidates all previous sessions. Sign-out revokes that session. There is no email service or administrator bypass. Losing both password and recovery code can leave the account inaccessible. The account service does not receive Teamie passwords or cookies.
 
 ## Play and progression
 
@@ -16,21 +35,41 @@ The following parameters are specific to this game. The design draws on [Glicko]
 
 ## Reproduce in isolation
 
-Run from the project root with the cached game dependencies. The replay uses three hidden Mac clients, independent loopback identities and synthetic values from the Go test binary. Use a fresh capture directory for each run.
+Use a cached Go 1.24+ toolchain and game dependencies. These checks spawn temporary loopback services, a native Apple transport probe and independent game workers. They never need real player credentials.
 
 ```sh
 server/referee.sh macosx
-scripts/build.sh test
+clang++ -std=c++17 -fobjc-arc -framework Foundation -framework AppKit tests/player.mm -o build/player-probe
 cd server
 export SHARDS_REFEREE="$PWD/../build/macosx/shards-referee"
-go test -race -count=1 ./...
-SHARDS_RANKED_CAPTURE=ranked-local go test -race -count=1 -timeout 5m -run TestMacReplay .
+export SHARDS_PLAYER_PROBE="$PWD/../build/player-probe"
+export SHARDS_SERVICE="$PWD/../build/isolated-service"
+go build -buildvcs=false -o "$SHARDS_SERVICE" .
+go vet ./...
+go test -race -count=1 -timeout=180s ./...
 ```
 
-## Before deployment
+The separate three-window replay uses synthetic identities and a temporary account provider. It verifies game presentation only. It does not establish that login is deployed.
 
-1. Integrate an approved sign-in flow for the Apple client. The service sends the existing bearer session only to the private authority's `/identify` endpoint over a Unix socket. The authority must verify it and return a stable, unique account. User-supplied account labels are ignored.
-2. Agree on token nature, origin, precision, reward amount and reset time, entry cost, charging point, cancellation, refunds and settlement. The authority must implement `/view`, atomic `/claim` by account and period, and `/authorize` for the three account-bound offers. The current integration checks admission only. There is no production monetary settlement.
-3. Review the Linux bundle and resource limits. Use one writer and a private durable season directory. The process needs `-season-dir` and `-accounts-socket` together. Both are absent by default. Back up and restore-test the directory. The single-writer JSON store rewrites the season on each commit. Reassess size before expanding beyond the pilot.
-4. After approval, start an isolated candidate on the private network, verify account binding, cold restart, replay, reconnect and casual compatibility, then drain sessions before switching the game route. Keep the old service available. Check existing services and WebSockets after a switch.
-5. If checks fail, close new admissions, drain the candidate and restore the old casual route. Preserve the season and any external ledger for reconciliation. Never restore an old ledger over newer transactions.
+## Private storage and backups
+
+One process holds an exclusive directory lock. A snapshot contains player password verifiers, recovery code hashes, balances, a journal, seat charges, placement progress, MMR and results. The service writes a private file, syncs it, atomically publishes it and syncs the parent directory before acknowledging. A storage failure closes admissions and changes the health check to 503. A missing or damaged player file blocks startup. The checksum detects accidental corruption and does not encrypt data. Use private storage and protect every backup like the live database.
+
+The commands below describe the candidate only. Use absolute paths in approved directories. Run initialization once for a new directory. The old external authority option remains separate and cannot use a player store.
+
+```sh
+/shards-relay -season-dir /data -state init
+/shards-relay -players -season-dir /data -referee /shards-referee -listen :17861
+/shards-relay -season-dir /data -state backup -snapshot /backup/unique.snapshot
+/shards-relay -season-dir /empty -state restore -snapshot /backup/unique.snapshot
+```
+
+Backup reads one committed inode and verifies the copy. Creation and restore refuse to overwrite an existing file. Validate restores in a separate private directory. A restored older snapshot loses later transactions and can re-enable old password verifiers. Reconcile every intervening posting and account reset before using restored data. Never overwrite live state during a routing rollback. The single-writer JSON snapshot rewrites the full journal per commit. Limit the pilot to one ranked table and monitor size and write latency before expanding.
+
+## Candidate routing and rollback · pending approval
+
+1. Back up and validate the active proxy configuration. Recheck existing routes, active sockets, storage and memory. Prepare a private host directory writable only by the candidate UID, plus a protected backup destination. Keep the container root read-only and the port private. Use the existing bridge, a distinct container name and independent resource limits. Start with one worker at a time.
+2. Initialize the new player store once. Start a candidate from the verified Linux bundle. Test with disposable data on a different mount, then start the clean store. Check health, identity, refunds, CPU, memory, restart and recovery before routing users.
+3. Keep the current `GET /shards/v1/play` casual upstream and its authorization stripping unchanged. Add only WebSocket `GET /shards/v1/ranked` and HTTPS `POST /shards/v1/account/{register,login,recover,logout}` to the candidate on the same origin. Forward game authorization on these routes only. Strip cookies and proxy credentials. Suppress request bodies, tokens and recovery data in logs. Keep `/healthz` internal.
+4. Check the entire proxy configuration. Drain active matches first and choose a quiet window for the reload because existing WebSockets may close. Verify Teamie reconnection, casual play, signed-in play, daily claims and a full ranked match.
+5. On failure, close new admissions, drain or cancel the candidate, take a verified snapshot and revert just the two new route groups. Validate, reload and recheck the original services. Stop the isolated candidate. Keep its data and backups for reconciliation.

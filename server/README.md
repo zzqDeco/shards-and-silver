@@ -8,7 +8,7 @@ Table I can match **three players on the same layout**. Clients open outbound We
 
 ## Test on a Mac
 
-Run these commands from the repository root with Go 1.23 or newer and the usual game build tools. The relay uses the pinned [coder/websocket](https://github.com/coder/websocket) module. The game uses Foundation on both Apple platforms.
+Run these commands from the repository root with Go 1.24 or newer and the usual game build tools. The relay uses the pinned [coder/websocket](https://github.com/coder/websocket) module. The game uses Foundation on both Apple platforms.
 
 ```sh
 (cd server && go mod verify && go vet ./... && go test -race ./... && go build -o ../build/relay .)
@@ -38,7 +38,7 @@ Run `server/package.sh` to produce a Linux amd64 Docker build context under `bui
 
 The standalone binary defaults to `127.0.0.1:17861`. The container listens on port 17861 in its own namespace. Connect it only to a private proxy network, without a published host port. Use a non-root user, read-only filesystem, no capabilities and a bounded CPU and memory allowance. Only the proxy needs a public TLS listener. Keep the internal `GET /healthz` check private. It should return 204.
 
-An existing Caddy HTTPS site can forward just the WebSocket upgrade with the following handler. Place it ahead of any fallback after checking existing matcher order.
+The following handler is exclusively for the casual service. See the [separate player routes](RANKED.md) before enabling game accounts. Place it ahead of any fallback after checking existing matcher order.
 
 ```caddyfile
 @shards {
