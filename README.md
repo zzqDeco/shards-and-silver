@@ -1,22 +1,40 @@
-# Shards & Silver · 碎剑与银币
+# Shards & Silver
 
-在酒馆选一张长桌，弹出你的家徽。把对手顶远，借断剑反弹，或撞散木堆让银币换个落点。三轮后，银币总值最高的骑士获胜。
+在酒馆里弹出家徽，争夺三枚银币。第一弹可以瞄准木堆，也可以把对手从银币旁边挤开。**银币停在哪里，才决定谁得分。**
 
-## 开局
+## 试玩
 
-1. 在 Apple Silicon Mac 上双击 `Play.command`。已经构建过也可以直接打开 `build/Shards & Silver.app`。默认在主显示器全屏运行。
-2. 点「开始匹配」，直接点任一桌即可和两名电脑骑士开局。座位旁的三颗菱形表示剩余弹数。
-3. 你执青绿色苍鹿。轮到自己时，在桌上任意位置按住鼠标或手指，向想去方向的反方向拖动。虚线和箭头表示发力方向，底部显示力度。松开发射，拖回起点取消。建议先试半力，直奔面值 3 的银币。
-4. 每轮每人最多三弹，每次从上次停稳的位置继续。银币的 1、2、3 始终显示在桌面上。固定断剑可以反弹，酒杯和木块都可以撞翻。碰杯不扣钱。
-5. 家徽掉落则本轮退场。银币跌落无人得分。所有银币跌落，或没人还能出手，都会在刚体停稳后提前结算。逐枚比较银币和在场家徽中心在桌面上的距离，最近者得对应面值，严格等距无人得。三轮轮换先手，允许并列。结算后可以继续、重玩或回酒馆。
+- Apple Silicon Mac 请双击 `Play.command`，也可直接打开 `build/Shards & Silver.app`。默认在主显示器全屏运行。
+- iPhone 模拟器请双击 `Play Simulator.command`。真机安装使用 `Install iPhone.command` 或 Xcode 中的 Shards 工程，签名条件见下文。
 
-右上角可查看玩法和切换声音。Mac 用 F 或 F11 切换全屏，Esc 取消瞄准、退回酒馆或退出，Q 退出，H 打开说明，M 静音。空格或回车可跳过入座演出。F12 保存当前 Vulkan 读回到 `~/Library/Application Support/Ember/Shards/snapshot.ppm`。
+点一次「开始匹配」后，等老板收下零钱，端杯穿过过道，在桌边坐下。杯子放好后开始本地匹配，赤隼和暮鸦会先后端酒入座。你执青绿色苍鹿。买酒是开场动作，不影响得分。每次从酒馆重新匹配会在两张桌之间轮换，结算时点「再来一局」则在原桌直接重开。
+
+## 怎样弹出家徽
+
+**先按中自己的家徽，往目标的反方向拉，再松开。** 例如要打向右前方，就往左下方回拉。按下的位置就是击点，点中心直推，点两侧会带旋转。轮到你时，视线从原座转向家徽的新落点。按下家徽，镜头会俯身到家徽后方，拖动方向始终以按下时的画面为准。看桌面虚线和击点旁的力度条，往回拖到起点再松开即可取消。红色箭头提示弹道通向桌外。
+
+| 动作 | Mac 鼠标与键盘 | iPhone 横屏 |
+| --- | --- | --- |
+| 环顾 | 空处拖动，方向键或滚轮 | 在家徽之外划动 |
+| 从上方看整桌或返回桌边 | V、Tab 或右上角按钮 | 点右上「俯视」或「桌边」 |
+| 回拉击发 | 按住家徽拖动，松开左键 | 一根手指按住家徽回拉，抬起发射 |
+| 精调 | 单击家徽选击点，左右键调方向，上下键或滚轮调力度，空格或回车发射 | 保持按住，微移手指，靠近屏边可先切俯视 |
+| 取消 | 拖回起点、右键或 Esc | 拖回起点再松开 |
+| 规则和声音 | H 查看规则，M 切换声音 | 点右上问号或扬声器 |
+
+Mac 用 F 或 F11 切换全屏，Q 退出。未瞄准时，Esc 可返回酒馆，在欢迎页按 Esc 会退出。F12 会把当前 Vulkan 画面保存到 `~/Library/Application Support/Ember/Shards/snapshot.ppm`。
+
+## 判分
+
+- 一局三轮，轮换先手。每轮每人最多三弹，轮到你时从上次停稳的位置继续。每次出手后要等桌上所有刚体停稳。
+- 碎剑固定，可以借它反弹。酒杯、木堆、银币与家徽都能被撞动。桌子固定，碰杯不扣分。家徽出界就退出该轮，落桌的银币无人得。所有银币落桌或无人还能出手时提前结算。
+- 银币面值为 1、2、3，彩边预示当前归属。引线和虚线轮廓标出被挡的银币。轮末逐枚比较币与在场家徽中心在桌面平面上的距离，最近者获得面值，严格等距则无人得。浮出的加分只在结算时入账一次。三轮总分最高者获胜，允许并列。
 
 ## 和好友同桌
 
-两台设备连接同一可信局域网，IP 地址前 3 段相同。房主在选桌页点「局域网开桌」，好友点「加入好友」并输入九位桌号。需要时允许本地网络访问。连上后由房主选桌。房主执苍鹿，好友执赤隼，暮鸦由电脑控制。房主负责计分、继续和重玩。
+两台设备使用相同版本，连接同一可信局域网，私网 IPv4 地址前三段相同。双方在欢迎页点「好友同桌」。买酒后房主点「局域网开桌」，好友点「加入好友」输入九位桌号。需要时允许本地网络访问。连接成功后自动去同一张桌，房主执苍鹿，好友执赤隼，暮鸦由电脑控制。房主负责物理模拟、计分、继续和重玩。双方可以独立切换视角。
 
-这条连接使用私网 IPv4、TCP 43672，桌号只在等待时有效。没有公网匹配、服务器或账号。局域网传输未加密，不适用于公共网络。访客 Wi-Fi 隔离、防火墙或系统拒绝本地网络权限可能导致连接失败。退出牌局即断开。
+使用 TCP 43672 和协议第 5 版。桌号只在等待时有效，无公网服务和账号。局域网传输未加密，不适用于公共网络。访客 Wi-Fi 隔离、防火墙或本地网络权限可能导致连接失败。退出对局即断开。
 
 ## 构建
 
@@ -29,14 +47,14 @@
 | `scripts/ios.sh sim` | 构建 arm64 iOS 模拟器应用 |
 | `scripts/ios.sh unsigned` | 构建未签名 iPhone 应用，仅供检查 |
 | `scripts/ios.sh phone` | 使用已有 Xcode 开发团队为真机签名 |
-| `scripts/test.sh` | 无窗口运行完整三轮和 90 次刚体测试 |
+| `scripts/test.sh` | 无窗口运行三轮、90 次刚体测试、偏心冲量及音效检查 |
 | `scripts/check.sh` | 运行 CI 使用的测试、Mac 打包校验及未签名 iOS 构建 |
 
 首次构建会校验并解包指定版本的 LunarG SDK，默认 Mac 路径只使用本地加载器及 KosmicKrisp。不会安装全局 SDK。更换依赖版本时需要同时更新获取脚本中的来源和摘要，并使用新的构建目录。
 
 ### iPhone
 
-在这台 Mac 上双击 `Play Simulator.command` 可以直接玩模拟器版。脚本优先使用名为 Shards Demo 的模拟器，也可选择已经启动的 iPhone 模拟器。如果 Xcode 27 的 [Device Hub](https://developer.apple.com/documentation/xcode/managing-your-simulated-and-physical-devices-in-device-hub) 显示多台设备，点击侧栏的 Shards Demo。
+在这台 Mac 上双击 `Play Simulator.command` 可以直接玩模拟器版。脚本优先使用名为 Shards Demo 的模拟器，也可选择已经启动的 iPhone 模拟器。如果 Xcode 27 的 [Device Hub](https://developer.apple.com/documentation/xcode/managing-your-simulated-and-physical-devices-in-device-hub) 显示多台设备，点击侧栏的 Shards Demo。模拟器外框若仍竖直，可在 Device Hub 中点「Rotate Left」将设备转为横屏。
 
 打开 `Shards.xcodeproj`，选择 Shards 和目标 iPhone，使用已登录的开发团队及自动签名。可在本机 `ios/Local.xcconfig` 写一行 `DEVELOPMENT_TEAM = 你的团队编号`。该文件已被忽略。如果标识已被其他团队使用，请在本机设置独有的 Bundle Identifier 并从 Xcode 运行。
 
@@ -46,29 +64,32 @@
 
 ### 验证与读回
 
-Mac 构建完成后，在项目根目录运行以下命令。回放默认静音，使用 SDL 输入事件经过游戏实际状态机和 Jolt。测试退出时会在 `captures` 留下十个阶段的 PPM 图像。用 macOS 预览或 `sips` 打开。
+Mac 构建完成后，在项目根目录运行以下命令。回放默认静音，使用 SDL 输入事件经过游戏实际状态机和 Jolt。读回存到 `captures/v2/`。第二张桌在 `left/`，反向出界在 `reverse/`。
 
 ```sh
 build/macosx/Shards --window --tour
-build/macosx/Shards --switch-test
+build/macosx/Shards --switch-test --second --touch
+build/macosx/Shards --window --reverse
 scripts/lan-test.sh
 ```
+
+如需逐帧复查，安装带 H.264 编码器的 FFmpeg 后运行 `scripts/film.sh`，可单独加 `--second` 或 `--reverse`。按每秒 60 帧推进，保存实际 Vulkan 画面和游戏内的 48 kHz 混音，输出 `gameplay.mp4`、`timeline.csv` 和 PNG。默认录到首轮结算，反向测试录到出界换手。每次约需 4 至 10 GB 存放 `sequence/` 下的中间文件，确认成片后可移除该目录。
 
 模拟器需要先启动一台安装了 iOS 17 或更高运行时的设备。把其标识放入当前 shell 的 `SIMULATOR_ID` 变量后执行以下命令。
 
 ```sh
 scripts/ios.sh sim
 scripts/tour-sim.sh
-scripts/lan-test.sh sim
+scripts/lan-test.sh sim second
 ```
 
-模拟器回放使用合成的触摸事件。联机测试用回环地址启动独立的主客端，检查双方终分与双方完成状态。真实设备的触屏、无线网络与系统权限需要另行验证。
+模拟器回放使用合成的触摸事件。联机测试用回环地址启动独立的主客端，逐次比较客席的偏心击点、旋转、弹数与终分，并验证帮助和取消不会发射。真实设备的触屏、无线网络与系统权限需要另行验证。
 
 ## 实现
 
-- Zig 负责规则、电脑策略、镜头、模型、动作、界面、输入和同步。C++ 通过窄 C 接口接入 Jolt 5.7.0，固定 120 Hz，使用真实的三维圆柱和盒体，按刚体休眠换手。
+- Zig 负责规则、电脑策略、镜头、模型、动作、界面、输入和同步。C++ 通过窄 C 接口接入 Jolt 5.7.0，固定 120 Hz，使用三维圆柱、盒体和复合碰撞体，按刚体休眠换手。
 - [Sokol 的平台支持表](https://github.com/floooh/sokol/blob/6658226af31cb10cc5857b188a10925a30409350/sokol_app.h#L128-L138)没有列出 macOS Vulkan 窗口支持。当前用 SDL 2.32.10 创建同一套窗口、输入与 Vulkan 表面，保留 sokol_audio 和 sokol_time。
-- 所有场景都走 Vulkan。半分辨率场景和深度缓冲经最近邻放大，第二个通道合成中文、数字和瞄准线。Core Text 只生成本机字形覆盖率图集。Apple 框架由窗口层和 Vulkan 实现使用，游戏没有直接 Metal、GL 或网页渲染分支。
+- 所有场景都走 Vulkan。固定光源深度图提供动态投影，低分辨率场景按最近邻放大，结合场景深度计算接触阴影，再合成中文、数字和瞄准提示。Core Text 只生成本机字形覆盖率图集。Apple 框架由窗口层和 Vulkan 实现使用，游戏没有直接 Metal、GL 或网页渲染分支。
 - 驱动选择遵循 [Khronos 平台说明](https://docs.vulkan.org/guide/latest/platforms.html)。Mac 默认使用 SDK 1.4.363.1 的 KosmicKrisp，iOS 使用 MoltenVK 1.4.2。若 Vulkan 不可用，初始化直接报错。其他平台尚未构建。
 - 音效为运行时合成，内置像素徽章、图标和场景均由项目代码绘制。依赖致谢见 [ThirdPartyNotices.txt](ThirdPartyNotices.txt)。
 
