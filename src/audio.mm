@@ -72,8 +72,9 @@ struct Room {
     Talker voices[7]={{104,0},{135,.13f},{185,.21f},{117,.37f},{161,.54f},{202,.67f},{92,.8f}};
     float reflection[4096]{};
     unsigned at=0;
-    float open=0, air=0, draft=0, flame=0, pop=0, nextPop=.57f, pressure=0;
-    float tick(float door,float dt) {
+    float gain=1, open=0, air=0, draft=0, flame=0, pop=0, nextPop=.57f, pressure=0;
+    float tick(float door,float roomGain,float dt) {
+        gain+=(roomGain-gain)*dt*6;
         open+=(door-open)*dt*36;
         air+=(noise()-air)*dt*1740;
         draft+=(air-draft)*dt*229;
@@ -96,7 +97,7 @@ struct Room {
         // Remove the slow offset of the vocal pulses. A trace of the crowd
         // carries through the door even before the latch is lifted.
         pressure+=(conversation-pressure)*dt*410;
-        return (1-open)*night+(.06f+.94f*open)*(conversation-pressure)+open*hearth;
+        return (1-open)*night+gain*((.06f+.94f*open)*(conversation-pressure)+open*hearth);
     }
 };
 
@@ -129,7 +130,7 @@ struct Mixer {
     Event events[64];
     std::atomic_uint writer{0}, reader{0};
     std::atomic_bool muted{false};
-    std::atomic<float> sampleRate{48000}, openness{0};
+    std::atomic<float> sampleRate{48000}, openness{0}, ambience{1};
     Voice notes[32];
     unsigned nextVoice=0;
     uint32_t rng=70013;
@@ -205,8 +206,9 @@ void mix(float *out,int frames,int channels){
     mixer.reader.store(r);
     const bool silent=mixer.muted.load();
     const float dt=1/mixer.sampleRate.load(), door=mixer.openness.load();
+    const float ambience=mixer.ambience.load();
     for(int i=0;i<frames;i++){
-        float sum=mixer.room.tick(door,dt)+mixer.friction.tick(dt);
+        float sum=mixer.room.tick(door,ambience,dt)+mixer.friction.tick(dt);
         for(auto &n:mixer.notes){
             if(n.amp<.00008f)continue;
             if(n.delay>0){n.delay-=dt;continue;}
@@ -218,7 +220,10 @@ void mix(float *out,int frames,int channels){
     }
 }
 }
-extern "C" void sound_room(float amount){mixer.openness=amount;}
+extern "C" void sound_room(float amount,int seated){
+    mixer.openness=amount;
+    mixer.ambience=seated?.22f:.64f;
+}
 void sound_mute(int m){mixer.muted=m!=0;}
 void sound(int id,float amp){
     unsigned i=mixer.writer.load();

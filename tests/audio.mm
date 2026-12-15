@@ -20,14 +20,21 @@ Level measure(int blocks) {
 }
 int main() {
     const auto night=measure(375);
-    sound_room(1);
+    sound_room(1,0);
     measure(30); // let the door crossfade
     const auto tavern=measure(750);
     printf("Night %.1f dBFS, tavern %.1f dBFS, tavern peak %.1f dBFS\n",
         20*std::log10(night.rms),20*std::log10(tavern.rms),20*std::log10(tavern.peak));
     if(night.rms<.0005 || tavern.rms<2*night.rms || tavern.rms>.007 ||
        tavern.peak>.045 || std::abs(tavern.mean)>.00015)return 1;
-    sound_room(0);
+    sound_room(1,1);
+    measure(90);
+    const auto table=measure(750);
+    printf("Table %.1f dBFS, change from bar %.1f dB\n",20*std::log10(table.rms),20*std::log10(table.rms/tavern.rms));
+    if(table.rms<.0004 || table.rms>tavern.rms*.42)return 7;
+    sound(3,1);
+    if(measure(130).peak<.01f)return 8;
+    sound_room(0,0);
     measure(30);
     if(measure(180).rms>1.4*night.rms)return 2;
 
@@ -44,7 +51,7 @@ int main() {
         if(soft.rms<=night.rms || soft.rms>=loud[id]*.55)return 4;
     }
     sound_mute(1);
-    sound_room(1);
+    sound_room(1,0);
     sound(13,1);
     sound(5,1);
     if(measure(90).peak!=0)return 5;
