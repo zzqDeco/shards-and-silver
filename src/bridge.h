@@ -1,7 +1,7 @@
 #pragma once
 #include <stdint.h>
 struct Vertex { float x,y,z, nx,ny,nz; uint32_t rgba; float kind; };
-struct Camera { float eye[4], right[4], up[4], front[4], lamp[4], fill[4]; };
+struct Camera { float eye[4], right[4], up[4], front[4], key[4], fill[4]; };
 struct Frame {
     Vertex *vertices;
     uint32_t count, split;
@@ -13,7 +13,7 @@ struct Frame {
     int topView;
     int contact;
     float eyeX,eyeY,eyeZ;
-    int dropped;
+    int local, duo, live, placed;
 };
 struct Input {
     float dt,x,y;

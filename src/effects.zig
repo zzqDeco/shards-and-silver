@@ -4,6 +4,7 @@ const r = @import("rules.zig");
 const h = @import("hud.zig");
 const controls = @import("controls.zig");
 const path = @import("path.zig");
+const staging = @import("staging.zig");
 const fl = d.fl;
 const v = d.v;
 const s = d.s;
@@ -40,7 +41,7 @@ var cursor: usize = 0;
 var tail: [18]d.V = undefined;
 var length: usize = 0;
 var notch: usize = 0;
-var pulse: [6]f32 = @splat(0);
+var pulse: [r.cupStart]f32 = @splat(0);
 var release: d.V = undefined;
 var edge: ?d.Point = null;
 
@@ -80,7 +81,7 @@ pub fn step(g: *r.Game, dt: f32) void {
         if (contact.speed < 0.54) continue;
         const kind = material(g, contact.a, contact.b);
         const strength = d.clamp(contact.speed / 7.8);
-        for ([_]c_int{ contact.a, contact.b }) |id| if (id >= 1 and id <= 6) {
+        for ([_]c_int{ contact.a, contact.b }) |id| if (id >= 1 and id <= pulse.len) {
             const p = &pulse[@intCast(id - 1)];
             p.* = @max(p.*, 0.5 + 0.5 * strength);
         };
@@ -194,7 +195,38 @@ fn onTable(p: d.V) bool {
     return p[1] >= 0 and @abs(p[0]) <= r.halfW and @abs(p[2]) <= r.halfL;
 }
 
+// Touchdowns share the same frame as the sound cue and take their position
+// directly from the destination body. The wood sheds a few warm flecks.
+fn landings(g: *const r.Game) void {
+    for (g.bodies[0..g.n], 0..) |b, i| {
+        if (!b.alive or b.kind == .cup) continue;
+        const u = (g.time - staging.land(i)) / 0.31;
+        if (u < 0 or u >= 1) continue;
+        const color = switch (b.kind) {
+            .shard => @import("relic.zig").glow(i - r.shardStart),
+            .coin => timbre(.coin).cold,
+            .crest => r.colors[i],
+            .log => timbre(.log).hot,
+            .cup => unreachable,
+        };
+        const wood = b.kind == .log;
+        const scatter: f32 = if (wood) 0.27 else if (b.kind == .shard) 0.51 else b.dim[0];
+        const base = d.tr(b.pose.x, if (wood) b.pose.y else 0.028, b.pose.z);
+        const spread = scatter + 0.48 * d.ease(u);
+        if (!wood) d.arc(base, spread, 0.055 * (1 - u), 32, color, .ink, @intFromFloat(209 * (1 - u)), 4);
+        const count: usize = if (wood) 4 else 9;
+        for (0..count) |j| {
+            const mark = base.yaw(d.tau * fl(j) / fl(count) + fl(i));
+            const height = 4 * u * (1 - u) * (0.064 + 0.29 * d.rand(12 * i + j));
+            const spark = mark.move(spread, height, 0).roll(1.1 - 2 * u);
+            const size = 0.035 * (1 - u);
+            d.box(spark, size * 2.7, size, size, color, if (wood) .wood else .ink);
+        }
+    }
+}
+
 pub fn world(g: *const r.Game, t: d.T) void {
+    if (g.phase == .setting) return landings(g);
     if (g.phase == .aim) aiming(g, t);
     if (g.phase != .rolling) return;
     if (length > 0 and g.time < 0.16) {
@@ -206,10 +238,11 @@ pub fn world(g: *const r.Game, t: d.T) void {
             d.box(ray.move(0.18 - 0.14 * fade + reach * 0.5, 0, 0), reach * fade, 0.018 * fade, 0.011, if (i % 2 == 0) gold else white, .ink);
         }
     }
-    for (g.bodies[0..3], 0..) |body, i| {
+    for (g.bodies[0..pulse.len], 0..) |body, i| {
         if (!body.alive or pulse[i] == 0) continue;
         const rim = t.move(body.pose.x, 0.036, body.pose.z);
-        d.arc(rim, r.radius + 0.145 - pulse[i] * 0.09, 0.054 * pulse[i], 36, r.colors[i], .ink, @intFromFloat(pulse[i] * 255), 6);
+        const color = if (body.kind == .coin) timbre(.coin).cold else r.colors[i];
+        d.arc(rim, body.dim[0] + 0.145 - pulse[i] * 0.09, 0.054 * pulse[i], 36, color, .ink, @intFromFloat(pulse[i] * 255), 6);
     }
     const pawn = g.bodies[g.player];
     const speed = d.clamp(pawn.pose.speed * 0.4);
@@ -241,7 +274,7 @@ fn halfExtent(b: r.Body, t: d.T, axis: d.V) f32 {
 }
 
 fn obstruction(g: *const r.Game, idx: usize) ?f32 {
-    const eye = d.eye - r.origin(g);
+    const eye = d.eye;
     const ray = g.bodies[idx].pos() - eye;
     const right = d.norm(d.cross(ray, d.up));
     const up = d.norm(d.cross(right, ray));
@@ -256,7 +289,7 @@ fn obstruction(g: *const r.Game, idx: usize) ?f32 {
         if (@abs(d.dot(delta, right)) > halfExtent(b, t, right)) continue;
         const height = halfExtent(b, t, up);
         if (path.blocks(b, eye, g.bodies[idx].pos(), 0)) hidden = true;
-        const top = r.origin(g) + b.pos() + up * s(height);
+        const top = b.pos() + up * s(height);
         roof = @min(roof, d.project(top).y);
     }
     return if (hidden) roof else null;
@@ -290,74 +323,108 @@ fn aboveCancel(g: *const r.Game, x: f32, y: f32, halfWidth: f32) f32 {
     return y;
 }
 
-// A pin lives above the physical coin, clear of its engraved face. Colour
-// shows the current nearest crest. Show a signed value only after settlement.
-fn coins(g: *const r.Game) void {
-    var pinned: [3]d.Point = undefined;
-    var n: usize = 0;
-    for (0..3) |i| {
-        const body = g.bodies[3 + i];
-        if (!body.alive) continue;
-        const p = r.origin(g) + body.pos() + v(0, 0.083, 0);
+// Faces stay unsigned during play. The score reveal reads the authoritative
+// per-coin award once, including equal-distance ties and unclaimed silver.
+const Pin = struct {
+    at: d.Point,
+    coin: usize,
+    color: u32,
+    owner: i32,
+    rise: f32,
+};
+
+fn placePin(g: *const r.Game, pins: []const Pin, preferred: d.Point) d.Point {
+    const half: f32 = if (g.phase == .settle) 47 else 23;
+    var x = preferred.x;
+    // A coin can stop immediately behind another player's crest. Leave
+    // that crest visible and move the little flag to the nearer side.
+    for (g.bodies[0..g.players]) |b| {
+        if (!b.alive) continue;
+        const p = b.pos();
         if (!d.visible(p)) continue;
-        const anchor = d.project(p);
-        const settling = g.phase == .settle;
+        const crest = d.project(p);
+        const scale = d.focal * 360 / d.dot(d.front, p - d.eye);
+        // Ease back towards the leader as the award rises past the crest.
+        const clear = @abs(crest.y - preferred.y) - halfExtent(b, d.rigid(b.pose), d.up) * scale - 22;
+        const gap = (r.radius * scale + half) * (1 - d.ease(clear / 32));
+        if (@abs(x - crest.x) < gap) x = crest.x + if (x < crest.x) -gap else gap;
+    }
+    x = @round(@min(1220, @max(60, x)));
+    const floor: f32 = if (g.drop > 0 and @abs(x - 640) < 104 + half) 620 else 671;
+    const initial = @round(@min(floor, @max(103, preferred.y)));
+    // Search the nearest open row, alternating up and down. At least 12
+    // rows fit here. Each of three other coins can block two, cancellation four.
+    var dy: f32 = 0;
+    row: while (true) : (dy = if (dy < 0) -dy else -dy - 43) {
+        const y = initial + dy;
+        if (y < 103 or y > floor or aboveCancel(g, x, y, half) != y) continue;
+        for (pins) |other| {
+            if (@abs(x - other.at.x) < 2 * half and @abs(y - other.at.y) < 42) continue :row;
+        }
+        return .{ .x = x, .y = y };
+    }
+}
+
+fn coins(g: *const r.Game) void {
+    const settling = g.phase == .settle;
+    var pins: [r.coinValues.len]Pin = undefined;
+    var n: usize = 0;
+    for (r.coinValues, 0..) |_, i| {
+        const index = r.coinStart + i;
+        const body = g.bodies[index];
+        if (!body.alive) continue;
+        const p = body.pos();
+        const depth = d.dot(d.front, p - d.eye);
+        if (depth <= 0.06) continue;
+        const center = d.project(p);
+        if (center.x < 0 or center.x > 1280 or center.y < 0 or center.y > 720) continue;
         const owner = if (settling) g.awarded[i] else g.nearest(i);
-        const awarded = settling and owner >= 0 and g.time > 0.3 + 0.14 * fl(i);
         const color: u32 = if (owner < 0) 0xc5bfaf else r.colors[@intCast(owner)];
-        const k = d.ease(g.time - 0.3 - 0.14 * fl(i));
-        const radius = 0.283 * d.focal * 360 / d.dot(d.front, p - d.eye);
-        const clearance = @min(63, radius * @abs(d.front[1])) + 24;
-        var x = anchor.x;
-        // Keep the same side of the coin throughout the rise. The first
-        // row near the score strip needs room below its anchor.
-        const above = anchor.y - clearance > (if (settling) @as(f32, 161) else 103);
-        const rise = if (awarded) k * 58 else pulse[3 + i] * 10;
-        var y = @round(if (above) anchor.y - clearance - rise else anchor.y + clearance + rise * 0.55);
-        var tip = d.Point{ .x = anchor.x, .y = anchor.y - (if (above) clearance - 22 else 22 - clearance) };
-        if (obstruction(g, 3 + i)) |roof| {
-            const center = d.project(r.origin(g) + body.pos());
-            const facing = @abs(d.dot(d.norm(p - d.eye), d.rigid(body.pose).y));
-            const height = radius * (facing + body.dim[1] * 0.5 / body.dim[0]);
-            ghostCoin(center, radius, height);
-            tip = .{ .x = center.x, .y = center.y - height };
-            // Keep the leader on one side as the camera pans across centre.
-            x += if (i == 0) @as(f32, -58) else 58;
-            y = @round(@max(106, @min(roof - 27, tip.y - 72) - rise));
+        const rise = if (settling and owner >= 0) d.ease((g.time - 0.29 - 0.12 * fl(i)) / 0.74) else 0;
+        const lift = if (settling) rise * 58 else pulse[index] * 10;
+
+        // Project the current orientation, so a tipped or larger coin keeps
+        // its outline and leader at the edge of its actual die.
+        const pose = d.rigid(body.pose);
+        const scale = d.focal * 360 / depth;
+        const ry = halfExtent(body, pose, d.up) * scale;
+        const above = center.y - ry > (if (settling) @as(f32, 184) else 128);
+        var tip = d.Point{ .x = center.x, .y = if (above) center.y - ry else center.y + ry };
+        var x = center.x;
+        var y = if (above) tip.y - 26 - lift else tip.y + 26 + lift * 0.55;
+        if (obstruction(g, index)) |roof| {
+            const rx = halfExtent(body, pose, d.right) * scale;
+            ghostCoin(center, rx, ry);
+            tip.y = center.y - ry;
+            x += if (i % 2 == 0) @as(f32, -58) else 58;
+            y = @min(roof - 27, tip.y - 72) - lift;
         }
-        x = @round(@min(1220, @max(60, x)));
-        y = aboveCancel(g, x, y, 20);
-        // With three coins there are at most two occupied rows to skip.
-        const gap: f32 = if (settling) 95 else 37;
-        const stride: f32 = if (y > 186) -39 else 39;
-        for (0..n) |_| {
-            for (pinned[0..n]) |other| {
-                if (@abs(x - other.x) < gap and @abs(y - other.y) < 38) {
-                    y = other.y + stride;
-                    break;
-                }
-            } else break;
-        }
-        pinned[n] = .{ .x = x, .y = y };
+        // Draw every leader before the badges so a line cannot cover a digit.
+        const at = placePin(g, pins[0..n], .{ .x = x, .y = y });
+        pins[n] = .{ .at = at, .coin = i, .color = color, .owner = owner, .rise = rise };
         n += 1;
-        if (y > 673 or y < 88) continue;
-        d.line(x, y, tip.x, tip.y, 5, ink, 189);
-        d.line(x, y, tip.x, tip.y, 2.5, color, 255);
+        d.line(at.x, at.y, tip.x, tip.y, 5, ink, 189);
+        d.line(at.x, at.y, tip.x, tip.y, 2.5, color, 255);
         h.diamond(tip.x, tip.y, 1.3, color);
-        const w: f32 = if (awarded) 84 else 29;
-        const a = pulse[3 + i] * 6;
-        h.cut(x, y + 2, w + 4 + a, 34 + a, ink, 211);
-        h.cut(x, y, w + a, 30 + a, color, 255);
+    }
+    for (pins[0..n]) |pin| {
+        const x = pin.at.x;
+        const y = pin.at.y;
+        const value = r.coinValues[pin.coin];
+        const awarded = pin.rise > 0;
+        const w: f32 = if (awarded) 84 else if (value == 3) 35 else 29;
+        const bump = pulse[r.coinStart + pin.coin] * 6;
+        h.cut(x, y + 2, w + 4 + bump, 34 + bump, ink, 211);
+        h.cut(x, y, w + bump, 30 + bump, pin.color, 255);
+        h.cut(x, y, w - 5, 25, ink, 250);
         if (awarded) {
-            h.cut(x, y, w - 4, 26, ink, 255);
-            h.icon(x - 22, y, @intCast(owner), 1.78, color);
+            h.icon(x - 22, y, @intCast(pin.owner), 1.78, pin.color);
             h.text(x + 3, y, 20, gold, "+");
-            h.num(x + 23, y - 1, 24, white, i + 1);
-            const glint = 1 - @abs(2 * k - 1);
-            if (glint > 0.12) h.diamond(x + w / 2 - 3, y - 11, 2.4 * glint, white);
+            h.num(x + 23, y - 1, 24, white, value);
+            const glint = 1 - @abs(2 * pin.rise - 1);
+            h.diamond(x + w / 2 - 3, y - 11, 2.4 * glint, white);
         } else {
-            h.cut(x, y, 24, 25, ink, 250);
-            h.num(x, y - 1, 22, white, i + 1);
+            h.num(x, y - 1, 22, if (value == 3) gold else white, value);
         }
     }
 }
@@ -405,7 +472,7 @@ fn rubber(g: *const r.Game, input: d.Input, color: u32) void {
 
 fn aimCue(g: *const r.Game, input: d.Input) void {
     const body = g.bodies[g.player];
-    const base = r.origin(g) + body.pos();
+    const base = body.pos();
     const center = base + v(0, 0.1, 0);
     const local = g.player == g.localPlayer();
     const color = r.colors[g.player];
@@ -469,14 +536,14 @@ pub fn overlay(g: *const r.Game, input: d.Input) void {
     coins(g);
     if (g.phase == .aim) aimCue(g, input);
     if (g.drop > 0) {
-        const crest = g.lost < 3;
+        const crest = g.lost < r.coinStart;
         const y = 676 - 11 * d.ease(1 - g.drop);
         h.cut(640, y, 203, 35, ink, 206);
         if (crest) {
             h.icon(569, y, g.lost, 1.8, r.colors[g.lost]);
             h.text(660, y, 20, white, "家徽出界");
         } else {
-            h.num(568, y, 22, gold, g.lost - 2);
+            h.num(568, y, 22, gold, r.coinValues[g.lost - r.coinStart]);
             h.text(661, y, 20, white, "银币落桌");
         }
     }

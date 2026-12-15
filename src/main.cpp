@@ -14,11 +14,9 @@
 #if __APPLE__
 #include <TargetConditionals.h>
 #endif
-extern "C" void net_test_loopback();
 extern "C" void net_close();
 namespace {
-int lanTest=0;
-bool reverse=false,film=false,second=false,tour=false,asTouch=false,windowed=false,switchTest=false;
+bool windowed=false;
 int w,h;
 float scale,left,top;
 void adjust(SDL_Window *win){
@@ -41,52 +39,25 @@ void point(Input& in,float x,float y,int state){
     }
     if(state==2){in.down=0;in.released=1;}
 }
-#include "tour.inl"
-struct Recording {
-    std::string dir;
-    std::ofstream timeline,audio;
-    int count=0;
-    explicit Recording(const std::string& root){
-        if(!film)return;
-        dir=root+"sequence/";
-        std::filesystem::create_directories(dir);
-        timeline.exceptions(std::ios::badbit|std::ios::failbit);
-        audio.exceptions(std::ios::badbit|std::ios::failbit);
-        timeline.open(dir+"timeline.csv");
-        audio.open(dir+"mix.f32",std::ios::binary);
-        timeline<<"frame,seconds,state,player,shots,press,release,power,top,impact,eyeX,eyeY,eyeZ,crestX,crestY,vertices\n";
-    }
-    void capture(const Frame& frame,const Input& in,const std::string& still){
-        float samples[800]; // 48 kHz, 60 frames/s
-        sound_offline(samples,800);
-        audio.write(reinterpret_cast<const char*>(samples),sizeof(samples));
-        timeline<<count<<','<<count/60.f<<','<<frame.state<<','<<frame.player<<','<<frame.shots<<','
-            <<in.pressed<<','<<in.released<<','<<frame.power<<','<<frame.topView<<','<<frame.contact
-            <<','<<frame.eyeX<<','<<frame.eyeY<<','<<frame.eyeZ<<','<<frame.pawnX<<','<<frame.pawnY<<','<<frame.count<<'\n';
-        char name[32];
-        snprintf(name,sizeof(name),"%05d.ppm",count++);
-        const auto path=dir+name;
-        vk_frame(frame,path.c_str());
-        if(!still.empty())std::filesystem::copy_file(path,still,std::filesystem::copy_options::overwrite_existing);
-    }
-};
+#ifdef SHARDS_TEST
+#include "../tests/session.inl"
+#endif
 }
 int main(int argc,char **argv) {
     setbuf(stdout,nullptr);
     bool silent=false;
     for(int i=1;i<argc;i++){
-        if(!strcmp(argv[i],"--lan-host-test"))lanTest=1;
-        if(!strcmp(argv[i],"--lan-guest-test"))lanTest=2;
-        if(!strcmp(argv[i],"--tour"))tour=true;
-        if(!strcmp(argv[i],"--reverse"))reverse=tour=true;
-        if(!strcmp(argv[i],"--film"))film=tour=true;
-        if(!strcmp(argv[i],"--second"))second=true;
-        if(!strcmp(argv[i],"--touch"))asTouch=true;
-        if(!strcmp(argv[i],"--switch-test"))switchTest=tour=true;
         if(!strcmp(argv[i],"--window"))windowed=true;
         if(!strcmp(argv[i],"--silent"))silent=true;
     }
-    if(lanTest){tour=true;net_test_loopback();}
+#ifdef SHARDS_TEST
+    Session session(argc,argv);
+    const bool background=!TARGET_OS_IPHONE;
+    windowed=background;
+    if(background)SDL_SetHint(SDL_HINT_MAC_BACKGROUND_APP,"1");
+#else
+    constexpr bool background=false;
+#endif
 #ifdef KOSMIC
     auto base=SDL_GetBasePath();
     if(!base)return 3;
@@ -101,8 +72,6 @@ int main(int argc,char **argv) {
     SDL_SetHint(SDL_HINT_ORIENTATIONS,"LandscapeLeft LandscapeRight");
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS,"0");
     SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS,"0");
-    const bool background=tour&&windowed&&!switchTest;
-    if(background)SDL_SetHint(SDL_HINT_MAC_BACKGROUND_APP,"1");
     if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS)||SDL_Vulkan_LoadLibrary(nullptr)) {
         fprintf(stderr,"SDL Vulkan error: %s\n",SDL_GetError());return 2;
     }
@@ -111,37 +80,35 @@ int main(int argc,char **argv) {
     SDL_Window *win=SDL_CreateWindow("Shards & Silver",SDL_WINDOWPOS_CENTERED_DISPLAY(0),SDL_WINDOWPOS_CENTERED_DISPLAY(0),1280,720,flags);
     if(!win){fprintf(stderr,"window: %s\n",SDL_GetError());return 3;}
     adjust(win);
-    printf("window=%dx%d fullscreen=%d touch-tour=%d\n",w,h,!!(flags&SDL_WINDOW_FULLSCREEN_DESKTOP),asTouch);
+    printf("window=%dx%d fullscreen=%d\n",w,h,!windowed);
     vk_start(win);physics_init();
     stm_setup();
-    if(!film){
-        if(silent||tour)sound_mute(1);
+    Input input{};Frame frame{};
+    input.touch=TARGET_OS_IPHONE;
+#ifdef SHARDS_TEST
+    session.start();
+    input.touch=session.touch;
+    input.tour=session.replay;
+    const bool offline=session.film;
+    silent=true;
+#else
+    constexpr bool offline=false;
+#endif
+    if(!offline){
+        if(silent)sound_mute(1);
         sound_init();
     }
     uint64_t last=stm_now();
     bool quit=false,hidden=false;
-    Input input{};Frame frame{};Tour runner;
-    input.touch=TARGET_OS_IPHONE || asTouch;
-    Recording recording(runner.dir);
     SDL_FingerID finger=-1;
     SDL_Event e;
     bool deferredPress=false;
-    int old=-1;
     while(!quit && !frame.quit) {
         input.pressed=input.released=input.keys=0;
         input.wheel=0;
-        if(runner.step(frame)){
-            if(reverse){printf("reverse complete frames=%d\n",runner.frames);break;}
-            if(lanTest){printf("LAN tour complete frames=%d\n",runner.frames);break;}
-            printf("tour complete frames=%d replay=1 returned=1\n",runner.frames);
-#if TARGET_OS_IPHONE
-            auto result=fopen((runner.dir+"verified.txt").c_str(),"w");
-            if(result){fprintf(result,"Vulkan frames=%d complete=1 replay=1 returned=1 touch-events=%d\n",runner.frames-1,asTouch);fclose(result);}
-            tour=false;
-#else
-            break;
+#ifdef SHARDS_TEST
+        if(session.before(frame))break;
 #endif
-        }
         bool snap=false;
         while(deferredPress||SDL_PollEvent(&e)){
             // Finish the current release with its own press coordinates first.
@@ -175,7 +142,6 @@ int main(int argc,char **argv) {
                             windowed=!windowed;
                             if(SDL_SetWindowFullscreen(win,windowed?0:SDL_WINDOW_FULLSCREEN_DESKTOP)!=0)throw std::runtime_error(SDL_GetError());
                             adjust(win);
-                            if(switchTest)printf("after switch window=%dx%d fullscreen=%d\n",w,h,!!(SDL_GetWindowFlags(win)&SDL_WINDOW_FULLSCREEN_DESKTOP));
                             input.cancel=1;
                             break;
 #endif
@@ -184,11 +150,15 @@ int main(int argc,char **argv) {
                     input.wheel+=e.wheel.preciseY*(e.wheel.direction==SDL_MOUSEWHEEL_FLIPPED?-1.f:1.f);
                     break;
                 case SDL_MOUSEMOTION:
-                    if(tour&&e.motion.which!=replayMouse)break;
+#ifdef SHARDS_TEST
+                    if(e.motion.which!=replayMouse)break;
+#endif
                     if(e.motion.which!=SDL_TOUCH_MOUSEID&&finger==-1&&!input.released)point(input,e.motion.x,e.motion.y,0);
                     break;
                 case SDL_MOUSEBUTTONDOWN:case SDL_MOUSEBUTTONUP:
-                    if(tour&&e.button.which!=replayMouse)break;
+#ifdef SHARDS_TEST
+                    if(e.button.which!=replayMouse)break;
+#endif
                     if(e.button.which==SDL_TOUCH_MOUSEID||finger!=-1)break;
                     if(e.button.button==SDL_BUTTON_RIGHT&&e.type==SDL_MOUSEBUTTONDOWN)input.cancel=1;
                     if(e.button.button==SDL_BUTTON_LEFT)point(input,e.button.x,e.button.y,e.type==SDL_MOUSEBUTTONDOWN?1:2);
@@ -204,32 +174,27 @@ int main(int argc,char **argv) {
         if(quit)break;
         if(hidden){SDL_Delay(70);continue;}
         const auto* keys=SDL_GetKeyboardState(nullptr);
-        if(second&&frame.state==0)input.keys|=64;
         input.turn=keys[SDL_SCANCODE_RIGHT]-keys[SDL_SCANCODE_LEFT];
         input.lift=keys[SDL_SCANCODE_UP]-keys[SDL_SCANCODE_DOWN];
-        input.tour=tour;
-        input.dt=tour?1.f/runner.fps:std::min(.067f,float(stm_sec(stm_laptime(&last))));
+        input.dt=std::min(.067f,float(stm_sec(stm_laptime(&last))));
+#ifdef SHARDS_TEST
+        if(session.replay)input.dt=1.f/session.fps;
+#endif
         frame.vertices=vk_begin();
         game_update(&input,&frame);
         input.cancel=0;
-        if(tour&&old!=frame.state){
-            printf("scene=%d round=%d player=%d shots=%d\n",frame.state,frame.round+1,frame.player,frame.shots);old=frame.state;
-        }
-        std::string path=runner.capture(frame);
+#ifdef SHARDS_TEST
+        session.present(frame,input);
+#else
+        std::string path;
         if(snap){
             if(auto dir=SDL_GetPrefPath("Ember","Shards")){
                 path=std::string(dir)+"snapshot.ppm";SDL_free(dir);
             }
         }
-        if(film){
-            recording.capture(frame,input,path);
-            if((reverse && frame.player!=0 && runner.previous==4 && runner.age>runner.at(1.92f)) ||
-               (frame.state==6 && runner.previous==6 && runner.age>runner.at(2.4f))){
-                printf("recorded %d frames @60Hz\n",recording.count);
-                break;
-            }
-        }else vk_frame(frame,path.empty()?nullptr:path.c_str());
+        vk_frame(frame,path.empty()?nullptr:path.c_str());
+#endif
     }
-    net_close();if(!film)sound_close();physics_close();vk_stop();SDL_DestroyWindow(win);SDL_Quit();
+    net_close();if(!offline)sound_close();physics_close();vk_stop();SDL_DestroyWindow(win);SDL_Quit();
     return 0;
 }

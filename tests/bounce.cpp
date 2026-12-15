@@ -14,10 +14,14 @@ static bool settle() {
     return false;
 }
 
-static bool placeMug(float x,float yaw) {
+static int startTable(float x) {
     physics_clear();
-    body_add(0,0,-.2f,0,11.4f,.4f,7.24f,0,0,.34f,.02f);
-    const int crest=body_add(1,x,.11f,2,.405f,.2f,.405f,0,1.15f,.195f,.53f);
+    body_add(0,0,-.2f,0,14.25f,.4f,9.05f,0,0,.34f,.02f);
+    return body_add(1,x,.11f,2,.36f,.2f,.36f,0,1.15f,.195f,.53f);
+}
+
+static bool placeMug(float x,float yaw) {
+    const int crest=startTable(x);
     // A carried mug may overlap a piece without entering the simulation.
     const int cup=body_add(2,x,.485f,2,.392f,.97f,.392f,0,.98f,.45f,.26f);
     if (!settle()) return false;
@@ -35,9 +39,7 @@ static bool placeMug(float x,float yaw) {
 }
 
 static Shot play(float offset) {
-    physics_clear();
-    body_add(0,0,-.2f,0,11.4f,.4f,7.24f,0,0,.34f,.02f);
-    const int crest=body_add(1,0,.11f,2,.405f,.2f,.405f,0,1.15f,.195f,.53f);
+    const int crest=startTable(0);
     const int coin=body_add(1,0,.08f,0,.283f,.132f,.283f,0,.5f,.29f,.42f);
     if (!settle()) return {};
     body_launch(crest,0,-5,offset,0);
@@ -69,8 +71,8 @@ static Shot play(float offset) {
 int main() {
     physics_init();
     const Shot center=play(0),left=play(-.21f),right=play(.21f);
-    // At x=.82 the disc clears the .392-radius barrel and clips only the lug.
-    const bool mugMoved=placeMug(0,-.24f) && placeMug(.82f,0);
+    // At x=.78 the disc clears the barrel (.36 + .392) and clips only the lug.
+    const bool mugMoved=placeMug(0,-.24f) && placeMug(.78f,0);
     physics_close();
     for(const Shot &shot:{center,left,right}) {
         if(std::abs(shot.speed-5)>.001f || !shot.steps || shot.coinZ>-.1f) return 1;

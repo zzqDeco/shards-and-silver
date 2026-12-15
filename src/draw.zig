@@ -29,7 +29,10 @@ pub const Frame = extern struct {
     eyeX: f32,
     eyeY: f32,
     eyeZ: f32,
-    dropped: c_int,
+    local: c_int,
+    duo: c_int,
+    live: c_int,
+    placed: c_int,
 };
 pub const Input = extern struct {
     dt: f32,
@@ -178,13 +181,9 @@ pub var focal: f32 = 1;
 fn four(p: V, w: f32) [4]f32 {
     return .{ p[0], p[1], p[2], w };
 }
-pub fn camera(frame: *Frame, from: V, target: V, zoom: f32, time: f32, bar: f32, shade: f32, shift: f32) void {
-    const delta = target - from;
-    const screenRight = if (delta[0] == 0 and delta[2] == 0) X else norm(cross(delta, Y));
-    cameraRoll(frame, from, target, zoom, time, bar, shade, shift, screenRight);
-}
-pub fn cameraRoll(frame: *Frame, from: V, target: V, zoom: f32, time: f32, bar: f32, shade: f32, shift: f32, rightHint: V) void {
+pub fn cameraRoll(frame: *Frame, from: V, target: V, zoom: f32, time: f32, bar: f32, shade: f32, center: V, rightHint: V) void {
     out = frame;
+    daylight = sun;
     out.count = 0;
     eye = from;
     front = norm(target - from);
@@ -196,9 +195,33 @@ pub fn cameraRoll(frame: *Frame, from: V, target: V, zoom: f32, time: f32, bar: 
         .right = four(right, zoom),
         .up = four(up, shade),
         .front = four(front, 36),
-        .key = four(mix(v(shift - 4.65, 3.3, 1.32), v(8.5, 3.1, 9.3), bar), 1.96),
-        .fill = four(mix(v(shift + 5.06, 2.85, -2.18), v(11.2, 1.9, 6.5), bar), 1.52),
+        .key = four(mix(center + v(-3.84, 3.3, 1.20), v(8.5, 3.1, 9.3), bar), 1.96),
+        .fill = four(mix(center + v(4.18, 2.85, -1.80), v(11.2, 1.9, 6.5), bar), 1.52),
     };
+}
+pub fn enterRoom(t: T) [4]V {
+    const boardCamera: [4]V = .{ eye, right, up, front };
+    eye = t.at(eye);
+    right = norm(t.dir(right));
+    up = norm(t.dir(up));
+    front = norm(t.dir(front));
+    const c = &out.camera;
+    c.eye = four(eye, c.eye[3]);
+    c.right = four(right, focal);
+    c.up = four(up, c.up[3]);
+    c.front = four(front, c.front[3]);
+    return boardCamera;
+}
+pub fn exitRoom(t: T, boardCamera: [4]V) void {
+    daylight = v(dot(sun, t.x), dot(sun, t.y), dot(sun, t.z));
+    eye, right, up, front = boardCamera;
+}
+pub fn toRoom(start: u32, t: T) void {
+    const inv = s(1 / @sqrt(dot(t.x, t.x)));
+    for (out.vertices[start..out.count]) |*vert| {
+        vert.p = t.at(vert.p);
+        vert.n = t.dir(vert.n) * inv;
+    }
 }
 pub fn ray(p: Point) V {
     return norm(front * s(focal * 360) + right * s(p.x - 640) + up * s(360 - p.y));
@@ -238,13 +261,13 @@ pub fn quad(a: V, b: V, c: V, d: V, color: u32, mat: Mat) void {
 }
 // The eye and the fixed light in shaders/scene.glsl share a vertex stream.
 // Include both silhouettes so orbiting the camera never rotates a shadow.
-const daylight = v(-0.56, 1, 0.39);
+const sun = v(-0.56, 1, 0.39);
+var daylight = sun;
 pub fn box(t: T, w: f32, h: f32, l: f32, c: u32, m: Mat) void {
     const a = t.x * s(w * 0.5);
     const b = t.y * s(h * 0.5);
     const d = t.z * s(l * 0.5);
     const p = t.p;
-    if (dot(p - eye, front) < -1.8 - @max(w, h, l)) return;
     const tx = norm(t.x);
     const ty = norm(t.y);
     const tz = norm(t.z);

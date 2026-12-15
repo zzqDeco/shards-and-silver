@@ -2,7 +2,7 @@
 // projection gives a uniform texel footprint as the camera moves.
 const vec3 sunlight = vec3(-.56, 1., .39);
 vec3 lightSpace(vec3 world) {
-    return vec3((world.xz - world.y * sunlight.xz + vec2(6.,.5))/vec2(26.,18.),
+    return vec3((world.xz - world.y * sunlight.xz - vec2(2.,2.))/vec2(18.,18.),
                 (2.90-world.y)/6.3);
 }
 

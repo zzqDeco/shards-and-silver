@@ -5,6 +5,7 @@ const d = @import("draw.zig");
 extern fn printf([*:0]const u8, ...) c_int;
 extern fn physics_step() c_int;
 extern fn body_read(id: c_int, out: *d.Pose) void;
+extern fn body_added(id: c_int) c_int;
 extern fn body_contacts(id: c_int) u64;
 
 fn distance(a: d.V, b: d.V) f32 {
@@ -12,25 +13,43 @@ fn distance(a: d.V, b: d.V) f32 {
     return @sqrt(d.dot(delta, delta));
 }
 
-fn atRest(table: usize) !void {
+fn atRest(table: usize, players: usize) !void {
     var drift: f32 = 0;
     var slept: usize = 0;
+    var clearance: f32 = r.halfW * 2;
     const map = r.maps[table];
-    for (0..3) |round| {
-        var g = r.Game{ .table = table, .round = round };
+    for (map.coins, 0..) |layout, round| {
+        var g = r.Game{ .table = table, .round = round, .players = players };
         g.layout();
+        for ([_]usize{ 2, r.cupIndex(2) }) |i| {
+            const b = g.bodies[i];
+            if (b.alive != (players == 3) or (body_added(b.id) != 0) != b.alive) return error.WrongSeatOccupancy;
+        }
+        // The third bumper stays on the board even with only two players.
+        for (g.bodies[r.shardStart..r.logStart], map.shards, r.shardWidths) |b, p, width| {
+            if (b.kind != .shard or b.dim[0] != width or body_added(b.id) == 0) return error.MissingBumper;
+            if (distance(b.pos(), d.v(p[0], 0.095, p[2])) > 0.001) return error.MisplacedBumper;
+        }
         // Check that pre-settling itself did not knock anything over.
         for (g.bodies[r.logStart..], map.timbers) |b, wood| {
             if (!b.alive or distance(b.pos(), wood.p) > 0.02 or d.rigid(b.pose).y[1] < 0.999) return error.BridgeUnstable;
         }
-        for (g.bodies[3..6], map.coins[round]) |b, p| {
-            if (!b.alive or distance(b.pos(), p) > 0.02) return error.CoinDislodged;
+        const coins = g.bodies[r.coinStart..r.cupStart];
+        for (coins, layout, [_]u8{ 1, 1, 3, 1 }, 0..) |b, p, value, i| {
+            if (b.kind != .coin or r.coinValues[i] != value) return error.CoinValue;
+            const radius: f32 = if (value == 3) 0.435 else 0.283;
+            if (b.dim[0] != radius or b.dim[1] != 0.132 or b.dim[2] != radius) return error.CoinSize;
+            if (!b.alive or distance(b.pos(), p) > 0.02 or impacts(b) != 0) return error.CoinDislodged;
+            for (coins[0..i]) |other| {
+                clearance = @min(clearance, distance(b.pos(), other.pos()) - radius - other.dim[0]);
+            }
         }
         // Newly placed mugs start awake. Follow all bodies for two seconds.
         var lastActive: usize = 0;
         for (1..241) |tick| {
             if (physics_step() != 0) lastActive = tick;
             for (g.bodies) |b| {
+                if (!b.alive) continue;
                 var pose: d.Pose = undefined;
                 body_read(b.id, &pose);
                 drift = @max(drift, distance(b.pos(), pose.pos()));
@@ -39,14 +58,15 @@ fn atRest(table: usize) !void {
         if (lastActive == 240 or drift > 0.002) return error.TableNotStill;
         slept = @max(slept, lastActive + 1);
     }
-    _ = printf("PASS table %zu: all rounds asleep by tick %zu, peak drift %.6f\n", table, slept, @as(f64, drift));
+    if (clearance < 2 * r.radius) return error.CoinsTooClose;
+    _ = printf("PASS layout %zu players %zu: 1/1/3/1, min coin gap %.3f, asleep by tick %zu, drift %.6f\n", table, players, @as(f64, clearance), slept, @as(f64, drift));
 }
 
-fn shoot(table: usize, slope: f32, power: f32) r.Game {
+fn shoot(table: usize, direction: d.V, power: f32) r.Game {
     var g = r.Game{ .table = table };
     g.layout();
     g.enter(.aim);
-    g.fire(d.norm(d.v(slope, 0, -1)) * d.s(r.launchSpeed(power)));
+    g.fire(d.norm(direction) * d.s(r.launchSpeed(power)));
     return g;
 }
 
@@ -67,8 +87,96 @@ fn impacts(b: r.Body) u64 {
     return body_contacts(b.id) & ~@as(u64, 1);
 }
 
+// Aim a known perpendicular distance from the coin centre. Return the speed
+// transferred on first contact, normalised by the incoming crest's speed.
+fn coinTransfer(table: usize, index: usize, offset: f32) !f32 {
+    const delta = (r.maps[table].coins[0][index] - r.spawn(table, 0)) * d.v(1, 0, 1);
+    const along = @sqrt(d.dot(delta, delta) - offset * offset);
+    const ray = delta * d.s(along) + d.v(-delta[2], 0, delta[0]) * d.s(offset);
+    var g = shoot(table, ray, 0.73);
+    const coin = &g.bodies[r.coinStart + index];
+    const pawn = &g.bodies[0];
+    const start = coin.pos();
+    while (g.phase == .rolling) {
+        const incoming = pawn.pose.speed;
+        try step(&g);
+        if (impacts(pawn.*) != 0) {
+            if (impacts(pawn.*) != bit(coin.*)) return error.CoinPathBlocked;
+            if (coin.pose.speed == 0) return error.NoCoinImpulse;
+            return coin.pose.speed / incoming;
+        }
+        if (d.dot(pawn.pos() - start, ray) >= 0) {
+            if (distance(coin.pos(), start) > 0.001) return error.MovedOnMiss;
+            return 0;
+        }
+    }
+    return error.ShortOfCoin;
+}
+
+fn coinSizes() !void {
+    const small = try coinTransfer(0, 0, 0);
+    const large = try coinTransfer(0, 2, 0);
+    if (large <= 0 or small <= large) return error.CoinMass;
+    // Centre distances .643 and .795 are the two collision boundaries.
+    if (try coinTransfer(0, 0, -0.72) != 0) return error.SmallCoinTooWide;
+    if (try coinTransfer(1, 2, 0.72) == 0) return error.LargeCoinTooNarrow;
+    if (try coinTransfer(1, 2, 0.88) != 0) return error.LargeCoinTooWide;
+    for (0..r.maps.len) |table| {
+        if (try coinTransfer(table, 3, 0) == 0) return error.FourthCoinUnreachable;
+    }
+    _ = printf("PASS coin transfer small %.3f large %.3f, offset .72 misses small / hits large, .88 clears large, fourth coin hit in both layouts\n", @as(f64, small), @as(f64, large));
+}
+
+// In a duel the far silver is screened by the fourth coin on the final rack.
+// A shot aimed at the far centre can contest both without a third seat.
+fn carom() !void {
+    var g = r.Game{ .table = 0, .round = 2, .players = 2 };
+    g.layout();
+    g.enter(.aim);
+    const pawn = g.bodies[g.player];
+    const front = g.bodies[r.coinStart + 3];
+    const back = g.bodies[r.coinStart + 1];
+    const ray = (back.pos() - pawn.pos()) * d.v(1, 0, 1);
+    g.fire(d.norm(ray) * d.s(r.launchSpeed(0.72)));
+    while (g.phase == .rolling) try step(&g);
+    if (impacts(pawn) != bit(front) or impacts(back) & bit(front) == 0) return error.NoCoinChain;
+    if (g.nearest(1) != 0 or g.nearest(3) != 0) return error.CaromDidNotContestBoth;
+    _ = printf("PASS duel round three: fourth silver struck second, shooter nearest to both\n");
+}
+
+// Each seat opens its own round. Strike the matching fixed prop and verify
+// that the normal velocity reverses, independent of contact pair ordering.
+fn bank(table: usize, seat: usize) !void {
+    var g = r.Game{ .table = table, .round = seat };
+    g.layout();
+    g.enter(.aim);
+    const prop = &g.bodies[r.shardStart + seat];
+    const start = prop.pos();
+    const pawn = g.bodies[g.player];
+    const direction = d.norm((start - pawn.pos()) * d.v(1, 0, 1));
+    g.fire(direction * d.s(r.launchSpeed(0.53)));
+    while (g.phase == .rolling) {
+        const incoming = g.velocity;
+        try step(&g);
+        if (impacts(pawn) == 0) continue;
+        if (impacts(pawn) != bit(prop.*)) return error.BlockedBank;
+        for (g.contacts[0..g.contactCount]) |hit| {
+            if (hit.a != pawn.id and hit.b != pawn.id) continue;
+            const normal = d.v(hit.nx, hit.ny, hit.nz);
+            const before = d.dot(incoming, normal);
+            const after = d.dot(g.velocity, normal);
+            if (before * after >= 0 or @abs(after) < 0.8 * @abs(before)) return error.WeakRebound;
+            if (distance(start, prop.pos()) > 0.001) return error.BumperMoved;
+            _ = printf("PASS layout %zu seat %zu bank: normal speed %.3f -> %.3f\n", table, seat, @as(f64, before), @as(f64, after));
+            return;
+        }
+        return error.NoBankContact;
+    }
+    return error.ShortOfBumper;
+}
+
 fn through(table: usize, span: usize, slope: f32) !void {
-    var g = shoot(table, slope, 0.65);
+    var g = shoot(table, d.v(slope, 0, -1), 0.65);
     const beam = g.bodies[r.logStart + span];
     const frame = d.rigid(beam.pose);
     const depth = beam.dim[2] / 2 + r.radius;
@@ -89,7 +197,7 @@ fn through(table: usize, span: usize, slope: f32) !void {
         if (gap <= 0) return error.NoVerticalClearance;
         if (center == 0 and z <= 0) center = tick;
         if (z < -depth) {
-            _ = printf("PASS table %zu: through timber %zu, slope %.2f at 65%%, center/clear ticks %zu/%zu, headroom %.3f\n", table, span, @as(f64, slope), center, tick, @as(f64, gap));
+            _ = printf("PASS layout %zu: through timber %zu, slope %.2f at 65%%, center/clear ticks %zu/%zu, headroom %.3f\n", table, span, @as(f64, slope), center, tick, @as(f64, gap));
             return;
         }
     }
@@ -97,9 +205,10 @@ fn through(table: usize, span: usize, slope: f32) !void {
 }
 
 fn collapse(table: usize, slope: f32) !void {
-    var g = shoot(table, slope, 1);
+    var g = shoot(table, d.v(slope, 0, -1), 1);
     const support = g.bodies[r.logStart + 1];
-    const coin = g.bodies[4];
+    const target = r.coinStart + 1;
+    const coin = g.bodies[target];
     const beam = &g.bodies[r.logStart + 2];
     const height = beam.pose.y;
     var fall: f32 = 0;
@@ -111,7 +220,7 @@ fn collapse(table: usize, slope: f32) !void {
         try step(&g);
         tick += 1;
         const pawn = g.bodies[0];
-        closest = @min(closest, distance(g.bodies[4].pos(), pawn.pos()));
+        closest = @min(closest, distance(g.bodies[target].pos(), pawn.pos()));
         if (hit == 0 and impacts(pawn) != 0) {
             if (impacts(pawn) != bit(support)) return error.MissedPier;
             hit = tick;
@@ -127,14 +236,14 @@ fn collapse(table: usize, slope: f32) !void {
     const gap = closest - r.radius - coin.dim[0];
     if (indirect == 0) return error.NoWoodChain;
     if (gap <= 0 or impacts(coin) & bit(g.bodies[0]) != 0) return error.DirectCoinContact;
-    const moved = distance(coin.pos(), g.bodies[4].pos());
-    if (!g.bodies[4].alive or moved < 0.5 or fall < 0.28) return error.IncompleteCollapse;
-    _ = printf("PASS table %zu: slope %.2f at 100%%, pier/coin ticks %zu/%zu, beam end fell %.3f, coin 2 moved %.3f, min crest gap %.3f\n", table, @as(f64, slope), hit, indirect, @as(f64, fall), @as(f64, moved), @as(f64, gap));
+    const moved = distance(coin.pos(), g.bodies[target].pos());
+    if (!g.bodies[target].alive or moved < 0.5 or fall < 0.28) return error.IncompleteCollapse;
+    _ = printf("PASS layout %zu: slope %.2f at 100%%, pier/coin ticks %zu/%zu, beam end fell %.3f, second silver moved %.3f, min crest gap %.3f\n", table, @as(f64, slope), hit, indirect, @as(f64, fall), @as(f64, moved), @as(f64, gap));
 }
 
 fn outside(table: usize, slope: f32, power: f32) !void {
-    var g = shoot(table, slope, power);
-    const coin = g.bodies[3];
+    var g = shoot(table, d.v(slope, 0, -1), power);
+    const coin = g.bodies[r.coinStart];
     const beam = g.bodies[r.logStart + (if (table == 0) @as(usize, 2) else 4)];
     const side: f32 = if (table == 0) -1 else 1;
     const end = d.rigid(beam.pose).move(side * beam.dim[0] / 2, 0, 0);
@@ -149,14 +258,19 @@ fn outside(table: usize, slope: f32, power: f32) !void {
             hit = tick;
         }
     }
-    const moved = distance(coin.pos(), g.bodies[3].pos());
+    const moved = distance(coin.pos(), g.bodies[r.coinStart].pos());
     if (hit == 0 or moved < 0.4 or g.nearest(0) != 0) return error.OuterCoinNotWon;
-    _ = printf("PASS table %zu: outside, slope %.2f power %.2f, hit tick %zu, coin 1 moved %.3f, player nearest\n", table, @as(f64, slope), @as(f64, power), hit, @as(f64, moved));
+    _ = printf("PASS layout %zu: outside, slope %.2f power %.2f, hit tick %zu, first silver moved %.3f, player nearest\n", table, @as(f64, slope), @as(f64, power), hit, @as(f64, moved));
 }
 
 pub fn testRoutes() !void {
-    try atRest(0);
-    try atRest(1);
+    for (0..r.maps.len) |table| {
+        try atRest(table, 2);
+        try atRest(table, 3);
+        for (0..r.seats.len) |seat| try bank(table, seat);
+    }
+    try coinSizes();
+    try carom();
     try through(0, 2, 0);
     try through(1, 2, -0.53);
     try through(1, 4, 0.38);

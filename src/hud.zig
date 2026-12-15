@@ -28,12 +28,15 @@ fn next(str: []const u8, i: *usize) u32 {
 fn adv(code: u32) f32 {
     return if (code == 32) 0.41 else if (code < 128) 0.695 else 1.073;
 }
-pub fn text(x: f32, y: f32, size: f32, c: u32, str: []const u8) void {
+fn textWidth(size: f32, str: []const u8) f32 {
     var i: usize = 0;
     var w: f32 = 0;
     while (i < str.len) w += size * adv(next(str, &i));
-    var px = x - w * 0.5;
-    i = 0;
+    return w;
+}
+pub fn text(x: f32, y: f32, size: f32, c: u32, str: []const u8) void {
+    var px = x - textWidth(size, str) * 0.5;
+    var i: usize = 0;
     while (i < str.len) {
         const code = next(str, &i);
         const gap = size * adv(code);
@@ -43,10 +46,6 @@ pub fn text(x: f32, y: f32, size: f32, c: u32, str: []const u8) void {
         }
         px += gap;
     }
-}
-fn typeShadow(x: f32, y: f32, size: f32, c: u32, str: []const u8) void {
-    text(x + 2, y + 3, size, ink, str);
-    text(x, y, size, c, str);
 }
 // Seven-pixel figures use a constant advance so a moving meter never jitters.
 const digits = [10][7]u8{
@@ -88,11 +87,19 @@ pub fn cut(x: f32, y: f32, w: f32, h: f32, c: u32, a: u32) void {
     fill(x - w / 2 + 4, y + h / 2 - 8, w - 8, 4, c, a);
     fill(x - w / 2 + 8, y + h / 2 - 4, w - 16, 4, c, a);
 }
-pub fn icon(x: f32, y: f32, id: usize, size: f32, c: u32) void {
-    for (m.emblems[id], 0..) |bits, row| for (0..11) |col| {
+fn stamp(x: f32, y: f32, rows: [11]u16, size: f32, c: u32) void {
+    for (rows, 0..) |bits, row| for (0..11) |col| {
         if (bits & (@as(u16, 1) << @intCast(10 - col)) != 0) fill(x + size * (fl(col) - 5.5), y + size * (fl(row) - 5.5), size, size, c, 255);
     };
 }
+pub fn icon(x: f32, y: f32, id: usize, size: f32, c: u32) void {
+    stamp(x, y, m.emblems[id], size, c);
+}
+const layoutNames = [_][]const u8{ "门楼", "双跨桥" };
+const layouts = [_][11]u16{
+    .{ 0, 0b10100000101, 0b11101010111, 0b11101110111, 0b11111111111, 0b11011111011, 0b11110001111, 0b11100000111, 0b11100000111, 0b11100000111, 0 },
+    .{ 0, 0, 0b10000100001, 0b11111111111, 0b01010101010, 0b11111111111, 0b11001110011, 0b10000100001, 0b10000100001, 0b11001110011, 0 },
+};
 // Nine-row carved lettering designed for the tavern sign.
 fn letter(ch: u8) [9]u8 {
     return switch (ch) {
@@ -159,16 +166,16 @@ fn folio(y: f32, w: f32, h: f32) void {
     };
 }
 
-fn button(in: d.Input, x: f32, y: f32, w: f32, title: []const u8) void {
-    const hot = r.inside(in, x, y, w, 72);
+fn button(in: d.Input, x: f32, y: f32, w: f32, h: f32, title: []const u8) void {
+    const hot = r.inside(in, x, y, w, h);
     const cy = y + if (hot and in.down != 0) @as(f32, 3) else 0;
-    cut(x, cy + 4, w + 6, 71, ink, 220);
-    cut(x, cy + 4, w, 64, 0x8f401e, 255);
-    cut(x, cy, w, 64, 0xffecaa, 255);
-    cut(x, cy, w - 6, 58, 0x783e22, 255);
-    cut(x, cy, w - 10, 54, if (hot) 0xffd374 else 0xe79d43, 255);
-    fill(x - w / 2 + 9, cy - 22, w - 18, 22, 0xffdf83, if (hot) 222 else 190);
-    fill(x - w / 2 + 13, cy + 19, w - 26, 4, 0xcc7731, 196);
+    cut(x, cy + 4, w + 6, h - 1, ink, 220);
+    cut(x, cy + 4, w, h - 8, 0x8f401e, 255);
+    cut(x, cy, w, h - 8, 0xffecaa, 255);
+    cut(x, cy, w - 6, h - 14, 0x783e22, 255);
+    cut(x, cy, w - 10, h - 18, if (hot) 0xffd374 else 0xe79d43, 255);
+    fill(x - w / 2 + 9, cy - h / 2 + 14, w - 18, h / 2 - 14, 0xffdf83, if (hot) 222 else 190);
+    fill(x - w / 2 + 13, cy + h / 2 - 17, w - 26, 4, 0xcc7731, 196);
     for (r.sides) |side| {
         const px = x + side * (w / 2 - 27);
         line(px, cy - 13, px, cy + 13, 2, 0x8f4623, 246);
@@ -180,17 +187,27 @@ fn button(in: d.Input, x: f32, y: f32, w: f32, title: []const u8) void {
 }
 
 fn welcome(g: *const r.Game, in: d.Input) void {
-    const x: f32 = 196;
-    sign(x, 56, "SHARDS", 6, true);
-    sign(x, 123, "& SILVER", 4, false);
-    filigree(x, 176, 228);
+    sign(172.5, 31, "SHARDS", 5, true);
+    sign(172.5, 86, "& SILVER", 3, false);
     const glint = @round(4 * @max(0, @sin(g.clock * 1.83)));
-    fill(x - 130 - glint, 54, glint * 2 + 6, 2, 0xffffe0, 222);
-    fill(x - 128, 51 - glint, 2, glint * 2 + 8, 0xffffe0, 222);
-    button(in, x, 614, 282, "开 始 匹 配");
+    fill(63 - glint, 29, glint * 2 + 6, 2, 0xffffe0, 222);
+    fill(65, 26 - glint, 2, glint * 2 + 8, 0xffffe0, 222);
+    const select = r.inside(in, 155, 530, 200, 56);
+    plaque(155, 530, 198, 49, if (select) honey else bronze);
+    stamp(116, 530, layouts[g.nextTable], 2.5, honey);
+    text(173, 529, 21, if (select) honey else paper, layoutNames[g.nextTable]);
+    for (r.sides) |side| {
+        const x = 155 + side * 81;
+        for (r.sides) |dy| line(x, 530, x - side * 7, 530 + dy * 7, 3, brass, 255);
+    }
+    button(in, 196, 614, 282, 72, "开 始 匹 配");
     const hot = r.inside(in, 442, 614, 170, 62);
     plaque(442, 614, 166, 53, if (hot) honey else bronze);
-    text(442, 613, 23, if (hot) honey else paper, "好友同桌");
+    text(442, 613, 23, if (hot) honey else paper, "加入好友");
+    if (lan.errorHint.len != 0) {
+        cut(640, 520, textWidth(21, lan.errorHint) + 56, 54, ink, 235);
+        text(640, 520, 21, 0xffb588, lan.errorHint);
+    }
 }
 
 fn back(in: d.Input, caption: []const u8) void {
@@ -251,74 +268,35 @@ fn cancelTarget(g: *const r.Game, in: d.Input) void {
     text(if (lift) p.x else p.x + 19, y, if (locked) 25 else 28, paper, if (locked) "松手取消" else "取消");
 }
 
-fn friends(in: d.Input) void {
-    typeShadow(640, 70, 31, paper, "好友同桌");
-    filigree(640, 103, 224);
-    typeShadow(640, 539, 21, paper, "两台设备连接同一无线网络");
-    for ([_]f32{ 461, 819 }, 0..) |x, i| {
-        const hot = r.inside(in, x, 606, 312, 72);
-        plaque(x, 606, 300, 62, if (hot) honey else bronze);
-        text(x, 605, 24, if (hot) honey else paper, if (i == 0) "局域网开桌" else "加入好友");
-        for (r.sides) |side| diamond(x + side * 106, 606, 1.25, brass);
+fn keypad(in: d.Input) void {
+    folio(360, 622, 566);
+    text(640, 136, 29, honey, "输入好友的九位桌号");
+    for (lan.digits, 0..) |ch, i| {
+        const x = 446 + fl(i) * 44 + fl(i / 3) * 18;
+        fill(x - 17, 236, 34, 2, if (ch != ' ') honey else bronze, 255);
+        if (ch != ' ') num(x, 208, 32, paper, ch - '0');
     }
+    const ready = lan.digits[8] != ' ';
+    for (0..12) |i| {
+        const x = 476 + fl(i % 3) * 164;
+        const y = 320 + fl(i / 3) * 74;
+        const hot = r.inside(in, x, y, 148, 66);
+        plaque(x, y, 145, 61, if (i == 11 and ready or hot) honey else bronze);
+        switch (i) {
+            9 => text(x, y, 22, if (lan.digits[0] != ' ') paper else bronze, "删除"),
+            11 => text(x, y, 22, if (ready) honey else bronze, "加入"),
+            else => num(x, y, 27, paper, if (i == 10) 0 else i + 1),
+        }
+    }
+    text(640, 604, 19, faded, "请与房主连接同一局域网");
 }
 
-fn lobby(in: d.Input) void {
-    if (lan.mode == .entering) {
-        folio(360, 622, 566);
-        text(640, 136, 29, honey, "输入好友的九位桌号");
-        for (lan.digits, 0..) |ch, i| {
-            const x = 456 + fl(i) * 46;
-            fill(x - 17, 236, 34, 2, if (ch != ' ') honey else bronze, 255);
-            if (ch != ' ') num(x, 208, 32, paper, ch - '0');
-        }
-        for (0..12) |i| {
-            const x = 476 + fl(i % 3) * 164;
-            const y = 320 + fl(i / 3) * 74;
-            const hot = r.inside(in, x, y, 148, 66);
-            const ready = lan.digits[8] != ' ';
-            plaque(x, y, 145, 61, if (i == 11 and ready or hot) honey else bronze);
-            switch (i) {
-                9 => text(x, y, 22, if (lan.digits[0] != ' ') paper else bronze, "删除"),
-                11 => text(x, y, 22, if (ready) honey else bronze, "加入"),
-                else => num(x, y, 27, paper, if (i == 10) 0 else i + 1),
-            }
-        }
-        text(640, 604, 19, faded, "两台设备请连接同一无线网络");
-        return;
-    }
-    folio(360, 624, 366);
-    filigree(640, 222, 312);
-    switch (lan.mode) {
-        .waiting => {
-            text(640, 278, 33, honey, "等待好友入座");
-            text(640, 341, 21, faded, "让好友在「加入好友」中输入桌号");
-            for (lan.digits, 0..) |ch, i| num(451 + fl(i) * 43 + fl(i / 3) * 17, 405, 48, paper, ch - '0');
-            text(640, 489, 20, faded, "房主执苍鹿，好友执赤隼");
-        },
-        .failed => {
-            text(640, 278, 33, honey, "未能连接酒桌");
-            text(640, 365, 22, paper, "请检查局域网、桌号和本地网络权限");
-            text(640, 477, 23, honey, "轻点返回好友同桌");
-        },
-        .joining => {
-            text(640, 278, 33, honey, "正在连接酒桌");
-            text(640, 398, 22, paper, "你执赤隼，房主执苍鹿");
-        },
-        else => unreachable,
-    }
-}
 fn playerLabel(g: *const r.Game, id: usize) []const u8 {
-    return switch (id) {
-        0 => if (g.role == 2) "苍鹿  房主" else "苍鹿  你",
-        1 => if (g.role == 2) "赤隼  你" else if (g.role == 1) "赤隼  好友" else "赤隼",
-        2 => "暮鸦",
-        else => unreachable,
-    };
+    if (g.localPlayer() == id) return ([_][]const u8{ "苍鹿  你", "赤隼  你", "暮鸦  你" })[id];
+    return if (id == 0) "苍鹿  房主" else r.names[id];
 }
 
 fn scoreboard(g: *const r.Game) void {
-    const xs = [_]f32{ 478, 640, 802 };
     plaque(194, 54, 109, 45, bronze);
     text(166, 53, 19, paper, "第");
     num(194, 53, 20, honey, g.round + 1);
@@ -328,7 +306,8 @@ fn scoreboard(g: *const r.Game) void {
         text(640, 53, 19, paper, "左右调向 · 上下调力 · 空格弹出 · 右键取消");
         return;
     }
-    for (xs, 0..) |x, i| {
+    for (0..g.players) |i| {
+        const x = 640 + (2 * fl(i) + 1 - fl(g.players)) * 81;
         const alive = g.bodies[i].alive;
         const c = if (alive) r.colors[i] else 0x948082;
         const active = g.player == i and alive;
@@ -346,77 +325,105 @@ fn scoreboard(g: *const r.Game) void {
     }
 }
 
-fn matching(g: *const r.Game) void {
-    cut(640, 644, 178, 49, ink, 201);
-    if (g.time < 0.75) {
-        text(617, 643, 22, paper, "匹配中");
-        for (0..3) |i| diamond(667 + fl(i) * 14, 644, 1.5, if (g.time > 0.19 * fl(i)) honey else bronze);
-    } else {
-        text(640, 643, 22, honey, "匹配成功");
-        for (r.sides) |side| diamond(640 + side * 65, 644, 1.3, brass);
-    }
+fn waiting(g: *const r.Game, in: d.Input) void {
+    // The two counts differ while a connected player is walking to their seat.
+    plaque(640, 86, 456, 116, brass);
+    text(471, 65, 23, honey, "桌号");
+    fill(520, 48, 2, 34, bronze, 255);
+    for (lan.digits, 0..) |ch, i| num(549 + fl(i) * 32 + fl(i / 3) * 16, 65, 34, paper, ch - '0');
+    stamp(454, 114, layouts[g.table], 2, honey);
+    text(516, 114, 19, paper, layoutNames[g.table]);
+    diamond(569, 114, 1.1, brass);
+    text(711, 114, 19, faded, "同一局域网输入桌号加入");
+
+    const host = g.role == 1;
+    if (host and lan.canStartDuo) button(in, 640, 594, 280, 64, "双人开局");
+    const status: []const u8 = if (lan.canStartDuo)
+        (if (host) "三人自动开局" else "等待房主开局")
+    else if (lan.ready < lan.connected or lan.ready == 2)
+        "等待好友入座"
+    else if (lan.ready == 3)
+        "三人已入座"
+    else
+        "等待好友加入";
+    const me = g.localPlayer();
+    cut(640, 663, 592, 52, ink, 224);
+    icon(377, 663, me, 2.5, r.colors[me]);
+    text(423, 663, 20, paper, r.names[me]);
+    diamond(469, 663, 1.1, brass);
+    text(530, 663, 19, paper, "已连接");
+    num(583, 663, 21, honey, lan.connected);
+    text(654, 663, 19, paper, "已入座");
+    num(707, 663, 21, honey, lan.ready);
+    diamond(749, 663, 1.1, brass);
+    text(839, 663, 19, honey, status);
 }
 
 fn arrived(g: *const r.Game) void {
-    // A single short nameplate accompanies each seated knight.
-    const i: usize = if (g.time < 2.16) 1 - g.localPlayer() else 2;
-    const age = if (i == 2) g.time - 2.16 else g.time;
-    if (age < 0.17 or age > 2.06) return;
-    // Keep the side-seat name clear of the guest's left wrist.
-    const x = if (i == 2) @round(d.project(r.origin(g) + r.seats[i]).x) - 144 * fl(g.localPlayer()) else 640;
-    const y = 646 + @round(23 * (1 - d.ease((age - 0.17) / 0.24)));
-    cut(x, y, 144, 50, ink, 190);
-    icon(x - 31, y, i, 3, r.colors[i]);
-    text(x + 23, y, 22, paper, r.names[i]);
+    for (0..g.players) |i| {
+        if (i == g.localPlayer()) continue;
+        const age = g.time + 1.35 - r.arriveTime(g, i);
+        if (age < 0) continue;
+        const x = 640 + (2 * fl(r.arrivalIndex(g, i)) + 2 - fl(g.players)) * 80;
+        const y = 646 + @round(18 * (1 - d.ease(age / 0.24)));
+        cut(x, y, 144, 50, ink, 190);
+        icon(x - 31, y, i, 3, r.colors[i]);
+        text(x + 23, y, 22, paper, r.names[i]);
+    }
 }
 
 fn results(g: *const r.Game, in: d.Input) void {
     folio(355, 560, 550);
     filigree(640, 131, 298);
     if (g.phase == .settle) {
-        text(640, 187, 34, honey, ([3][]const u8{ "第一轮结算", "第二轮结算", "第三轮结算" })[g.round]);
-        for (0..3) |i| {
-            const y = 258 + fl(i) * 62;
+        text(640, 168, 32, honey, ([3][]const u8{ "第一轮结算", "第二轮结算", "第三轮结算" })[g.round]);
+        for (r.coinValues, 0..) |amount, i| {
+            const y = 222 + fl(i) * 54;
             const win = g.awarded[i];
-            cut(455, y + 2, 40, 40, 0x6b7291, 255);
-            cut(455, y - 1, 40, 39, 0xe5e7e7, 255);
-            cut(455, y - 1, 34, 33, 0xa3bfd4, 255);
-            num(455, y - 1, 25, ink, i + 1);
-            if (win < 0) text(683, y, 22, faded, if (g.bodies[i + 3].alive) "银币无主" else "银币出界") else {
+            const diameter: f32 = if (amount == 3) 46 else 36;
+            cut(455, y + 2, diameter, diameter, 0x6b7291, 255);
+            cut(455, y - 1, diameter, diameter, 0xe5e7e7, 255);
+            cut(455, y - 1, diameter - 6, diameter - 6, 0xa3bfd4, 255);
+            num(455, y - 1, 23, ink, amount);
+            if (win < 0) text(683, y, 22, faded, if (g.bodies[r.coinStart + i].alive) "银币无主" else "银币出界") else {
                 const id: usize = @intCast(win);
                 icon(556, y, id, 3, r.colors[id]);
                 text(657, y, 23, paper, playerLabel(g, id));
                 text(798, y, 22, honey, "+");
-                num(829, y, 26, honey, i + 1);
+                num(829, y, 26, honey, amount);
             }
         }
         fill(416, 425, 448, 2, bronze, 255);
-        for (0..3) |i| {
-            const x = 482 + fl(i) * 158;
+        for (0..g.players) |i| {
+            const x = 640 + (2 * fl(i) + 1 - fl(g.players)) * 79;
             text(x - 20, 465, 21, r.colors[i], r.names[i]);
             num(x + 42, 465, 24, paper, g.scores[i]);
         }
-        if (g.role == 2) text(640, 541, 23, honey, "等待房主继续") else button(in, 640, 541, 310, if (g.round == 2) "查看总成绩" else "下一轮");
+        if (g.role != 1) text(640, 541, 23, honey, "等待房主继续") else button(in, 640, 541, 310, 72, if (g.round == 2) "查看总成绩" else "下一轮");
     } else {
         const win = g.winner();
         text(640, 190, 37, honey, if (win < 0) "并列夺魁" else ([3][]const u8{ "苍鹿获胜", "赤隼获胜", "暮鸦获胜" })[@intCast(win)]);
-        const best = @max(g.scores[0], g.scores[1], g.scores[2]);
-        for (0..3) |i| {
-            const y = 273 + fl(i) * 66;
+        const best = g.highScore();
+        for (0..g.players) |i| {
+            const y = 339 + (2 * fl(i) + 1 - fl(g.players)) * 33;
             if (g.scores[i] == best) cut(640, y, 440, 58, 0x553329, 162);
             icon(478, y, i, 3, r.colors[i]);
             text(607, y, 23, paper, playerLabel(g, i));
             num(754, y, 28, honey, g.scores[i]);
-            text(813, y, 19, faded, "银币");
+            text(806, y, 19, faded, "分");
         }
-        if (lan.mode == .ended) text(640, 520, 22, faded, "好友已离桌，轻点返回") else if (g.role == 2) text(640, 520, 23, honey, "等待房主重开") else {
-            button(in, 640, 520, 320, "再来一局");
-            text(640, 591, 21, if (r.inside(in, 640, 595, 260, 60)) honey else paper, "返回酒馆");
+        if (g.role == 1) {
+            button(in, 640, 520, 320, 70, "再来一局");
+        } else {
+            text(640, 520, 23, honey, "等待房主重开");
         }
+        const hot = r.inside(in, 640, 595, 260, 60);
+        plaque(640, 593, 238, 45, if (hot) honey else bronze);
+        text(640, 592, 21, if (hot) honey else paper, "返回酒馆");
     }
 }
 
-fn guide(g: *const r.Game, touch: bool) void {
+fn guide(touch: bool) void {
     folio(360, 814, 620);
     text(640, 111, 33, honey, "弹射规则");
     filigree(640, 153, 330);
@@ -429,38 +436,42 @@ fn guide(g: *const r.Game, touch: bool) void {
     for (actions, 0..) |msg, i| text(640, 200 + fl(i) * 40, 21, if (i == 0) honey else paper, msg);
     fill(330, 363, 620, 2, bronze, 227);
     const rules = [_][]const u8{
-        if (g.role == 0 and !g.friends) "你执苍鹿，对阵两名电脑骑士。三轮总分最高者胜。" else "房主执苍鹿，好友执赤隼，电脑执暮鸦。三轮总分最高者胜。",
-        "轮换先手，每人每轮最多三弹。用完仍在场，出界才退场。",
-        "从上次落点继续，可借碎剑反弹。银币掉下桌无人得。",
-        "数字是面值，彩边预示归属。轮末银币归最近的家徽，等距无主。",
-        "停稳后只剩一枚家徽，立即结算，桌上银币全归它。",
+        "点「开始匹配」开桌，好友在同一局域网输入九位桌号加入。",
+        "吧台可选布置，重开自动切换。两人可开局，三人到齐自动开始。",
+        "三轮轮换先手，每人每轮最多三弹。用完仍在场，出界才退场。",
+        "从上次落点继续，可借碎剑反弹。三枚小币各一分，大币三分。",
+        "彩边预示归属。轮末银币归最近的家徽，等距或掉下桌无人得。",
+        "停稳只剩一枚家徽就结算，独得桌上银币。三轮总分最高者胜。",
     };
-    for (rules, 0..) |msg, i| text(640, 402 + fl(i) * 39, 21, paper, msg);
+    for (rules, 0..) |msg, i| text(640, 395 + fl(i) * 36, 21, paper, msg);
     text(640, 619, 20, honey, "轻点任意位置继续");
 }
 
 pub fn draw(g: *const r.Game, in: d.Input) void {
     d.ui();
-    if (g.help) return guide(g, in.touch != 0);
+    if (g.help) return guide(in.touch != 0);
     switch (g.phase) {
+        .opening, .buy, .setting, .returning => return,
         .welcome => welcome(g, in),
-        .buy => return,
-        .choose => switch (lan.mode) {
-            .solo => if (g.friends) friends(in) else return,
-            .waiting, .entering, .joining, .failed => {
-                lobby(in);
-                back(in, "返回");
-                return;
-            },
-            .host, .guest => return,
-            .ended => unreachable,
+        .choose => {
+            if (lan.mode == .entering) {
+                keypad(in);
+            } else if (lan.mode == .joining) {
+                plaque(640, 360, 296, 70, brass);
+                text(640, 360, 25, honey, "正在连接好友");
+            } else return;
+            back(in, "返回");
+            return;
         },
         .walk => {},
-        .wait => matching(g),
+        .wait => waiting(g, in),
         .arrive => arrived(g),
-        .aim => {
+        .aim => if (lan.live) {
             scoreboard(g);
             if (g.player == g.localPlayer() and (g.drag or g.controls.precision)) cancelTarget(g, in);
+        } else {
+            cut(640, 54, 224, 48, ink, 220);
+            text(640, 54, 22, honey, "等待全员入座");
         },
         .rolling => scoreboard(g),
         .settle => if (g.time < 1.5) scoreboard(g) else results(g, in),

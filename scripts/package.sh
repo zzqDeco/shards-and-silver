@@ -20,11 +20,11 @@ cat > "$mac/Play.command" <<'PLAY'
 #!/bin/bash
 set -eu
 cd "$(dirname "$0")"
-if [[ ! -x 'build/Shards & Silver.app/Contents/MacOS/Shards' ]]; then
+if [[ ! -x 'build/lan/Shards & Silver.app/Contents/MacOS/Shards' ]]; then
   scripts/kosmic.sh
   scripts/bundle.sh
 fi
-open "build/Shards & Silver.app"
+open "build/lan/Shards & Silver.app"
 PLAY
 chmod +x "$mac/Play.command"
 out="$PWD/build/packages"
