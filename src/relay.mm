@@ -1,5 +1,7 @@
 #import <Foundation/Foundation.h>
 
+static NSString *playerSession;
+
 static NSURL *endpoint() {
     NSString *url = [NSProcessInfo.processInfo.environment objectForKey:@"SHARDS_ONLINE_URL"];
     if (!url.length) url = [NSBundle.mainBundle objectForInfoDictionaryKey:@"ShardsOnlineURL"];
@@ -21,7 +23,7 @@ static NSURL *endpoint() {
     NSMutableArray<NSData *> *inbox[2];
     NSMutableArray<NSData *> *outbox;
     int seat, waiting;
-    BOOL failed, leaving, ranked, paused, single, ended;
+    BOOL failed, leaving, ranked, paused, single, ended, login;
     uint64_t game;
     uint32_t receipt[3];
 }
@@ -49,7 +51,15 @@ static NSURL *endpoint() {
     inbox[0] = [NSMutableArray array];
     inbox[1] = [NSMutableArray array];
     outbox = [NSMutableArray array];
-    socket = [session webSocketTaskWithURL:url];
+    if (op!='S') {
+        NSURLComponents *rankedURL=[NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO];
+        rankedURL.path=@"/shards/v1/ranked";
+        url=rankedURL.URL;
+    }
+    NSMutableURLRequest *request=[NSMutableURLRequest requestWithURL:url];
+    if (op!='S' && playerSession)
+        [request setValue:[@"Bearer " stringByAppendingString:playerSession] forHTTPHeaderField:@"Authorization"];
+    socket = [session webSocketTaskWithRequest:request];
     socket.maximumMessageSize = 1544;
     [socket resume];
     ranked = op == 'R' || op == 'U';
@@ -73,6 +83,7 @@ static NSURL *endpoint() {
 - (BOOL)accept:(NSData *)data {
     const auto *b = (const uint8_t *)data.bytes;
     if (single) {
+        if (data.length == 1 && b[0] == 'I') {login=YES;return NO;}
         if (data.length != 98 || b[0] != 'A') return NO;
         [inbox[0] addObject:data];
         return YES;
@@ -156,6 +167,7 @@ static NSURL *endpoint() {
 - (int)read:(int)slot into:(void *)dst length:(unsigned)n {
     @synchronized(self) {
         NSData *data = inbox[slot].firstObject;
+        if (login) {playerSession=nil;return -3;}
         if (!data) return ended ? -2 : failed ? -1 : 0;
         if (data.length != n) return -1;
         [data getBytes:dst length:n];
@@ -203,3 +215,5 @@ extern "C" void relay_close() {
     [current leave];
     current = nil;
 }
+
+#include "account.inl"

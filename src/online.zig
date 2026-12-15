@@ -5,6 +5,9 @@ const ui = @import("ui.zig");
 const d = @import("draw.zig");
 const r = @import("rules.zig");
 const controls = @import("controls.zig");
+extern fn account_show(zh: c_int) void;
+extern fn account_poll() c_int;
+extern fn account_signed_in() c_int;
 extern fn relay_configured() c_int;
 extern fn relay_open(layout: u32, op: u32, reference: u64) void;
 extern fn relay_match() u64;
@@ -720,7 +723,7 @@ fn membership(g: *r.Game) void {
             const result = relay_read(0, &packet, packet.len);
             if (result == 0) return;
             relay_close();
-            if (result == 1) account.receive(&packet) else account.status = .unavailable;
+            if (result == 1) account.receive(&packet) else account.status = if (result == -3) .signin else .unavailable;
             if (r.tracing()) _ = printf("Profile ready=%d claimed=%d eligible=%d\n", @as(c_int, @intFromBool(account.status == .ready)), @as(c_int, @intFromBool(account.claimed)), @as(c_int, @intFromBool(account.canQueue())));
         },
         else => {},
@@ -729,6 +732,22 @@ fn membership(g: *r.Game) void {
 
 pub fn update(g: *r.Game, in: d.Input) void {
     if (g.phase == .opening or g.phase == .welcome or g.phase == .buy or g.phase == .returning) {
+        if (g.phase == .welcome and (g.inn.mode == .entry or g.inn.mode == .gift)) {
+            switch (account_poll()) {
+                1 => return,
+                2 => {
+                    g.inn.profile = .{ .status = .query };
+                    membership(g);
+                    return;
+                },
+                else => {},
+            }
+            const openSignIn = g.inn.profile.status == .signin and (if (g.inn.mode == .entry) ui.host.hot(in) else ui.chat.hot(in));
+            if (in.pressed != 0 and !g.help and (openSignIn or (account_signed_in() != 0 and ui.account.hot(in) and !g.inn.profile.loading()))) {
+                account_show(@intFromBool(g.locale() == .zh));
+                return;
+            }
+        }
         const querying = g.inn.profile.status == .pending;
         const browsing = g.phase == .welcome and g.inn.mode == .lan;
         const closing = g.phase == .returning and g.role == 1 and g.inn.mode == .lan;

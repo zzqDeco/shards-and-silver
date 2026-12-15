@@ -14,6 +14,7 @@ const brass: u32 = 0xd9974e;
 const honey: u32 = 0xffcf79;
 const paper: u32 = 0xffefd0;
 const faded: u32 = 0xd0aa83;
+extern fn account_signed_in() c_int;
 extern fn glyph(u32) c_int;
 fn next(str: []const u8, i: *usize) u32 {
     const first: u32 = str[i.*];
@@ -208,6 +209,7 @@ fn welcome(g: *const r.Game, in: d.Input) void {
     const w = g.words();
     const a = g.inn;
     if (a.mode != .floor) back(in, w.back);
+    if ((a.mode == .gift or a.mode == .entry) and !a.profile.loading() and account_signed_in() != 0) button(in, ui.account, w.signOut);
     if (g.net.errorHint) |hint| {
         cut(640, 139, 640, 47, ink, 215);
         fitted(640, 139, 21, 600, 0xffb588, hint.text(g.locale()));
@@ -247,12 +249,12 @@ fn welcome(g: *const r.Game, in: d.Input) void {
                     var buf: [144]u8 = undefined;
                     const detail = format(&buf, "{s} {s}     {s}  {s}", .{ if (a.profile.claimed) w.claimed else w.daily, a.profile.amount(1), w.balance, a.profile.amount(0) }) catch unreachable;
                     fitted(640, 518, 22, 683, paper, detail);
-                } else fitted(640, 518, 22, 683, paper, if (a.mode != .gift) w.greeting else if (a.profile.loading()) w.dialing else w.giftHint);
+                } else fitted(640, 518, 22, 683, paper, if (a.mode != .gift) w.greeting else if (a.profile.status == .signin) w.needLogin else if (a.profile.loading()) w.dialing else w.giftHint);
             }
             button(in, ui.chat, switch (a.mode) {
                 .stool => w.talk,
                 .talking => w.daily,
-                else => if (a.profile.loading()) w.dialing else if (a.profile.canClaim()) w.claim else w.back,
+                else => if (a.profile.loading()) w.dialing else if (a.profile.status == .signin) w.signIn else if (a.profile.canClaim()) w.claim else w.back,
             });
             button(in, ui.stand, w.stand);
         },
@@ -266,9 +268,9 @@ fn welcome(g: *const r.Game, in: d.Input) void {
                 fitted(640, 290, 29, 600, paper, profile.rank.label(w, &buf));
                 fitted(640, 357, 23, 650, honey, format(&buf, "{s}  {s}       {s}  {s}", .{ w.balance, profile.amount(0), w.entryFee, profile.amount(2) }) catch unreachable);
                 fitted(640, 423, 20, 637, faded, if (profile.canQueue()) w.searchInfo else w.ineligible);
-            } else fitted(640, 348, 23, 625, paper, if (profile.loading()) w.dialing else w.noRank);
-            if (!profile.loading()) button(in, ui.host, if (profile.canQueue()) w.confirmRanked else w.practice);
-            button(in, ui.join, w.back);
+            } else fitted(640, 348, 23, 625, paper, if (profile.loading()) w.dialing else if (profile.status == .signin) w.needLogin else w.noRank);
+            if (!profile.loading()) button(in, ui.host, if (profile.status == .signin) w.signIn else if (profile.canQueue()) w.confirmRanked else w.practice);
+            button(in, ui.join, if (profile.status == .signin) w.practice else w.back);
         },
         .online, .lan => {
             const lan = a.mode == .lan;

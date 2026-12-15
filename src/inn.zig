@@ -210,8 +210,12 @@ pub fn tick(g: *r.Game, in: d.Input) void {
             }
         },
         .entry => {
-            if (press and ui.join.hot(in)) self.mode = .online;
-            if (!press or !ui.host.hot(in) or self.profile.loading()) return;
+            if (self.profile.status == .signin) {
+                if (!press or !ui.join.hot(in)) return;
+            } else {
+                if (press and ui.join.hot(in)) self.mode = .online;
+                if (!press or !ui.host.hot(in) or self.profile.loading()) return;
+            }
             self.mode = .online;
             self.ranked = true;
             g.net = .{ .offer = if (self.profile.canQueue()) self.profile.offer else 0 };

@@ -3,7 +3,7 @@
 const std = @import("std");
 const Copy = @import("i18n.zig").Copy;
 pub const placements = 5;
-pub const Status = enum { unavailable, query, claim, pending, ready };
+pub const Status = enum { unavailable, signin, query, claim, pending, ready };
 
 pub const Rank = struct {
     lp: u32 = 0,

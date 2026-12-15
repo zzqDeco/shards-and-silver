@@ -16,6 +16,7 @@ fn area(x: f32, y: f32, w: f32, h: f32) Rect {
     return .{ .x = x, .y = y, .w = w, .h = h };
 }
 pub const back = area(76, 54, 100, 56);
+pub const account = area(824, 54, 190, 56);
 pub const language = area(1020, 54, 156, 56);
 pub const help = area(1146, 54, 60, 56);
 pub const mute = area(1216, 54, 60, 56);
