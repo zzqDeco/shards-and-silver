@@ -140,14 +140,14 @@ pub const SeatMap = struct {
 };
 pub const maps = [2]SeatMap{
     .{
-        .start = .{ v(-0.55, 0, -2.21), v(-0.48, 0, 2.29), v(-2.07, 0, 0.95) },
+        .start = .{ v(-0.55, 0, -2.753), v(-2.72, 0, 3.80), v(-2.925, 0, -0.25) },
         .coins = .{
             .{ v(-5.49, coinHalf, -0.39), v(0.92, coinHalf, -0.57), v(-0.55, coinHalf, -2.05), v(3.44, coinHalf, -0.72) },
             .{ v(5.58, coinHalf, 2.70), v(1.343, coinHalf, 0.33), v(-1.57, coinHalf, -2.19), v(-4.89, coinHalf, 1.29) },
             .{ v(-0.44, coinHalf, -1.75), v(4.67, coinHalf, -1.37), v(-3.88, coinHalf, 1.57), v(1.95, coinHalf, 1.29) },
         },
-        .mugs = .{ v(1.93, shapes.cupBase, 3.815), v(-1.76, shapes.cupBase, -3.845), v(6.415, shapes.cupBase, -1.34) },
-        .shards = .{ v(-2.73, -0.49, 3.34), v(1.65, 0.21, -3.25), v(5.22, 0.63, -2.69) },
+        .mugs = .{ v(1.93, shapes.cupBase, 3.815), v(-1.76, shapes.cupBase, -3.845), v(6.82, shapes.cupBase, 1.70) },
+        .shards = .{ v(-2.73, -0.49, 3.34), v(-3.92, 0.29, -3.67), v(5.22, 0.63, -2.69) },
         .timbers = .{
             // Gatehouse. The lower beam clears the direct lane to the far seat.
             timber(.pier, -1.62, 0.0, -0.15, v(0.46, 0.56, 0.56), -0.13),
@@ -166,14 +166,14 @@ pub const maps = [2]SeatMap{
         },
     },
     .{
-        .start = .{ v(0.28, 0, -2.18), v(0.95, 0, 2.31), v(-2.08, 0, -0.74) },
+        .start = .{ v(0.28, 0, -2.723), v(-0.11, 0, 2.853), v(-2.935, 0, 1.93) },
         .coins = .{
             .{ v(5.27, coinHalf, 0.87), v(0.05, coinHalf, -1.40), v(-2.45, coinHalf, -1.39), v(-4.28, coinHalf, 1.96) },
             .{ v(3.137, coinHalf, 1.20), v(-4.51, coinHalf, 2.19), v(2.23, coinHalf, -1.50), v(-0.82, coinHalf, -2.25) },
             .{ v(-0.22, coinHalf, -1.69), v(-4.20, coinHalf, -1.07), v(4.94, coinHalf, 1.32), v(-2.72, coinHalf, 2.40) },
         },
-        .mugs = .{ v(2.23, shapes.cupBase, 3.895), v(-1.41, shapes.cupBase, -3.855), v(6.415, shapes.cupBase, 1.38) },
-        .shards = .{ v(-2.11, -0.32, 3.69), v(2.84, -0.11, -3.15), v(5.60, 0.34, -2.44) },
+        .mugs = .{ v(2.23, shapes.cupBase, 3.895), v(-1.41, shapes.cupBase, -3.855), v(6.68, shapes.cupBase, -0.63) },
+        .shards = .{ v(-2.11, -0.32, 3.69), v(2.84, -0.11, -3.15), v(4.11, 0.67, 2.71) },
         .timbers = .{
             // Two oblique spans rest on one common pier. Either side is open.
             timber(.pier, -2.34, 0.0, 1.12, v(0.52, 0.50, 0.64), 0.75),

@@ -1,5 +1,5 @@
 const ui = @import("ui.zig");
-// Protocol 8. Each client animates its own walk and setup. Only the host
+// Protocol 9. Each client animates its own walk and setup. Only the host
 // advances physics. Seat zero is the host; each TCP stream owns one seat.
 const d = @import("draw.zig");
 const r = @import("rules.zig");

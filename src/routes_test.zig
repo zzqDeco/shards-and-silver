@@ -267,7 +267,45 @@ fn outside(table: usize, slope: f32, power: f32) !void {
     _ = printf("PASS layout %zu: outside, slope %.2f power %.2f, hit tick %zu, first silver moved %.3f, player nearest\n", table, @as(f64, slope), @as(f64, power), hit, @as(f64, moved));
 }
 
+// Exercise every possible opening pairing, including modest aiming errors.
+// The real map must break the line of play without granting invulnerability.
+fn openings() !void {
+    var attempts: usize = 0;
+    for (0..r.maps.len) |table| {
+        for (2..4) |count| {
+            for (0..3) |round| {
+                const shooter = round % count;
+                for (0..count) |other| {
+                    if (shooter == other) continue;
+                    for ([_]f32{ -0.55, -0.30, -0.10, 0, 0.10, 0.30, 0.55 }) |offset| {
+                        var g = r.Game{ .table = table, .round = round, .players = count };
+                        g.layout();
+                        g.enter(.aim);
+                        const pawn = g.bodies[shooter];
+                        const target = g.bodies[other];
+                        const ray = (target.pos() - pawn.pos()) * d.v(1, 0, 1);
+                        const direction = d.norm(ray + d.norm(d.cross(ray, d.Y)) * d.s(offset));
+                        g.fire(direction * d.s(r.launchSpeed(1)));
+                        var first: u64 = 0;
+                        while (g.phase == .rolling) {
+                            try step(&g);
+                            if (first == 0) first = impacts(pawn);
+                        }
+                        if (first & bit(target) != 0 or !g.bodies[other].alive) {
+                            _ = printf("layout %zu round %zu seats %zu shot %zu->%zu offset %.2f\n", table, round, count, shooter, other, @as(f64, offset));
+                            return error.UnprotectedOpening;
+                        }
+                        attempts += 1;
+                    }
+                }
+            }
+        }
+    }
+    _ = printf("PASS %zu full-power openings, no direct first contact or target elimination\n", attempts);
+}
+
 pub fn testRoutes() !void {
+    try openings();
     for (0..r.maps.len) |table| {
         try atRest(table, 2);
         try atRest(table, 3);

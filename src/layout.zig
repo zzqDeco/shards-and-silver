@@ -8,9 +8,12 @@ pub const west = -12.8;
 pub const east = 18.5;
 pub const north = -15;
 pub const south = 18;
-pub const halfW = 7.125;
-pub const halfL = 4.525;
-pub const scale: f32 = 0.84;
+// Keep the table's footprint in the inn. A larger board in physics units
+// scales props, crests and their collision shapes together.
+pub const spread = 1.12;
+pub const halfW = 7.125 * spread;
+pub const halfL = 4.525 * spread;
+pub const scale: f32 = 0.84 / spread;
 pub const tableEdge = tr(-1.72, floor * (1 - scale), 8.55);
 pub const wheel = tr(tableEdge.p[0], 4.343, tableEdge.p[2] - halfL * scale);
 pub const door = tr(10.1, 0, south);

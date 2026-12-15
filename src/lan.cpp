@@ -29,7 +29,8 @@ struct Header {
 };
 static_assert(sizeof(Header)==8);
 constexpr uint32_t magic=0x53534c4e;
-constexpr uint8_t version=8;
+// The playable bounds and starting layouts are shared client constants.
+constexpr uint8_t version=9;
 using Clock=std::chrono::steady_clock;
 using namespace std::chrono_literals;
 #ifdef SHARDS_TEST

@@ -73,7 +73,7 @@ const Rig = struct {
         return .{ .pivot = mix(self.target(), top.pivot, t), .back = range * @cos(pitch), .rise = range * @sin(pitch), .yaw = lerp(self.yaw, mapBearing, t), .ahead = 0, .zoom = lerp(self.zoom, top.zoom, t) };
     }
 };
-const map = Rig{ .pivot = d.zero, .back = 0, .rise = 17.7, .ahead = 0, .zoom = 2.94 };
+const map = Rig{ .pivot = d.zero, .back = 0, .rise = 17.7 * @import("layout.zig").spread, .ahead = 0, .zoom = 2.94 };
 const swapTime: f32 = 1.58;
 pub const State = struct {
     rig: Rig = map,
