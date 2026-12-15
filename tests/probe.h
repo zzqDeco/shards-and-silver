@@ -4,7 +4,7 @@ struct Probe {
     float pawnX,pawnY,pawnR;
     int canShoot;
     float power;
-    int topView;
+    int precision;
     int contact;
     float eyeX,eyeY,eyeZ;
     int local, duo, live, placed;

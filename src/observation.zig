@@ -9,7 +9,7 @@ pub const Probe = extern struct {
     pawnR: f32,
     canShoot: c_int,
     power: f32,
-    topView: c_int,
+    precision: c_int,
     contact: c_int,
     eyeX: f32,
     eyeY: f32,

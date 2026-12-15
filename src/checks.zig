@@ -292,7 +292,7 @@ fn testReturnToSeat() !void {
             const diameter = 2 * (d.project(center + d.scene.right * d.s(r.radius)).x - p.x);
             smallest = @min(smallest, diameter);
             _ = controls.update(&g, press(p));
-            if (!g.drag or d.dot(g.strike, g.strike) > 0.0001) return error.CrestMissAfterMove;
+            if (!g.drag or @abs(d.dot(g.strike, g.strike) - r.radius * r.radius) > 0.00001) return error.CrestMissAfterMove;
             const pad = controls.cancelZone(&g);
             if (@abs(pad.x - p.x) <= controls.cancelWidth / 2 + 170) return error.CancelPadInNormalPull;
             var slide = press(pad);
@@ -326,11 +326,11 @@ fn testObstruction() !void {
     step(&g, pull);
     pull.keys = 0;
     for (0..60) |_| step(&g, pull);
-    if (camera.obstructs(&g, mug)) return error.CupStillGhosted;
+    if (!camera.obstructs(&g, mug)) return error.CupLostOcclusion;
     step(&g, release(pull));
     const drift = g.shotVelocity - direction * d.s(r.launchSpeed(power));
     if (d.dot(drift, drift) > 1e-6) return error.DriftDuringViewChange;
-    _ = printf("PASS low-view occlusion, overhead clearance, same release after mid-pull switch\n");
+    _ = printf("PASS low-view occlusion and stable aim through a legacy view key\n");
 }
 
 fn testGuests() !void {
@@ -550,11 +550,11 @@ fn testGuestClock() !void {
 fn testControl() !void {
     var g = seatedGame(3);
     const seated = d.scene.eye;
-    step(&g, click(ui.view));
+    step(&g, tap(1070, 54));
     rest(&g, 70);
-    if (!g.controls.top or d.scene.front[1] > -0.99999) return error.NotOverhead;
+    if (d.scene.front[1] < -0.98) return error.UnexpectedOverhead;
     const map = face(&g, 0);
-    // The bottom edge is closer than a normal full-length pull in this view.
+    // A pull all the way to the near edge must always reach full power.
     var toEdge = drag(map, 0, 708 - map.y);
     toEdge.down = 1;
     toEdge.released = 0;
@@ -576,7 +576,7 @@ fn testControl() !void {
     var down = press(p);
     down.touch = 1;
     step(&g, down);
-    if (!g.drag or @abs(g.strike[0] - 0.16) > 0.005) return error.WrongContact;
+    if (!g.drag or @abs(g.controls.contact[0] - 0.16) > 0.005) return error.WrongContact;
     var held = down;
     held.pressed = 0;
     for (0..15) |_| step(&g, held);
@@ -610,7 +610,7 @@ fn testControl() !void {
     var reacquire = press(face(&g, -0.16));
     reacquire.touch = 1;
     step(&g, reacquire);
-    if (!g.drag or @abs(g.strike[0] + 0.16) > 0.005) return error.CannotReaim;
+    if (!g.drag or @abs(g.controls.contact[0] + 0.16) > 0.005) return error.CannotReaim;
     reacquire.pressed = 0;
     reacquire.y += 80;
     step(&g, reacquire);
@@ -679,8 +679,12 @@ fn testMouse() !void {
     const prevAim = g.aim;
     step(&g, fine);
     if (g.power <= before or d.dot(prevAim, g.aim) > 0.99999) return error.MouseTrim;
+    fine = idle;
+    fine.wheel = 0.35;
     fine.keys = 2;
+    const shown = @round(g.power * 100 + 0.35) / 100;
     step(&g, fine);
+    if (@abs(@sqrt(d.dot(g.shotVelocity, g.shotVelocity)) - r.launchSpeed(shown)) > 0.001) return error.PowerReadout;
     if (g.phase != .rolling or g.totalShots != 1) return error.MouseFire;
     _ = printf("PASS mouse orbit, precision click/drag, cancel by pad or blank click, help, mute, trim, fire\n");
 }
@@ -732,6 +736,48 @@ fn testQuickGestures() !void {
 
 // The same one-frame touch flick at three different world-space contacts
 // must preserve the centre of mass velocity while reversing angular velocity.
+fn testRimAim() !void {
+    if (@abs(r.launchSpeed(0.75) - 8.95) > 0.0001 or @abs(r.launchSpeed(1) - 12.15) > 0.0001) return error.StrengthCurve;
+    for (0..2) |touch| {
+        var g = seatedGame(3);
+        const p = face(&g, 0);
+        var select = tap(p.x, p.y);
+        select.touch = @intCast(touch);
+        step(&g, select);
+        if (!g.controls.precision or g.totalShots != 0) return error.TapDidNotSelect;
+        const direction = g.aim;
+        step(&g, tap(ui.rim.x + ui.dialRadius, ui.rim.y));
+        const picked = g.strike;
+        if (@abs(d.dot(picked, picked) - r.radius * r.radius) > 1e-6 or d.dot(picked, controls.dialRight()) < r.radius - 0.001) return error.RimDirection;
+        step(&g, click(ui.rim));
+        const bar = d.Point{ .x = ui.powerBar.x, .y = ui.powerBar.y };
+        step(&g, drag(bar, -240, 0));
+        step(&g, click(ui.less));
+        if (g.power != 0.04) return error.MinStrength;
+        step(&g, drag(bar, 240, 0));
+        step(&g, click(ui.more));
+        if (g.power != 1) return error.MaxStrength;
+        step(&g, click(ui.powerBar));
+        step(&g, click(ui.less));
+        if (g.power != 0.51) return error.FineStep;
+        step(&g, click(ui.more));
+        step(&g, click(ui.more));
+        if (g.power != 0.53 or d.dot(g.aim, direction) < 0.99999 or d.dot(picked - g.strike, picked - g.strike) > 1e-6) return error.StrengthMovedMark;
+        const button = d.Point{ .x = ui.flick.x, .y = ui.flick.y };
+        step(&g, drag(button, 0, 98));
+        if (!g.controls.precision or g.totalShots != 0) return error.FiredOffButton;
+        var fire = press(button);
+        fire.touch = @intCast(touch);
+        step(&g, fire);
+        if (g.totalShots != 0) return error.FiredOnPress;
+        step(&g, release(fire));
+        if (g.phase != .rolling or g.totalShots != 1 or @abs(d.dot(g.shotVelocity, direction) - r.launchSpeed(0.53)) > 0.001) return error.PrecisionVelocity;
+        step(&g, release(fire));
+        if (g.totalShots != 1) return error.DuplicateShot;
+    }
+    _ = printf("PASS mouse + touch, rim lock, 4..100 percent, 1 percent steps, release inside to fire once at 53 percent\n");
+}
+
 fn testSpin() !void {
     var spins: [3]f32 = undefined;
     var speed: f32 = 0;
@@ -741,12 +787,15 @@ fn testSpin() !void {
         g.enter(.setting);
         camera.update(&g, d.scene.out, idle.dt);
         g.enter(.aim);
-        g.controls.top = true;
         rest(&g, 100);
-        var quick = drag(face(&g, offset), 0, 88);
+        const at = face(&g, offset);
+        const forward = d.project(g.bodies[0].pos() + d.v(offset, r.crestHalf, -1));
+        const slide = d.norm(d.v(at.x - forward.x, at.y - forward.y, 0));
+        var quick = drag(at, slide[0] * 88, slide[1] * 88);
         quick.touch = 1;
         step(&g, quick);
         if (g.phase != .rolling or g.shots[0] != 1) return error.MissedQuickTouch;
+        if (@abs(d.dot(g.strike, g.strike) - r.radius * r.radius) > 1e-6 or d.dot(g.strike, g.aim) > 0) return error.PullMissedRim;
         const id = g.bodies[0].id;
         spins[i] = body_spin(id);
         var pose: d.Pose = undefined;
@@ -989,6 +1038,7 @@ pub fn run() !void {
     try testTracking();
     try testReturnToSeat();
     try testObstruction();
+    try testRimAim();
     try testSpin();
     try testScoring();
     try testEdges();

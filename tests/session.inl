@@ -76,7 +76,7 @@ struct Session {
         timeline.exceptions(std::ios::failbit|std::ios::badbit);
         audio.exceptions(std::ios::failbit|std::ios::badbit);
         timeline.open(dir+"timeline.csv");
-        timeline<<"frame,seconds,phase,player,round,shots,press,release,power,impact,top,eyeX,eyeY,eyeZ,crestX,crestY,placed\n";
+        timeline<<"frame,seconds,phase,player,round,shots,press,release,power,impact,precision,eyeX,eyeY,eyeZ,crestX,crestY,placed\n";
         audio.open(dir+"mix.f32",std::ios::binary);
     }
     // An image response is generated only for commands, never in idle frames.
@@ -90,7 +90,6 @@ struct Session {
         file>>action;
         if(action=="quit")return true;
         if(action=="view"){}
-        else if(action=="overhead")key(SDLK_v);
         else if(action=="cancel")key(SDLK_ESCAPE);
         else if(action=="fire")key(SDLK_SPACE);
         else {
@@ -114,6 +113,22 @@ struct Session {
     void aim(const ObservedFrame &f){
         ++aimAge;
         if(restarted)return;
+        if(!first && f.round==0){
+            if(aimAge==at(1.58f))click(f.pawnX,f.pawnY);
+            if(aimAge==at(1.95f)){
+                if(!f.precision)throw std::runtime_error("Tap missed precision mode");
+                click(ui::rim.x+45,ui::rim.y+16);
+            }
+            if(aimAge==at(2.14f))click(ui::powerBar);
+            if(aimAge==at(2.28f))click(ui::more);
+            if(aimAge==at(2.85f)){
+                if(!f.precision || std::abs(f.power-.53f)>.001f)throw std::runtime_error("Precision trim lost");
+                printf("Input release seat=%d serial=%d power=%.4f precision\n",f.local,f.shots,f.power);
+                click(ui::flick);
+            }
+            if(aimAge>at(6.f))throw std::runtime_error("Precision release not accepted");
+            return;
+        }
         const auto pad=x<ui::padThreshold?ui::cancelRight:ui::cancelLeft;
         if(first){
             if(aimAge==at(1.9f)){x=f.pawnX;y=f.pawnY;push(x,y,1);}
@@ -142,8 +157,7 @@ struct Session {
             }
         }
         // Reproduce a fixed laboratory gesture. No move selection or
-        // prediction is performed. Subsequent pulls exercise overhead input.
-        if(!first && !f.topView && aimAge==at(.36f))key(SDLK_v);
+        // prediction is performed. Subsequent pulls stay at the seat.
         int start=at(first?4.95f:1.55f);
         int duration=at(first?.78f:.41f);
         if(aimAge==start){
@@ -207,7 +221,6 @@ struct Session {
             break;
         case Setting:
             if(age==at(.65f))click(ui::next);
-            if(age==at(.92f))key(SDLK_v);
             break;
         case Aim:
             if(restarted){
@@ -295,7 +308,8 @@ struct Session {
             if(first&&aimAge==at(1.36f))return "11-seat";
             if(first&&aimAge==at(2.87f))return "11-cancel";
             if(first&&aimAge==at(5.83f))return "12-aim";
-            if(!first&&aimAge==at(1.4f)&&f.round==0)return "15-map";
+            if(!first&&aimAge==at(1.4f)&&f.round==0)return "15-seat";
+            if(!first&&f.precision&&aimAge==at(2.63f)&&f.round==0)return "15-fine";
             break;
         case Roll:
             if(f.shots==1&&age==at(.2f))return "13-follow";
@@ -330,7 +344,7 @@ struct Session {
             sound_offline(samples,1600);
             audio.write(reinterpret_cast<const char*>(samples),sizeof(samples));
             timeline<<frames<<','<<frames/30.f<<','<<f.state<<','<<f.player<<','<<f.round+1<<','<<f.shots<<','
-                    <<input.pressed<<','<<input.released<<','<<f.power<<','<<f.contact<<','<<f.topView<<','
+                    <<input.pressed<<','<<input.released<<','<<f.power<<','<<f.contact<<','<<f.precision<<','
                     <<f.eyeX<<','<<f.eyeY<<','<<f.eyeZ<<','<<f.pawnX<<','<<f.pawnY<<','<<f.placed<<'\n';
             char file[48];snprintf(file,sizeof(file),"sequence/%05d.ppm",frames);
             vk_frame(f,(dir+file).c_str());

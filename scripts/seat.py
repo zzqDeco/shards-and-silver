@@ -10,7 +10,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 POINTER = ("down", "move", "up", "click")
-COMMANDS = ("start", "view", *POINTER, "overhead", "cancel", "fire", "keypad", "quit")
+COMMANDS = ("start", "view", *POINTER, "cancel", "fire", "keypad", "quit")
 
 
 def commands(action, values):

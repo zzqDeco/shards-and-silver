@@ -352,13 +352,14 @@ fn placePin(g: *const r.Game, pins: []const Pin, preferred: d.Point) d.Point {
     }
     x = @round(@min(1220, @max(60, x)));
     const floor: f32 = if (g.drop > 0 and @abs(x - 640) < 104 + half) 620 else 671;
-    const initial = @round(@min(floor, @max(103, preferred.y)));
-    // Search the nearest open row, alternating up and down. At least 12
-    // rows fit here. Each of three other coins can block two, cancellation four.
+    const ceiling: f32 = if (g.controls.precision and @abs(x - 646) < 402 + half) 206 else 103;
+    const initial = @round(@min(floor, @max(ceiling, preferred.y)));
+    // Search the nearest open row, alternating up and down. Each of the
+    // three other labels blocks at most two rows and Cancel at most four.
     var dy: f32 = 0;
-    row: while (true) : (dy = if (dy < 0) -dy else -dy - 43) {
+    row: while (true) : (dy = if (dy < 0) -dy else -dy - 42) {
         const y = initial + dy;
-        if (y < 103 or y > floor or aboveCancel(g, x, y, half) != y) continue;
+        if (y < ceiling or y > floor or aboveCancel(g, x, y, half) != y) continue;
         for (pins) |other| {
             if (@abs(x - other.at.x) < 2 * half and @abs(y - other.at.y) < 42) continue :row;
         }
@@ -479,7 +480,7 @@ fn aimCue(g: *const r.Game, input: d.Input) void {
     const color = r.colors[g.player];
     const dragging = g.drag and local;
     if (dragging) rubber(g, input, color);
-    const hit = if (dragging or g.controls.precision) base + g.controls.contact else center + g.strike;
+    const hit = center + g.strike;
     if (!d.visible(hit)) return;
     const pos = d.project(center);
     const pin = d.project(hit);
@@ -504,7 +505,7 @@ fn aimCue(g: *const r.Game, input: d.Input) void {
         }
     }
     reticle(pin, dragging and @abs(pin.x - g.start.x) < 36 and @abs(pin.y - g.start.y) < 36);
-    if (!local or g.power == 0) return;
+    if (!local or g.power == 0 or g.controls.precision) return;
 
     // Keep the readout beside the crest, away from both the touch and the aim.
     const side: f32 = if (pos.x < 260 or (pos.x < 1020 and g.drag and g.start.x < 640)) 1 else -1;

@@ -18,7 +18,12 @@ fn area(x: f32, y: f32, w: f32, h: f32) Rect {
 pub const back = area(76, 54, 100, 56);
 pub const help = area(1146, 54, 60, 56);
 pub const mute = area(1216, 54, 60, 56);
-pub const view = area(1070, 54, 60, 56);
+pub const rim = area(333, 92, 142, 144);
+pub const dialRadius = 49;
+pub const less = area(456, 106, 62, 60);
+pub const powerBar = area(640, 106, 296, 62);
+pub const more = area(824, 106, 62, 60);
+pub const flick = area(954, 102, 156, 76);
 pub const layout = area(155, 530, 200, 56);
 pub const host = area(196, 614, 282, 72);
 pub const join = area(442, 614, 170, 62);

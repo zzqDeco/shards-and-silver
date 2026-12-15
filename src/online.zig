@@ -107,8 +107,10 @@ const Move = extern struct {
         if (m.table >= r.maps.len or m.round > 2 or m.serial > 27) return false;
         const length2 = m.dx * m.dx + m.dz * m.dz;
         if (m.release == 1 and (m.phase != @backingInt(r.State.aim) or length2 < 0.99 or m.power < 0.04)) return false;
+        const radius2 = m.ox * m.ox + m.oz * m.oz;
+        if (m.release == 1 and @abs(radius2 - r.radius * r.radius) > 0.000001) return false;
         return m.release <= 1 and length2 <= 1.01 and m.power >= 0 and m.power <= 1 and
-            m.ox * m.ox + m.oz * m.oz <= r.radius * r.radius + 0.000001;
+            radius2 <= r.radius * r.radius + 0.000001;
     }
     fn apply(m: Move, g: *r.Game) void {
         g.power = m.power;
@@ -296,7 +298,7 @@ fn sync(g: *r.Game, p: *const Snapshot, state: r.State) void {
 // live turn the guest also owns a local camera and the physical gesture.
 fn localInput(g: *r.Game, in: d.Input) void {
     g.clock += in.dt;
-    if (r.toolbar(g, in) or controls.view(g, in)) return;
+    if (r.toolbar(g, in) or controls.cancelRequested(g, in)) return;
     if (in.keys & 1 != 0 or (in.pressed != 0 and (ui.back.hot(in) or
         (g.phase == .finish and ui.leave.hot(in)))))
     {

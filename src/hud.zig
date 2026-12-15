@@ -223,12 +223,6 @@ fn back(in: d.Input, caption: []const u8) void {
 
 fn controls(g: *const r.Game, in: d.Input) void {
     if (g.phase != .welcome) back(in, "酒馆");
-    if (g.phase == .aim or g.phase == .rolling) {
-        const x = ui.view.x;
-        const hot = ui.view.hot(in);
-        plaque(x, ui.view.y, ui.view.w, ui.view.h - 11, if (hot or g.controls.top) honey else bronze);
-        text(x, ui.view.y - 1, 19, if (g.controls.top) honey else paper, if (g.controls.top) "桌边" else "俯视");
-    }
     plaque(ui.help.x, ui.help.y, 46, 45, if (ui.help.hot(in)) honey else bronze);
     text(ui.help.x, ui.help.y - 1, 26, honey, "?");
     plaque(ui.mute.x, ui.mute.y, 46, 45, if (ui.mute.hot(in)) honey else bronze);
@@ -301,16 +295,56 @@ fn playerLabel(g: *const r.Game, id: usize) []const u8 {
     return if (id == 0) "苍鹿  房主" else r.names[id];
 }
 
-fn scoreboard(g: *const r.Game) void {
+fn fineAim(g: *const r.Game, in: d.Input) void {
+    const ring = ui.rim;
+    const color = r.colors[g.player];
+    cut(646, 98, 804, 168, ink, 236);
+    const right = gesture.dialRight();
+    const forward = d.cross(d.Y, right);
+    const x = ring.x + ui.dialRadius * d.dot(g.strike, right) / r.radius;
+    const y = ring.y - ui.dialRadius * d.dot(g.strike, forward) / r.radius;
+    // The center is the seat emblem. Only the perimeter accepts a mark.
+    for (0..48) |i| {
+        const dir = d.circle(d.tau * fl(i) / 48);
+        const rx = ring.x + ui.dialRadius * dir[0];
+        const ry = ring.y + ui.dialRadius * dir[2];
+        const n: f32 = if (i % 6 == 0) 8 else 4;
+        line(rx, ry, rx + n * dir[0], ry + n * dir[2], 3, if (i % 6 == 0) honey else bronze, 255);
+    }
+    icon(ring.x, ring.y, g.player, 4, color);
+    diamond(x, y, 5, ink);
+    diamond(x, y, 4, honey);
+    diamond(x, y, 2, color);
+
+    const bar = ui.powerBar;
+    const left = bar.x - bar.w / 2;
+    const mark = left + bar.w * (g.power - 0.04) / 0.96;
+    text(577, 51, 22, paper, "力度");
+    num(656, 51, 29, honey, @intFromFloat(@round(100 * g.power)));
+    text(711, 51, 22, honey, "%");
+    fill(left, bar.y - 3, bar.w, 6, bronze, 255);
+    fill(left, bar.y - 3, mark - left, 6, color, 255);
+    for (0..13) |i| {
+        const tick = left + fl(i) * bar.w / 12;
+        fill(tick - 1, bar.y - 9, 2, 18, if (tick < mark) color else brass, 212);
+    }
+    diamond(mark, bar.y, 6, ink);
+    diamond(mark, bar.y, 4.5, honey);
+    for ([_]ui.Rect{ ui.less, ui.more }, 0..) |item, i| {
+        plaque(item.x, item.y, item.w - 10, item.h - 10, if (item.hot(in)) honey else bronze);
+        fill(item.x - 11, item.y - 2, 22, 4, paper, 255);
+        if (i == 1) fill(item.x - 2, item.y - 11, 4, 22, paper, 255);
+    }
+    text(640, 154, 18, faded, "圆环选击点 · 拖动空处调方向");
+    button(in, ui.flick, "弹出");
+}
+
+fn scoreboard(g: *const r.Game, in: d.Input) void {
     plaque(194, 54, 109, 45, bronze);
     text(166, 53, 19, paper, "第");
     num(194, 53, 20, honey, g.round + 1);
     text(222, 53, 19, paper, "轮");
-    if (g.controls.precision) {
-        cut(640, 53, 478, 45, ink, 214);
-        text(640, 53, 19, paper, "左右调向 · 上下调力 · 空格弹出 · 右键取消");
-        return;
-    }
+    if (g.controls.precision) return fineAim(g, in);
     for (0..g.players) |i| {
         const x = 640 + (2 * fl(i) + 1 - fl(g.players)) * 81;
         const alive = g.bodies[i].alive;
@@ -434,9 +468,9 @@ fn guide(touch: bool) void {
     filigree(640, 153, 330);
     const actions = [_][]const u8{
         if (touch) "按住家徽反向回拉，松手弹出。拉得越远，力度越大。" else "左键按住家徽反向回拉，松手弹出。偏心击打会旋转。",
-        if (touch) "按下的位置就是击点。按在中心两侧会产生不同方向的旋转。" else "拖入「取消」或拖回起点松手。右键或 Esc 也能取消。",
+        if (touch) "按住家徽回拉，击点吸附边缘。偏离中心线可带旋转。" else "拖入「取消」或拖回起点松手。右键或 Esc 也能取消。",
         if (touch) "拖回起点松手可取消。滑进「取消」后，移开也不会弹出。" else "单击家徽精调。左右键调向，上下键或滚轮调力，空格或回车弹出。",
-        if (touch) "拖动空处观察。点「俯视」看全桌，点「桌边」返回。" else "精调时点「取消」或空处退出。拖动空处观察，V 切换俯视。",
+        if (touch) "轻点家徽精调。拖圆环选击点，拖空处调方向，调力度后点弹出。" else "精调时拖圆环选边缘击点。加减键调一格，点空处退出。",
     };
     for (actions, 0..) |msg, i| text(640, 200 + fl(i) * 40, 21, if (i == 0) honey else paper, msg);
     fill(330, 363, 620, 2, bronze, 227);
@@ -472,14 +506,14 @@ pub fn draw(g: *const r.Game, in: d.Input) void {
         .wait => waiting(g, in),
         .arrive => arrived(g),
         .aim => if (g.net.live) {
-            scoreboard(g);
+            scoreboard(g, in);
             if (g.player == g.localPlayer() and (g.drag or g.controls.precision)) cancelTarget(g, in);
         } else {
             cut(640, 54, 224, 48, ink, 220);
             text(640, 54, 22, honey, "等待全员入座");
         },
-        .rolling => scoreboard(g),
-        .settle => if (g.time < 1.5) scoreboard(g) else results(g, in),
+        .rolling => scoreboard(g, in),
+        .settle => if (g.time < 1.5) scoreboard(g, in) else results(g, in),
         .finish => results(g, in),
     }
     controls(g, in);

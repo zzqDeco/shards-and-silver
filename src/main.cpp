@@ -144,7 +144,6 @@ int main(int argc,char **argv) try {
                     switch(e.key.keysym.sym){
                         case SDLK_ESCAPE:input.keys|=1;break;
                         case SDLK_RETURN:case SDLK_SPACE:input.keys|=2;break;
-                        case SDLK_v:case SDLK_TAB:input.keys|=32;break;
                         case SDLK_m:input.keys|=4;break;
                         case SDLK_h:case SDLK_SLASH:input.keys|=8;break;
                         case SDLK_F12:snap=true;break;

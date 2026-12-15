@@ -15,7 +15,7 @@ export fn observe(frame: *Probe, camera: *const d.Camera) void {
     frame.player = @intCast(game.player);
     frame.shots = @intCast(game.totalShots);
     frame.power = game.power;
-    frame.topView = @intFromBool(game.controls.top);
+    frame.precision = @intFromBool(game.controls.precision);
     frame.contact = @intCast(game.contactCount);
     frame.eyeX = camera.eye[0];
     frame.eyeY = camera.eye[1];

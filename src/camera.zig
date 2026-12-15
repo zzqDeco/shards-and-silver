@@ -56,34 +56,17 @@ const Rig = struct {
             .zoom = lerp(a.zoom, b.zoom, t),
         };
     }
-
-    // Interpolate the optical axis by pitch, not a chord from a low eye to a
-    // tall one. The first frames of a map transition should barely move.
-    fn climb(self: Rig, t: f32, side: bool, mapBearing: f32) Rig {
-        if (t == 0) return self;
-        var top = map;
-        top.yaw = mapBearing;
-        // Keep the far rim below the view button without shrinking the map.
-        if (side) top.zoom = 1.89;
-        top.pivot = facing(mapBearing) * s(if (side) 0.39 else 0.325);
-        if (t == 1) return top;
-        const reach = self.back + self.ahead;
-        const pitch = lerp(std.math.atan2(self.rise, reach), d.pi * 0.5, t);
-        const range = lerp(@sqrt(self.rise * self.rise + reach * reach), map.rise, t);
-        return .{ .pivot = mix(self.target(), top.pivot, t), .back = range * @cos(pitch), .rise = range * @sin(pitch), .yaw = lerp(self.yaw, mapBearing, t), .ahead = 0, .zoom = lerp(self.zoom, top.zoom, t) };
-    }
 };
-const map = Rig{ .pivot = d.zero, .back = 0, .rise = 17.7 * @import("layout.zig").spread, .ahead = 0, .zoom = 2.94 };
 const swapTime: f32 = 1.58;
+const initial = Rig{ .pivot = d.zero, .back = 3.53, .rise = 3.5, .ahead = 3.34, .zoom = 1.53 };
+
 pub const State = struct {
-    rig: Rig = map,
+    rig: Rig = initial,
     previousView: journey.View = undefined,
     setupStart: journey.View = undefined,
-    previousTurn: Rig = map,
-    topBlend: f32 = 0,
-    mapBearing: f32 = 0,
+    previousTurn: Rig = initial,
     exchange: f32 = 0,
-    lean: struct { active: bool = false, pinned: bool = false, start: Rig = map, elapsed: f32 = 0, duration: f32 = 0, spin: f32 = 0 } = .{},
+    lean: struct { active: bool = false, start: Rig = initial, elapsed: f32 = 0, duration: f32 = 0, spin: f32 = 0 } = .{},
     gesture: struct { reach: f32 = 0, contact: V = d.zero, tension: f32 = 0 } = .{},
 
     pub fn enter(self: *State, g: *const r.Game, next: r.State) void {
@@ -141,7 +124,6 @@ fn aimFromSeat(g: *r.Game, seated: Rig, dt: f32) Rig {
     if (g.camera.lean.active != active) {
         g.camera.lean = .{
             .active = active,
-            .pinned = g.camera.topBlend == 0,
             .start = g.camera.rig,
             .duration = 0.48 + @abs(seated.back - 3.53) * 0.034,
         };
@@ -163,7 +145,7 @@ fn aimFromSeat(g: *r.Game, seated: Rig, dt: f32) Rig {
     const speed = std.math.clamp(turn(g.camera.rig.yaw, yaw) * 8, -rate, rate);
     g.camera.lean.spin = lerp(g.camera.lean.spin, speed, 1 - @exp(-dt * 22));
     a.yaw = g.camera.rig.yaw + g.camera.lean.spin * dt * ease(g.camera.lean.elapsed / 0.17);
-    if (g.camera.lean.pinned) a.pin(p + c.contact, g.start);
+    a.pin(p + c.contact, g.start);
     return a;
 }
 
@@ -268,28 +250,24 @@ pub fn update(g: *r.Game, f: *d.Frame, dt: f32) void {
     switch (g.phase) {
         .opening, .welcome, .buy, .choose, .walk, .wait, .arrive, .setting => {
             if (g.phase == .setting) {
-                // Rematches begin above the table. Follow the local hand
-                // from the actual score view instead of cutting to the chair.
                 g.camera.rig = seat(g, g.localPlayer());
                 const seated = journey.View.toward(g.camera.rig.eye(), g.camera.rig.target(), g.camera.rig.zoom);
                 g.camera.previousView = journey.setting(g, g.camera.setupStart).blend(seated, ease(1 - (r.setSeconds - g.time) / 0.83));
             } else g.camera.previousView = journey.enter(g);
             g.camera.previousView.show(g, f);
             g.camera.exchange = 0;
-            g.camera.topBlend = 0;
             g.camera.gesture = .{};
             return;
         },
         .returning => {
-            // The first frame is the exact previous view, including a partial
-            // climb to overhead or a walk interrupted before reaching a seat.
+            // Leave from the visible pose, even when the walk was interrupted.
             journey.leave(g, g.camera.previousView).show(g, f);
             return;
         },
         .aim => {
             const touching = g.player == g.localPlayer() and !g.controls.cancelled and (g.drag or g.controls.precision);
             if (touching) {
-                const hit = g.bodies[g.player].pos() + g.controls.contact;
+                const hit = g.bodies[g.player].pos() + g.strike + d.Y * s(r.crestHalf);
                 g.camera.gesture.contact = if (g.camera.gesture.reach == 0) hit else mix(g.camera.gesture.contact, hit, 1 - @exp(-dt * 27));
                 g.camera.gesture.tension = g.power;
             }
@@ -301,15 +279,11 @@ pub fn update(g: *r.Game, f: *d.Frame, dt: f32) void {
             // frame. Hold the very last aiming pose through that instant.
             if (g.time > 0) g.camera.rig = tracking(g, dt);
         },
-        .settle, .finish => {},
+        .settle, .finish => {
+            g.camera.rig = g.camera.rig.blend(seat(g, g.localPlayer()), 1 - @exp(-dt * 3));
+        },
     }
-    const overview = g.controls.top or g.phase == .settle or g.phase == .finish;
-    if (g.camera.topBlend == 0 or g.camera.topBlend == 1) {
-        const seatHeading = r.stageYaw(g);
-        g.camera.mapBearing = seatHeading + @round((g.camera.rig.yaw - seatHeading) / d.tau) * d.tau;
-    }
-    g.camera.topBlend = d.clamp(g.camera.topBlend + (if (overview) dt else -dt) / 0.79);
-    const shot = g.camera.rig.climb(ease(g.camera.topBlend), g.localPlayer() == 2, g.camera.mapBearing);
+    const shot = g.camera.rig;
     g.camera.previousView = .{ .eye = shot.eye(), .yaw = shot.yaw, .pitch = std.math.atan2(shot.rise, shot.back + shot.ahead), .zoom = shot.zoom };
     g.camera.previousView.show(g, f);
 }

@@ -39,8 +39,19 @@ pub fn crossesPad(start_x: f32, x0: f32, y0: f32, x1: f32, y1: f32) bool {
         2 * @abs(mx * dy - my * dx) <= cancelWidth * @abs(dy) + cancelHeight * @abs(dx);
 }
 
+const Part = enum { none, rim, strength, less, more, flick };
+
+fn controlAt(in: d.Input) Part {
+    if (ui.rim.hot(in)) return .rim;
+    if (ui.powerBar.hot(in)) return .strength;
+    if (ui.less.hot(in)) return .less;
+    if (ui.more.hot(in)) return .more;
+    if (ui.flick.hot(in)) return .flick;
+    return .none;
+}
+
 pub const State = struct {
-    top: bool = false,
+    adjusting: Part = .none,
     yaw: f32 = 0,
     pitch: f32 = 0,
     precision: bool = false,
@@ -55,13 +66,13 @@ pub const State = struct {
     pulled: bool = false,
 
     pub fn reset(self: *State) void {
-        self.* = .{ .top = self.top };
+        self.* = .{};
     }
 };
 
 pub fn cancel(g: *r.Game) void {
     g.drag = false;
-    g.controls = .{ .top = g.controls.top, .yaw = g.controls.yaw, .pitch = g.controls.pitch };
+    g.controls = .{ .yaw = g.controls.yaw, .pitch = g.controls.pitch };
     g.power = 0;
     g.aim = d.zero;
     g.strike = d.zero;
@@ -72,23 +83,16 @@ pub fn cancellable(g: *const r.Game, in: d.Input) bool {
     return g.phase == .aim and g.player == g.localPlayer() and gesture;
 }
 
-pub fn view(g: *r.Game, in: d.Input) bool {
+pub fn cancelRequested(g: *r.Game, in: d.Input) bool {
     if (g.help or (g.phase != .aim and g.phase != .rolling)) return false;
     if ((in.cancel != 0 or in.keys & 1 != 0) and cancellable(g, in)) {
         cancel(g);
         return true;
     }
-    const button = in.pressed != 0 and ui.view.hot(in);
-    if (in.keys & 32 != 0 or button) {
-        g.controls.top = !g.controls.top;
-        // A keyboard camera toggle may share a frame with the mouse release.
-        return button;
-    }
     return false;
 }
 
-// Intersect the actual oriented cylinder. A hit on the bevel or side applies
-// force at the rim, while pressing the face preserves both planar coordinates.
+// Keep the raw surface pick for camera pinning, separate from the impulse.
 fn contact(g: *const r.Game, ray: V) ?V {
     const pawn = g.bodies[g.player];
     const axis = d.rigid(pawn.pose).y;
@@ -125,9 +129,6 @@ fn press(g: *r.Game, p: d.Point) void {
     };
     c.contact = hit;
     c.held = 0;
-    const offset = d.v(hit[0], 0, hit[2]);
-    // The outer corner of a tipped cylinder projects slightly past the radius.
-    g.strike = offset * s(r.radius / @max(r.radius, @sqrt(d.dot(offset, offset))));
     g.drag = true;
     g.start = p;
     c.orbit = false;
@@ -140,6 +141,50 @@ fn press(g: *r.Game, p: d.Point) void {
         c.selectedPower = g.power;
     } else g.aim = d.norm(c.forward);
     c.precision = false;
+    snap(g);
+}
+
+// Intersect the pull line with the rear rim. Its transverse offset
+// preserves the torque, including a straight flick from a central press.
+fn snap(g: *r.Game) void {
+    const right = d.cross(g.aim, d.Y);
+    const lateral = @min(r.radius, @max(-r.radius, d.dot(g.controls.contact, right)));
+    const depth = @sqrt(@max(0, r.radius * r.radius - lateral * lateral));
+    g.strike = right * s(lateral) - g.aim * s(depth);
+}
+
+pub fn dialRight() V {
+    return d.norm(d.scene.right * d.v(1, 0, 1));
+}
+
+fn adjust(g: *r.Game, in: d.Input) bool {
+    const c = &g.controls;
+    if (c.adjusting == .rim) {
+        const dx = in.x - ui.rim.x;
+        const dy = ui.rim.y - in.y;
+        // The center has no angular coordinate. Leave the prior mark there.
+        if (dx * dx + dy * dy >= 64) {
+            const right = dialRight();
+            g.strike = d.norm(right * s(dx) + d.cross(d.Y, right) * s(dy)) * s(r.radius);
+        }
+    } else if (c.adjusting == .strength) {
+        const u = d.clamp(0.5 + (in.x - ui.powerBar.x) / ui.powerBar.w);
+        g.power = (4 + @round(96 * u)) / 100;
+    }
+    if (in.released == 0) return false;
+    const part = c.adjusting;
+    c.adjusting = .none;
+    switch (part) {
+        .less => if (ui.less.contains(in.x, in.y)) {
+            g.power = @max(4, @round(g.power * 100) - 1) / 100;
+        },
+        .more => if (ui.more.contains(in.x, in.y)) {
+            g.power = @min(100, @round(g.power * 100) + 1) / 100;
+        },
+        .flick => return ui.flick.contains(in.x, in.y),
+        else => {},
+    }
+    return false;
 }
 
 // A pull near the edge must still be able to reach full force. Intersect
@@ -187,11 +232,12 @@ fn pull(g: *r.Game, in: d.Input) bool {
     g.power = force(g.start, dx, dy, @sqrt(len2));
     if (g.power > 0) {
         g.aim = d.norm(c.right * s(dx) + c.forward * s(dy));
+        snap(g);
     }
     if (in.released == 0) return false;
     g.drag = false;
     if (g.power > 0) return true;
-    if (in.touch == 0 and !c.pulled and c.held <= 0.32) {
+    if (!c.pulled and c.held <= 0.32) {
         c.precision = true;
         g.power = c.selectedPower;
     } else cancel(g);
@@ -201,14 +247,24 @@ fn pull(g: *r.Game, in: d.Input) bool {
 // Caller either applies the shot locally or sends its three physical
 // parameters (direction, power, contact) to the host.
 pub fn update(g: *r.Game, in: d.Input) bool {
+    const fired = readInput(g, in);
+    // Keyboard holds accumulate fractional steps. Use exactly the displayed
+    // percentage for precision shots, while keeping continuous drag power.
+    if (fired and g.controls.precision) g.power = @round(g.power * 100) / 100;
+    return fired;
+}
+
+fn readInput(g: *r.Game, in: d.Input) bool {
     const c = &g.controls;
     if (in.pressed != 0) {
         if (c.precision and inPad(g.start.x, in.pressX, in.pressY)) {
             cancel(g);
             return false;
         }
-        press(g, .{ .x = in.pressX, .y = in.pressY });
+        if (c.precision) c.adjusting = controlAt(in);
+        if (c.adjusting == .none) press(g, .{ .x = in.pressX, .y = in.pressY });
     }
+    if (c.adjusting != .none) return adjust(g, in);
     if (g.drag or c.orbit) sampleMotion(g, in);
     if (g.drag) return pull(g, in);
 
@@ -230,12 +286,10 @@ pub fn update(g: *r.Game, in: d.Input) bool {
         const angle = in.turn * in.dt * 0.72 + dx * 0.004;
         const right = d.cross(g.aim, d.Y);
         g.aim = g.aim * s(@cos(angle)) + right * s(@sin(angle));
-        g.power = @min(1, @max(0.04, g.power + in.wheel * 0.03 + in.lift * in.dt * 0.52));
+        g.power = @min(1, @max(0.04, g.power + in.wheel * 0.01 + in.lift * in.dt * 0.52));
         return in.keys & 2 != 0;
     }
-    if (!c.top) {
-        c.yaw += in.turn * in.dt * 1.6 + dx * 0.006;
-        c.pitch = @min(2.2, @max(-0.6, c.pitch + in.lift * in.dt * 1.5 + in.wheel * 0.12 - dy * 0.007));
-    }
+    c.yaw += in.turn * in.dt * 1.6 + dx * 0.006;
+    c.pitch = @min(2.2, @max(-0.6, c.pitch + in.lift * in.dt * 1.5 + in.wheel * 0.12 - dy * 0.007));
     return false;
 }

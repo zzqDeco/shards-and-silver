@@ -78,7 +78,10 @@ pub fn boardPoint(g: *const Game, p: V) V {
     return v(d.dot(a, t.x), d.dot(a, t.y), d.dot(a, t.z)) * s(1 / (sceneScale * sceneScale));
 }
 pub fn launchSpeed(power: f32) f32 {
-    return 0.7 + 11.0 * power;
+    // Leave short and medium strokes alone. Only the last quarter
+    // of travel adds speed, peaking at 12.15 instead of 11.7.
+    const boost = @max(0, (power - 0.75) * 4);
+    return 0.7 + 11.0 * power + 0.45 * boost * boost;
 }
 pub fn tracing() bool {
     const root = @import("root");
@@ -556,8 +559,8 @@ pub fn update(g: *Game, input: d.Input) void {
     }
     const menu = g.phase != .buy and g.phase != .choose;
     if (menu and toolbar(g, input)) return;
-    const changedView = inputDriver.view(g, input);
-    if (!changedView and (input.keys & 1 != 0 or (g.phase != .welcome and menu and press and ui.back.hot(input)))) {
+    const cancelled = inputDriver.cancelRequested(g, input);
+    if (!cancelled and (input.keys & 1 != 0 or (g.phase != .welcome and menu and press and ui.back.hot(input)))) {
         if (g.phase == .welcome) {
             d.scene.out.quit = 1;
             return;
@@ -610,7 +613,7 @@ pub fn update(g: *Game, input: d.Input) void {
             if (g.time >= arriveSeconds) g.enter(.setting);
         },
         .aim => {
-            if (g.player == g.localPlayer() and !changedView and inputDriver.update(g, input)) {
+            if (g.player == g.localPlayer() and !cancelled and inputDriver.update(g, input)) {
                 g.fire(g.aim * s(launchSpeed(g.power)));
             }
         },
