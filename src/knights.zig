@@ -411,17 +411,6 @@ fn materialize(first: u32, base: T, id: usize, age: f32) void {
     }
 }
 
-fn watch(g: *const r.Game) V {
-    if (g.phase == .aim or g.phase == .rolling) return g.bodies[g.player].pos();
-    if (g.phase == .setting) for (0..r.shardWidths.len) |i| {
-        const time = g.time - r.propTime(i);
-        if (time < -2.23 or time > 0) continue;
-        const item = staging.pose(g, r.shardStart + i, g.time).?;
-        return item.p * s(d.ease((time + 2.23) / 0.37) * d.ease(-time / 0.34));
-    };
-    return d.zero;
-}
-
 // Hold the contact fixed as the moving crest leaves the hand. The host's
 // turn time starts at zero, irrespective of each client's time in the lobby.
 var contactPoint: V = d.zero;
@@ -433,7 +422,7 @@ pub fn actors(g: *const r.Game) void {
         .arrive, .setting, .aim, .rolling, .settle, .finish, .returning => {},
         else => return,
     }
-    const target = watch(g);
+    const target = if (g.phase == .aim or g.phase == .rolling) g.bodies[g.player].pos() else d.zero;
     if (g.phase == .aim and g.player != g.localPlayer()) {
         const dt = g.time - previousAim;
         previousAim = g.time;
@@ -484,7 +473,7 @@ pub fn actors(g: *const r.Game) void {
             motion.grasp = d.ease((age - 0.11) / 0.22) * (1 - d.ease((age - 0.65) / 0.2));
             motion.gaze += 0.39 * motion.grasp;
             if (age < 1.99) carry(g, base, id, age, &motion);
-            staging.wear(g, id, base, 1 - sit);
+            staging.wear(id, base, 1 - sit);
         }
         motion.gesture = switch (g.phase) {
             .setting => staging.hand(g, id),

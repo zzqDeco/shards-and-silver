@@ -58,29 +58,30 @@ fn atBar(eye: V, look: V, zoom: f32) View {
 }
 fn stool(clock: f32) View {
     const breath = v(0.036 * @sin(clock * 0.53), 0.016 * @sin(clock * 0.89), 0);
-    return atBar(v(11.09, 2.02, 12.59) + breath, v(8.57, 1.12, 7.54), 1.65);
+    return atBar(r.barSeat.p + v(0, 4.48, 0) + breath, r.bar.at(v(-0.62, 1.04, -1.24)), 1.56);
 }
 
 fn opening(g: *const r.Game) View {
     const p = g.time;
     const approach = span(p, 0, 1.36);
-    const through = span(p, 1.44, 4.14);
-    const sit = span(p, 3.59, r.openSeconds);
+    const through = span(p, 1.44, 4.53);
+    const sit = span(p, 3.88, r.openSeconds);
     const lean = 0.71 * (span(p, 1.14, 1.94) - span(p, 1.95, 3.10));
-    const head = v(10.03 + 0.15 * approach + 0.83 * through, 2.35 - 0.17 * approach + 0.43 * through, 24.2 - 4.03 * approach - 6.91 * through - lean);
+    // Once clear of the swinging leaf, step to the aisle side of the stools.
+    const aisle = span(p, 2.84, 3.98);
+    const head = v(10.03 + 0.15 * approach - 2.49 * aisle, 2.35 - 0.17 * approach + 0.57 * through, 24.2 - 4.03 * approach - 10.65 * through - lean);
     const latch = v(10.56, 0.94, 17.86);
-    const inside = v(9.02, 1.07, 7.52);
-    const focus = d.mix(d.mix(v(10.10, 0.39, 18), latch, approach), inside, span(p, 1.48, 3.12));
+    const focus = d.mix(d.mix(v(10.10, 0.39, 18), latch, approach), r.bar.at(v(-0.27, 0.34, -0.24)), span(p, 1.48, 3.12));
     const bounce = 0.029 * @sin(p * d.tau / 0.46) * (@sin(approach * d.pi) + @sin(through * d.pi));
-    const view = atBar(head + d.Y * s(bounce), focus, 1.58 + 0.13 * through);
+    const view = atBar(head + d.Y * s(bounce), focus, 1.58 - 0.23 * through);
     return view.blend(stool(g.clock), sit);
 }
 
-const takeAway = View{ .eye = v(8.76, 2.62, 11.62), .yaw = -0.34, .pitch = 0.22, .zoom = 1.64, .bar = 1 };
+const takeAway = View{ .eye = v(9.74, 2.62, 8.92), .yaw = 1.09, .pitch = 0.22, .zoom = 1.64, .bar = 1 };
 fn counter(g: *const r.Game) View {
-    const pay = atBar(v(6.59, 2.20, 9.28) + r.counterShift, v(7.21, 1.02, 5.94) + r.counterShift, 1.88);
+    const pay = atBar(r.bar.at(v(-0.76, 2.20, 2.63)), r.bar.at(v(-0.14, 1.02, -0.71)), 1.88);
     if (g.time < 0.55) return stool(g.clock).blend(pay, ease(g.time / 0.55));
-    const handoff = atBar(v(8.80, 2.23, 11.02), v(9.40, 1.22, 7.73), 1.65);
+    const handoff = atBar(r.bar.at(v(-0.35, 2.23, 2.87)), r.bar.at(v(0.25, 1.22, -0.42)), 1.65);
     return pay.blend(handoff, span(g.time, 1.42, 2.11)).blend(takeAway, span(g.time, 2.97, 3.85));
 }
 
@@ -99,23 +100,23 @@ fn tray(g: *const r.Game) View {
     return View.toward(eye, center + inward(i) * s(1.39), 1.52);
 }
 
-// Step back to clear the end of the oak screen with the tankard. Approach
-// the right side of the pulled-out chair, then slide left in front of it.
+// Pivot out of the stool, walk behind the near edge, then enter the
+// pulled-out chair from its right. The return follows the same aisle.
 const beside = r.placeTime - 0.77;
 fn path(g: *const r.Game, p: f32, back: bool) View {
-    const round = span(p, 0.49, 2.26);
-    const step = span(p, 1.38, beside);
-    const z = 11.62 + 1.98 * span(p, 0, 0.79) - 3.70 * step;
+    const step = span(p, 0, beside);
+    const aisle = span(p, 0, 0.97);
+    const z = takeAway.eye[2] + 1.98 * aisle - span(p, 1.54, beside);
     const walk = span(p, 0, 0.31) * (1 - span(p, beside - 0.30, beside));
-    const head = lerp(2.62, 2.94, span(p, 0, 1.02)) + 0.031 * @sin((p - 0.28) * d.tau / 0.46) * walk;
-    const outward = -0.34 - 1.24 * span(p, 0, 0.92) + 0.97 * span(p, 0.98, 1.98);
-    const home = -0.34 + 1.84 * span(p, 0, 0.81) + 0.74 * span(p, 1.13, 1.87);
+    const head = lerp(2.62, 2.94, aisle) + 0.031 * @sin((p - 0.28) * d.tau / 0.46) * walk;
+    const outward = takeAway.yaw - 2.49 * span(p, 0, 1.40) + 0.79 * span(p, 1.38, beside);
+    const home = takeAway.yaw + 0.65 * span(p, 0, 1.31);
     return board(g, .{
-        .eye = v(lerp(takeAway.eye[0], 0.02, round), head, z),
+        .eye = v(lerp(takeAway.eye[0], 0.02, step), head, z),
         .yaw = if (back) home else outward,
-        .pitch = 0.22 - 0.06 * round + 0.22 * step,
-        .zoom = lerp(takeAway.zoom, 1.46, round),
-        .bar = 1 - span(p, 0.83, 2.03),
+        .pitch = 0.22 - 0.049 * aisle + 0.209 * span(p, 1.48, beside),
+        .zoom = lerp(takeAway.zoom, 1.46, step),
+        .bar = 1 - step,
     });
 }
 
@@ -145,40 +146,22 @@ pub fn guests(g: *const r.Game, time: f32) View {
     return seat.blend(look, span(time, 0, 0.76));
 }
 
-// The camera follows the owner of each prop, not its index in screen space.
-// A local draw looks down at the belt, then follows the hand over the rim.
+// Look down once at our own belt, then raise our eyes in time to see
+// every player reach across the table on the same beat.
 pub fn setting(g: *const r.Game, initial: View) View {
-    const local = g.localPlayer();
-    const now = g.time;
+    const i = g.localPlayer();
+    const forward = inward(i);
+    const hook = staging.belt(i).p;
+    const hip = r.seats[i] * v(1, 0, 1) - forward * s(0.69) + d.Y * s(2.10);
+    const grip = View.toward(hip, hook, 1.44);
     const seat = tray(g);
-    var view = initial;
-    const forward = inward(local);
-    for (r.maps[g.table].shards, 0..) |piece, i| {
-        const t = now - r.propTime(i);
-        if (t <= -2.23) break;
-        const owner = staging.owner(g, i);
-        const hook = staging.hook(g, i).p;
-        const localDraw = owner == local;
-        const grip = if (localDraw) hook else v(hook[0], 0.85, hook[2]);
-        // Keep the chair as a fixed reference. Lean towards the other
-        // knight and narrow the field of view to read the hand movement.
-        const lean = if (localDraw) d.zero else d.norm((grip - seat.eye) * v(1, 0, 1)) * s(1.13);
-        const eye = if (localDraw) r.seats[local] * v(1, 0, 1) - forward * s(0.69) + d.Y * s(2.10) else seat.eye + lean;
-        const raise = span(t, -1.54, -0.89);
-        const lift = v(hook[0], 1.01, hook[2]) + inward(owner) * s(1.67);
-        const place = v(piece[0], 0.46, piece[2]);
-        const follow = d.mix(d.mix(grip, lift, raise), place, span(t, -0.90, -0.04));
-        const release = span(t, -0.50, 0.10);
-        const lens = d.mix(eye, seat.eye + lean * s(1 - release) + d.Y * s(0.74), raise);
-        const zoom = if (localDraw) lerp(1.44, 1.65, raise) else lerp(2.30, 1.77, release);
-        const turn = View.toward(lens, follow, zoom);
-        view = view.blend(turn, span(t, -2.23, -1.69));
-    }
-    const last = r.propTime(2);
-    // The first silver is already between the fingers as the last piece
-    // lands. Leave enough room below the board center to see it launch.
+    const eye = seat.eye - forward * s(0.53) + d.Y * s(1.48);
+    const focus = d.mix(d.zero, g.bodies[r.shardStart + i].pos(), 0.24);
+    const place = View.toward(eye, focus, 1.33);
     const wide = View.toward(seat.eye + d.Y * s(2.18), d.Y * s(0.17) - forward * s(0.65), 1.27);
-    return view.blend(wide, span(now, last - 0.37, last + 0.42));
+    return initial.blend(grip, span(g.time, 0, 0.56))
+        .blend(place, span(g.time, 0.74, 1.78))
+        .blend(wide, span(g.time, r.propTime, r.propTime + 0.62));
 }
 
 pub fn enter(g: *const r.Game) View {

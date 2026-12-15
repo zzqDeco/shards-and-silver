@@ -84,7 +84,7 @@ fn sleeve(root: V, palm: T, side: f32, flat: bool) void {
 
 // Looking down from the stool: the hip, tabard and belt share the same
 // leather, stitching, bronze fittings and green inlay as the wrist guards.
-pub fn belt(hook: T, twin: bool) void {
+pub fn belt(hook: T) void {
     const waist = hook.move(-0.78, 0, -0.28);
     const coat = (T{ .p = waist.move(0, -0.16, -0.359).p, .x = waist.x, .y = waist.z, .z = d.Y }).pitch(0.56);
     segment(coat, 1.54, 0.77, 2.53, 1, 0x123137, .cloth);
@@ -111,14 +111,9 @@ pub fn belt(hook: T, twin: bool) void {
     d.box(clasp, 0.39, 0.293, 0.082, gilt, .brass);
     rect(clasp, 0, 0, 0.045, 0.334, 0.246, 0.034, welt, .leather);
     d.box(clasp.move(0, 0, 0.071).roll(d.pi * 0.25), 0.155, 0.155, 0.061, 0x177671, .metal);
-    if (twin) d.box(hook.move(0.174, 0, 0.069).yaw(-0.73), 0.611, 0.19, 0.11, cuff, .leather);
-    const loops: usize = if (twin) 2 else 1;
-    for (0..loops) |j| {
-        const at = hook.move(0.35 * d.fl(j), 0, 0.30 * d.fl(j));
-        rect(at, 0, 0, -0.073, 0.226, 0.166, 0.20, welt, .leather);
-        rect(at, 0, 0.03, -0.044, 0.221, 0.15, 0.116, 0x88502c, .leather);
-        rect(at, 0, 0.085, 0.03, 0.24, 0.037, 0.095, gilt, .brass);
-    }
+    rect(hook, 0, 0, -0.073, 0.226, 0.166, 0.20, welt, .leather);
+    rect(hook, 0, 0.03, -0.044, 0.221, 0.15, 0.116, 0x88502c, .leather);
+    rect(hook, 0, 0.085, 0.03, 0.24, 0.037, 0.095, gilt, .brass);
 }
 
 fn tip(t: T, width: f32, len: f32) void {

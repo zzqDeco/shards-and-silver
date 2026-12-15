@@ -200,7 +200,7 @@ fn onTable(p: d.V) bool {
 fn landings(g: *const r.Game) void {
     for (g.bodies[0..g.n], 0..) |b, i| {
         if (!b.alive or b.kind == .cup) continue;
-        const u = (g.time - staging.land(i)) / 0.31;
+        const u = (g.time - staging.land(g, i)) / 0.31;
         if (u < 0 or u >= 1) continue;
         const color = switch (b.kind) {
             .shard => @import("relic.zig").glow(i - r.shardStart),

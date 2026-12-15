@@ -21,11 +21,9 @@ pub const walkSeconds = 3.35;
 pub const placeTime = walkSeconds - 0.32;
 pub const returnSeconds = 5.55;
 pub const arriveSeconds = 2.38;
-pub const setSeconds = 10.5;
+pub const setSeconds = 4.35;
+pub const propTime = 2.25;
 pub const sceneScale: f32 = 0.84;
-pub fn propTime(i: usize) f32 {
-    return 2.25 + 2.32 * fl(i);
-}
 pub fn arriveTime(g: *const Game, seat: usize) f32 {
     return 1.67 + 0.32 * fl(arrivalIndex(g, seat));
 }
@@ -46,7 +44,10 @@ pub const Body = struct {
 pub const sides = [_]f32{ -1, 1 };
 pub const colors = [_]u32{ 0x29d5bc, 0xff694e, 0x8e92ff };
 pub const names = [_][]const u8{ "苍鹿", "赤隼", "暮鸦" };
-pub const counterShift = v(1.8, 0, 1.5);
+// Bar coordinates start on the long worktop opposite the keeper.
+// +X runs towards the front door, +Z faces out into the room.
+pub const bar = d.T{ .p = v(12.6, 0, 8.2), .x = d.Z, .z = -d.X };
+pub const barSeat = bar.move(0.92, -2.46, 2.58);
 pub const radius = 0.36;
 pub const halfW = 7.125;
 pub const halfL = 4.525;
@@ -501,11 +502,11 @@ pub fn update(g: *Game, input: d.Input) void {
     if (g.phase == .setting) {
         g.time += dt;
         for (g.bodies[0..g.n], 0..) |b, i| {
-            if (!b.alive or b.kind == .cup or !crossed(g, dt, @import("staging.zig").land(i))) continue;
+            if (!b.alive or b.kind == .cup or !crossed(g, dt, @import("staging.zig").land(g, i))) continue;
             switch (b.kind) {
-                .shard => sound(11, 0.75),
+                .shard => if (i == shardStart) sound(11, 0.85),
                 .coin => sound(2, 0.46),
-                .log => sound(3, 0.26),
+                .log => if (i == logStart or i == logStart + 5 or i == g.n - 1) sound(3, 0.31),
                 .crest => sound(9, 0.40),
                 .cup => unreachable,
             }

@@ -64,7 +64,7 @@ struct Session {
 #if TARGET_OS_IPHONE
         auto folder=SDL_GetPrefPath("Ember","Shards");
         if(!folder)throw std::runtime_error(SDL_GetError());
-        dir=std::string(folder)+"v4";
+        dir=std::string(folder)+"v5";
         SDL_free(folder);
 #endif
         if(dir.empty())throw std::runtime_error("Specify --out or --desk");
@@ -227,7 +227,11 @@ struct Session {
             if(age==at(1.26f))return "01-latch";
             if(age==at(1.65f))return "02-push";
             if(age==at(2.18f))return "03-open";
+            if(age==at(2.87f))return "04-turn";
             if(age==at(3.18f))return "04-inside";
+            if(age==at(3.65f))return "04-counter";
+            if(age==at(4.05f))return "04-stools";
+            if(age==at(4.53f))return "04-seat";
             break;
         case Bar: if(age==at(.75f))return back?"23-bar":"05-bar";break;
         case Pay:
@@ -238,7 +242,7 @@ struct Session {
             if(age==at(3.25f))return "06-lift";
             break;
         case Walk:
-            if(age==at(.78f))return "07-screen";
+            if(age==at(.78f))return "07-rise";
             if(age==at(1.63f))return "07-turn";
             if(age==at(1.92f))return "07-aisle";
             if(age==at(2.42f))return "07-table";
@@ -252,24 +256,22 @@ struct Session {
             if(age==at(2.17f))return "10-both";
             break;
         case Setting:
-            if(left)return age==at(4.3f)?"19-redress":nullptr;
-            for(int i=0;i<3;i++){
-                const char *const poses[][4]={{"10a-belt","10a-grip","10a-raise","10a-set"},
-                                             {"10b-belt","10b-grip","10b-raise","10b-set"},
-                                             {"10c-belt","10c-grip","10c-raise","10c-set"}};
-                float t=i*2.32f;
-                if(age==at(t+.61f))return poses[i][0];
-                if(age==at(t+.99f))return poses[i][1];
-                if(age==at(t+1.54f))return poses[i][2];
-                if(age==at(t+2.27f))return poses[i][3];
+            if(left){
+                if(age==at(.61f))return "19-redraw";
+                if(age==at(2.25f))return "19-redress";
+                if(age==at(3.07f))return "19-rebuild";
+                return nullptr;
             }
-            if(age==at(7.08f))return "10d-open";
-            if(age==at(7.32f))return "10d-red";
-            if(age==at(7.53f))return "10d-blue";
-            if(age==at(7.78f))return "10d-silver";
-            if(age==at(8.56f))return "10e-toss";
-            if(age==at(9.45f))return "10f-wood";
-            if(age==at(10.4f))return "10g-ready";
+            if(age==at(.61f))return "10a-belt";
+            if(age==at(.91f))return "10a-grip";
+            if(age==at(1.54f))return "10b-raise";
+            if(age==at(1.93f))return "10b-reach";
+            if(age==at(2.24f))return "10c-set";
+            if(age==at(2.5f))return "10d-release";
+            if(age==at(2.79f))return "10e-wood";
+            if(age==at(3.16f))return "10e-silver";
+            if(age==at(3.66f))return "10f-crest";
+            if(age==at(4.24f))return "10g-ready";
             break;
         case Aim:
             if(restarted&&age==at(.8f))return "19-rematch";

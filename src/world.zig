@@ -17,7 +17,7 @@ fn piece(g: *const r.Game, index: usize, a: d.T, landed: bool) void {
                 const shade = d.clamp(1 - (a.p[1] - b.dim[1] * 0.5) * 0.72);
                 if (shade > 0) d.shadow(foot, b.dim[0] + 0.048, b.dim[0] + 0.048, @intFromFloat(shade * 109));
             },
-            .log => if (a.p[1] < 0.34) {
+            .log => if (b.pose.y < 0.34) {
                 const print = foot.yaw(std.math.atan2(-a.x[2], a.x[0]));
                 d.shadow(print, b.dim[0] * 0.53, b.dim[2] * 0.61, 73);
             },
@@ -40,7 +40,7 @@ fn room(g: *const r.Game) void {
         else => 3.85,
     };
     hall.room(g);
-    knights.keeper(.{ .p = d.v(7.35, -2.46, 5.2) + r.counterShift }, g.clock, buy);
+    knights.keeper(r.bar.move(0, -2.46, -1.45), g.clock, buy);
     hall.overhead(g.clock);
 }
 
@@ -49,6 +49,16 @@ pub fn draw(g: *const r.Game) void {
         .opening, .welcome, .buy, .choose => {
             room(g);
             player.draw(g);
+            // The open aisle gives a glimpse of the actual table on entry.
+            if (g.phase == .opening and d.eye[2] < 19) {
+                const stage = r.stage(g);
+                const start = d.out.count;
+                const eye = d.eye;
+                d.eye = r.boardPoint(g, eye);
+                @import("table.zig").table(g);
+                d.toRoom(start, stage);
+                d.eye = eye;
+            }
             return;
         },
         else => {},
@@ -79,7 +89,7 @@ pub fn draw(g: *const r.Game) void {
             .walk, .wait, .arrive => continue,
             .setting => {
                 const a = staging.pose(g, i, elapsed) orelse continue;
-                piece(g, i, a, elapsed >= staging.land(i));
+                piece(g, i, a, elapsed >= staging.land(g, i));
                 continue;
             },
             else => {},

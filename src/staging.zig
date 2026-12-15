@@ -11,17 +11,16 @@ const s = d.s;
 const fl = d.fl;
 const ease = d.ease;
 
-pub fn land(index: usize) f32 {
-    if (index < r.coinStart) return 9.05 + fl(index) * 0.24;
-    if (index < r.cupStart) return 8.16 + fl(index - r.coinStart) * 0.22;
-    if (index < r.shardStart) return 0; // Cups are already on the table.
-    if (index < r.logStart) return r.propTime(index - r.shardStart);
-    // Both maps list the supporting timbers before their spans.
-    return 9.04 + fl(index - r.logStart) * 0.129;
-}
-
-pub fn owner(g: *const r.Game, i: usize) usize {
-    return if (i < g.players) i else 0;
+// One shared beat for the whole party. In a pair the unclaimed ornament
+// rises with the architecture, with no extra hand or spectator.
+pub fn land(g: *const r.Game, index: usize) f32 {
+    if (index < r.coinStart) return 3.86 + fl(index) * 0.105;
+    if (index < r.cupStart) return 3.42 + fl(index - r.coinStart) * 0.21;
+    if (index < r.shardStart) return 0;
+    if (index < r.logStart) return if (index - r.shardStart < g.players) r.propTime else 2.83;
+    // A rising front reaches the top of each fitted board in turn.
+    const b = g.bodies[index];
+    return r.propTime + 0.11 + 0.63 * (b.pose.y + b.dim[1] * 0.5);
 }
 
 // +X is the wearer's right, +Z faces into the table.
@@ -29,14 +28,6 @@ pub fn belt(id: usize) T {
     const forward = @import("journey.zig").inward(id);
     const seat = T{ .p = r.seats[id], .x = d.cross(forward, d.Y), .z = forward };
     return seat.move(0.78, 1.90, 0.55);
-}
-
-fn loop(g: *const r.Game, i: usize, waist: T) T {
-    return if (i < g.players) waist else waist.move(0.35, 0, 0.3);
-}
-
-pub fn hook(g: *const r.Game, i: usize) T {
-    return loop(g, i, belt(owner(g, i)));
 }
 
 fn attach(frame: T, width: f32, at: V) T {
@@ -53,27 +44,25 @@ fn hanging(at: T, width: f32) T {
 }
 
 // During the spectral entrance these models fade with their owner.
-pub fn wear(g: *const r.Game, id: usize, base: T, standing: f32) void {
+pub fn wear(id: usize, base: T, standing: f32) void {
     // Keep the belt behind the hip while passing the table edge.
     const hip = base.yaw(-2.03 * standing);
     const waist = T{ .p = hip.at(v(-0.78, 1.90 + 0.459 * standing, 0.55)), .x = -hip.x, .z = hip.z };
-    for (r.shardWidths, 0..) |width, i| {
-        if (owner(g, i) == id) relic.draw(hanging(loop(g, i, waist), width), i, false);
-    }
+    const width = r.shardWidths[id];
+    relic.draw(hanging(waist, width), id, false);
 }
 
 pub const Hand = struct { wrist: T, reach: f32, grip: f32 };
-const tossRelease: f32 = -0.42;
 const grasp = v(0, -0.117, 0.29);
-const coinFlight: f32 = 1.06;
+const coinFlight: f32 = 0.65;
 
 // Time is relative to placement. Lift clear of the apron first, then
 // sweep towards the actual destination. The glove and jewel share one path.
 fn carry(g: *const r.Game, i: usize, time: f32) T {
-    const start = hook(g, i);
+    const start = belt(i);
     const rise = ease((time + 1.69) / 0.615);
     const push = ease((time + 1.205) / 0.91);
-    const seat = r.seats[owner(g, i)] * v(1, 0, 1);
+    const seat = r.seats[i] * v(1, 0, 1);
     const direction = d.norm((g.bodies[r.shardStart + i].pos() - seat) * v(1, 0, 1));
     const forward = d.norm(d.mix(start.z, direction, 0.64));
     var lift = start.p + start.x * s(0.081 * @sin(d.pi * rise)) + d.Y * s(1.534 * rise);
@@ -85,46 +74,32 @@ fn carry(g: *const r.Game, i: usize, time: f32) T {
     const arc = 0.145 + 0.063 * fl(i);
     var contact = d.mix(lift, extension, push) + d.Y * s(arc * @sin(d.pi * push));
     const lower = ease((time + 0.341) / 0.341);
-    if (i < g.players) {
-        // Reach across first and then lower the piece into the oak.
-        const end = d.rigid(g.bodies[r.shardStart + i].pose);
-        const place = relic.anchor(end, r.shardWidths[i]);
-        const across = ease((time + 0.583) / 0.513);
-        contact += (place - contact) * v(across, lower, across);
-    }
+    const end = d.rigid(g.bodies[r.shardStart + i].pose);
+    const place = relic.anchor(end, r.shardWidths[i]);
+    const across = ease((time + 0.583) / 0.513);
+    contact += (place - contact) * v(across, lower, across);
     const fingers = d.norm(d.mix(start.z, forward, push));
     var wrist = (T{ .x = d.cross(fingers, d.Y), .z = fingers }).pitch(0.61 * (1 - rise) - 0.137 * @sin(push * d.pi) + 0.53 * lower);
     wrist.p = contact - wrist.dir(grasp);
     return wrist;
 }
 
-// In a two-seat game the host has just thrown the extra ornament, so
-// the other seat starts the silver tosses. Each wrist gets a full cycle.
-fn thrower(g: *const r.Game, i: usize) usize {
-    return (owner(g, r.shardWidths.len - 1) + 1 + i) % g.players;
-}
-
 fn flick(g: *const r.Game, i: usize, time: f32) T {
-    const seat = belt(thrower(g, i));
+    const seat = belt(i % g.players);
     const lift = ease((time + 0.11) / 0.159);
     return seat.move(-0.36, 1.01 + 0.325 * lift, 0.75 + 0.27 * lift).pitch(0.06 - 0.61 * lift);
 }
 
 pub fn hand(g: *const r.Game, id: usize) ?Hand {
-    for (r.shardWidths, 0..) |_, i| {
-        if (owner(g, i) != id) continue;
-        const time = g.time - r.propTime(i);
-        const release: f32 = if (i == g.players) tossRelease else 0;
-        if (time < -2.23 or time >= release + 0.31) continue;
-        return .{
-            .wrist = carry(g, i, time),
-            .reach = ease((time + 2.23) / 0.49) * (1 - ease((time - release - 0.035) / 0.275)),
-            .grip = ease((time + 1.81) / 0.12) * (1 - ease((time - release) / 0.126)),
-        };
-    }
+    const age = g.time - r.propTime;
+    if (age < 0.31) return .{
+        .wrist = carry(g, id, age),
+        .reach = ease((age + 2.23) / 0.49) * (1 - ease((age - 0.035) / 0.275)),
+        .grip = ease((age + 1.81) / 0.12) * (1 - ease(age / 0.126)),
+    };
     for (r.coinValues, 0..) |_, i| {
-        if (thrower(g, i) != id) continue;
-        const time = g.time - land(r.coinStart + i) + coinFlight;
+        if (i % g.players != id) continue;
+        const time = g.time - land(g, r.coinStart + i) + coinFlight;
         if (time < -0.198 or time >= 0.211) continue;
         return .{
             .wrist = flick(g, i, time),
@@ -137,16 +112,9 @@ pub fn hand(g: *const r.Game, id: usize) ?Hand {
 
 fn placing(g: *const r.Game, i: usize, end: T, time: f32) T {
     const width = r.shardWidths[i];
-    const start = hanging(hook(g, i), width);
+    const start = hanging(belt(i), width);
     if (time <= -1.69) return start;
-    // Only the extra piece in a two-seat game lies beyond arm's reach.
-    const carried = if (i < g.players) time else @min(time, tossRelease);
-    var at = carry(g, i, carried).at(grasp);
-    if (time > carried) {
-        const u = (time - carried) / -tossRelease;
-        at = d.mix(at, relic.anchor(end, width), u) + d.Y * s(2.36 * u * (1 - u));
-    }
-
+    const at = carry(g, i, time).at(grasp);
     // Rotate about the inset jewel, taking the short arc to the final yaw.
     const side: f32 = if (width < 1.6) -1 else 1;
     const yaw = std.math.atan2(d.dot(start.z, end.x), d.dot(start.z, end.z));
@@ -160,38 +128,44 @@ fn toss(g: *const r.Game, i: usize, end: T, time: f32) ?T {
     if (elapsed <= -0.106) return null;
     const from = flick(g, i, @min(elapsed, 0)).at(grasp);
     const u = @max(elapsed, 0) / coinFlight;
-    const arc = 1.62 + 0.09 * fl(i);
+    const arc = 0.71 + 0.07 * fl(i);
     var t = end.yaw((u - 1) * d.pi).pitch((u - 1) * d.tau);
     t.p = d.mix(from, end.p, u) + d.Y * s(arc * 4 * u * (1 - u));
     return t.scale(ease(1 + elapsed / 0.106));
 }
 
-fn build(index: usize, end: T, time: f32) ?T {
-    if (time <= -0.56) return null;
-    const u = 1 + time / 0.56;
-    const sign: f32 = if (index % 2 == 0) 1 else -1;
-    const remaining = 1 - ease(u);
-    var t = end.yaw(sign * 0.517 * remaining);
-    t.p += v(0.29 * sign, 1.16, 0) * s(remaining);
-    return t.scale(ease(u / 0.46));
+// Reveal the silhouette from the table up. Lower faces stay on their
+// supports, even where the host has settled an uneven stack.
+fn emerge(end: T, amount: f32, base: f32) T {
+    var frame = end;
+    frame.y *= s(amount);
+    frame.p[1] = base + (end.p[1] - base) * amount;
+    return frame;
 }
 
 pub fn pose(g: *const r.Game, index: usize, time: f32) ?T {
     const body = g.bodies[index];
     const end = d.rigid(body.pose);
-    const t = time - land(index);
+    const t = time - land(g, index);
     if (t >= 0) return end;
     return switch (body.kind) {
-        .shard => placing(g, index - r.shardStart, end, t),
+        .shard => if (index - r.shardStart < g.players)
+            placing(g, index - r.shardStart, end, t)
+        else if (t > -0.49) emerge(end, ease(1 + t / 0.49), 0) else null,
         .coin => toss(g, index - r.coinStart, end, t),
         .crest => blk: {
-            if (t <= -0.485) return null;
-            const p = ease(-t / 0.485);
-            var crest = end.yaw(-p * 2.72);
-            crest.p += d.Y * s(0.68 * p);
-            break :blk crest.scale(1 - p);
+            if (t <= -0.42) return null;
+            const u = ease(1 + t / 0.42);
+            var crest = end.yaw((u - 1) * 1.21).scale(u);
+            crest.p[1] *= u;
+            break :blk crest;
         },
-        .log => build(index, end, t),
+        .log => blk: {
+            const height = body.dim[1];
+            const u = 1 + t / (0.63 * height);
+            if (u <= 0) return null;
+            break :blk emerge(end, ease(u), end.p[1] - height * 0.5);
+        },
         .cup => end,
     };
 }

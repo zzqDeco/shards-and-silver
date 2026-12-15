@@ -2,6 +2,7 @@
 const d = @import("draw.zig");
 const r = @import("rules.zig");
 const m = @import("models.zig");
+const bar = @import("bar.zig");
 const people = @import("knights.zig");
 const T = d.T;
 const tr = d.tr;
@@ -23,7 +24,7 @@ const hallWidth = east - west;
 const hallDepth = south - north;
 const midX = (west + east) * 0.5;
 const midZ = (north + south) * 0.5;
-const counter = T{ .p = r.counterShift };
+const counter = r.bar;
 const iron = 0x322936;
 const brass = 0xca8142;
 const dark = 0x311a1c;
@@ -84,7 +85,7 @@ fn trusses() void {
         }
     }
     for ([_]f32{ -11.15, -8, 0, 4.75, 7.1, 13.35 }) |z| box(tr(midX, 5.76, z), hallWidth + 0.5, 0.52, 0.521, 0x4b2620, .wood);
-    box(tr(counter.p[0] + 10.8, 5.59, midZ), 0.358, 0.477, hallDepth + 0.86, dark, .beam);
+    box(tr(counter.p[0], 5.59, midZ), 0.358, 0.477, hallDepth + 0.86, dark, .beam);
     // Short spandrels support the return beam over the long counter.
     for ([_]f32{ -8, 0, 7.1, 13.35 }) |z| box(tr(east - 2.74, 4.54, z).roll(0.727), 3.16, 0.335, 0.304, grain, .wood);
 }
@@ -259,7 +260,12 @@ fn tallSeat(t: T) void {
         box(corner.move(0.489, 0.709, 0).roll(0.134), 0.153, 1.406, 0.143, grain, .beam);
         rect(corner, 0.578, 0.114, 0, 0.182, 0.216, 0.171, iron, .metal);
     }
-    d.arc(t.move(0, 0.511, 0), 0.618, 0.116, 12, brass, .brass, 255, 0);
+    for (sides) |side| {
+        rect(t, 0.357 * side, 0.537, 0, 0.103, 0.098, 0.816, dark, .beam);
+        rect(t, 0, 0.537, 0.357 * side, 0.808, 0.098, 0.103, grain, .beam);
+    }
+    d.arc(t.move(0, 0.594, 0), 0.611, 0.122, 12, brass, .brass, 255, 0);
+    for (0..12) |i| box(t.yaw(fl(i) * pi / 6).move(0.663, 1.468, 0), 0.035, 0.047, 0.042, brass, .brass);
     cyl(t.move(0, 1.33, 0), 0.711, 0.149, 12, beam, .wood);
     cyl(t.move(0, 1.393, 0), 0.716, 0.058, 12, brass, .brass);
     tube(t.move(0, 1.473, 0), 0.671, 0.584, 0.123, 12, 0x942e26, .leather);
@@ -288,16 +294,23 @@ const stains = [_]u32{ 0x9d542f, 0x854125, 0xa5572e, 0x854323 };
 // A narrow bevel catches the light along each plank of the serving counter.
 fn countertop(t: T, width: f32, depth: f32, sections: usize) void {
     rect(t, 0, -1.186, 0, width - 0.279, 2.535, depth - 0.343, beam, .wood);
-    const gap = (width - 0.38) / fl(sections);
-    for (0..sections) |i| {
-        const panel = t.move((fl(i) + 0.5) * gap - (width - 0.38) * 0.5, -1.167, depth * 0.5 - 0.168);
-        box(panel, gap - 0.096, 1.973, 0.076, 0x4b2220, .beam);
-        rect(panel, 0, 0, 0.042, gap - 0.249, 1.813, 0.044, 0x804028, .beam);
-        box(panel.move(0, 0, 0.081).roll(pi / 4), 0.295, 0.295, 0.036, brass, .brass);
-        rect(panel, gap * 0.5, -0.034, 0.046, 0.11, 2.18, 0.157, dark, .beam);
-    }
     const half = depth / 2;
-    rect(t, 0, -1.827, half + 0.016, width - 0.36, 0.078, 0.101, brass, .brass);
+    const face = t.move(0, 0, half - 0.092);
+    bar.molding(face, width);
+    const gap = width / fl(sections);
+    for (0..sections) |i| {
+        const panel = face.move((fl(i) + 0.5) * gap - width / 2, -1.201, 0);
+        const span = (gap - 0.18) / 4;
+        for (0..4) |j| {
+            const x = (fl(j) - 1.5) * span;
+            rect(panel, x, 0, -0.037, span - 0.011, 1.844, 0.083, stains[(i * 3 + j) % 4], .beam);
+        }
+        for (sides) |s| {
+            rect(panel, 0, 0.817 * s, 0.028, gap - 0.123, 0.089, 0.061, 0x4c231b, .wood);
+            box(panel.move((gap / 2 - 0.214) * s, 0.682, 0.038).roll(-s * 0.785), 0.102, 0.411, 0.092, beam, .wood);
+        }
+        bar.post(face.move(-width / 2 + (fl(i) + 0.07) * gap, 0, 0));
+    }
     rect(t, 0, -0.035, 0, width - 0.156, 0.207, depth - 0.112, dark, .wood);
     const boardDepth = depth * 0.25;
     for (stains, 0..) |c, i| {
@@ -315,72 +328,50 @@ fn countertop(t: T, width: f32, depth: f32, sections: usize) void {
     }
 }
 
-// The serving end turns around the keeper so his entire walk to the bottle
-// racks is behind the bar. Both cut planks meet on the same mitre line.
-fn counterBend() void {
-    const outside = [_]d.V{ d.v(9.78, 0, 0.75), d.v(5.60, 0, 3.87), d.v(5.60, 0, 5.86) };
-    // Narrow the short return beside the keeper's waving elbow.
-    const inside = [_]d.V{ d.v(11.82, 0, 0.75), d.v(5.91, 0, 4.32), d.v(5.91, 0, 5.86) };
-    const lid = r.counterShift + d.Y * d.s(0.28);
-    for (0..2) |j| {
-        for (stains, 0..) |color, i| {
-            const a = fl(i) * 0.25;
-            const b = fl(i + 1) * 0.25;
-            const lo = d.mix(outside[j], inside[j], a) + lid;
-            const hi = d.mix(outside[j + 1], inside[j + 1], a) + lid;
-            d.quad(lo, hi, d.mix(outside[j + 1], inside[j + 1], b) + lid, d.mix(outside[j], inside[j], b) + lid, color, .oak);
+// Mitred oak courses turn through a single square corner. The brass rails
+// wrap the same corner post on both faces.
+fn elbow(t: T) void {
+    const half = 0.79;
+    rect(t, 0, -1.18, 0, 1.39, 2.56, 1.39, beam, .beam);
+    rect(t, 0.623, -1.17, 0.623, 0.244, 2.56, 0.244, dark, .beam);
+    for ([_]T{ t, t.yaw(pi / 2) }, 0..) |side, k| {
+        const sign: f32 = if (k == 0) 1 else -1;
+        const face = side.move(-0.094 * sign, -1.17, 0.676);
+        box(face, 1.29, 2.23, 0.124, dark, .beam);
+        rect(face, 0, 0, 0.073, 1.065, 1.971, 0.045, 0x804028, .beam);
+        bar.molding(side.move(0.152 * sign, 0, 0.698), 1.884);
+        bar.post(side.move(0.512 * sign, 0, 0.729));
+        for (sides) |s| {
+            rect(side, 0, 0.151, s * 0.777, 1.58, 0.257, 0.026, stains[0], .wood);
+            rect(side, 0, 0.014, s * half, 1.58, 0.063, 0.064, brass, .brass);
         }
-        for ([_][2]d.V{ .{ outside[j], outside[j + 1] }, .{ inside[j + 1], inside[j] } }, 0..) |edge, i| {
-            const span = edge[1] - edge[0];
-            const length = @sqrt(d.dot(span, span));
-            const along = span / d.s(length);
-            const face = T{ .p = r.counterShift + (edge[0] + edge[1]) * d.s(0.5), .x = along, .z = d.cross(along, d.Y) };
-            rect(face, 0, -1.207, -0.116, length, 2.506, 0.143, beam, .beam);
-            rect(face, 0, 0.151, -0.012, length, 0.258, 0.024, stains[i * 3], .wood);
-            rect(face, 0, 0.014, -0.022, length, 0.063, 0.082, brass, .brass);
-            if (i == 0) {
-                const count: usize = if (j == 0) 4 else 1;
-                const gap = length / fl(count);
-                for (0..count) |p| {
-                    const panel = face.move(gap * (fl(p) + 0.5) - length * 0.5, -1.159, -0.041);
-                    box(panel, gap - 0.09, 2.008, 0.043, 0x4b2220, .beam);
-                    rect(panel, 0, 0, 0.023, gap - 0.256, 1.82, 0.035, 0x804028, .beam);
-                    box(panel.move(0, 0, 0.058).roll(pi / 4), 0.295, 0.295, 0.036, brass, .brass);
-                }
-                rect(face, 0, -1.827, 0.022, length, 0.078, 0.101, brass, .brass);
-            }
+        for (stains, 0..) |color, j| {
+            const a = (fl(j) - 2) * 0.395;
+            const b = a + 0.395;
+            const p = side.move(0, 0.28, 0);
+            const left = p.move(-sign * half, 0, a).p;
+            const right = p.move(sign * a, 0, a).p;
+            const high = p.move(sign * b, 0, b).p;
+            const low = p.move(-sign * half, 0, b).p;
+            if (k == 0) d.quad(low, high, right, left, color, .oak) else d.quad(low, left, right, high, color, .oak);
         }
     }
-    // Posts close the board ends under the projecting lip at both elbows.
-    for ([_][2]f32{ .{ 9.89, 0.69 }, .{ 5.77, 3.96 }, .{ 5.78, 5.89 } }) |p| {
-        rect(counter, p[0], -1.222, p[1], 0.294, 2.476, 0.353, dark, .beam);
-    }
+    m.bevel(t.move(0.728, 0.126, 0.728).yaw(pi / 4), 0.254, 0.228, 0.28, 0.036, brass, .brass);
+    cyl(t.move(1.004, -1.86, 1.004), 0.09, 0.13, 10, brass, .brass);
+    box(t.move(0, 0.281, 0).yaw(-pi / 4), 2.22, 0.004, 0.033, brass, .inlay);
+    const tile = t.move(0, 0.285, 0).yaw(pi / 4);
+    box(tile, 0.65, 0.006, 0.65, brass, .inlay);
+    box(tile.move(0, 0.004, 0), 0.572, 0.007, 0.572, dark, .wood);
+    m.badge(t.move(0, 0.296, 0), 0, 0.035, cream);
 }
 
-// The entry bay is a room within the hall. These partitions continue around
-// the bend of the serving counter, backing the ale casks on the inside.
-fn screen(t: T, width: f32, bays: usize) void {
-    rect(t, 0, 1.258, 0, width, 7.44, 0.256, 0x82503b, .plaster);
-    const gap = width / fl(bays);
-    for (0..bays + 1) |i| {
-        const post = t.move(gap * fl(i) - 0.5 * width, 0, 0);
-        rect(post, 0, 1.258, 0, 0.278, 7.44, 0.374, beam, .beam);
-        for ([_]f32{ -2.009, 0.627, 4.25 }) |y|
-            rect(post, 0, y, 0, 0.302, 0.129, 0.428, iron, .metal);
+fn aleRack() void {
+    const back = tr(east - 0.57, 0, counter.p[2]).yaw(-pi / 2);
+    rect(back, 0, 1.258, 0, 5.48, 5.35, 0.27, 0x44221e, .wood);
+    for (sides) |s| {
+        rect(back, 2.711 * s, 0.621, 0.216, 0.23, 6.15, 0.375, grain, .beam);
+        for ([_]f32{ -1.94, 0.41, 2.02, 3.42 }) |y| rect(back, 2.711 * s, y, 0.216, 0.268, 0.124, 0.404, brass, .brass);
     }
-    rect(t, 0, -1.185, 0, width, 2.55, 0.281, 0x44221e, .beam);
-    for ([_]f32{ -2.27, -0.02, 3.927 }) |y|
-        rect(t, 0, y, 0, width, 0.223, 0.334, dark, .wood);
-    for (0..bays) |i| {
-        const panel = t.move((fl(i) + 0.5) * gap - 0.5 * width, 0, 0);
-        rect(panel, 0, -1.136, 0, gap - 0.407, 1.967, 0.307, 0x73402d, .beam);
-        for (sides) |s| box(panel.move(s * gap * 0.312, 3.53, 0).roll(-s * 0.78), 0.162, gap * 0.52, 0.344, beam, .wood);
-    }
-}
-
-fn aleRack(time: f32) void {
-    const back = tr(9.54, 0, 3.565).yaw(0.641);
-    screen(back, 5.335, 3);
     const ledge = back.move(0, 0.451, 0.691);
     box(ledge, 5.151, 0.23, 1.044, beam, .wood);
     rect(ledge, 0, 0.004, 0.531, 5.16, 0.041, 0.031, brass, .brass);
@@ -403,81 +394,10 @@ fn aleRack(time: f32) void {
     box(shelf, 5.26, 0.146, 0.684, beam, .wood);
     for (0..10) |k| {
         const place = shelf.move(fl(k) * 0.482 - 2.157, 0.073, 0.034);
-        switch (k) {
-            2, 7 => m.candle(place.move(0, 0.032, 0), time, fl(k)),
-            3, 6 => {},
-            else => bottle(place.scale(0.82 + d.rand(k) * 0.48), k),
-        }
+        if (k != 3 and k != 6) bottle(place.scale(0.82 + d.rand(k) * 0.48), k);
     }
-    const reverse = back.yaw(pi);
-    pennant(reverse.move(0, 1.96, 0.196), 2);
-    for (sides) |s| {
-        const sled = reverse.move(s * 1.701, 0.28, 0.206);
-        rect(sled, 0, 0.044, 0.242, 0.797, 0.117, 0.631, beam, .wood);
-        box(sled.move(0, -0.198, 0.167).pitch(0.76), 0.127, 0.563, 0.128, dark, .beam);
-        m.candle(sled.move(0, 0.135, 0.304), time, s);
-    }
-}
-
-// The heavy drape separates the entrance from the game. Its rings draw
-// towards the end post first, with the hem trailing behind.
-fn curtain(g: *const r.Game) void {
-    const age: f32 = switch (g.phase) {
-        .opening, .welcome, .buy, .choose => 0,
-        .walk => g.time,
-        .returning => if (g.turningBack()) g.leftAt - g.time else r.returnSeconds - g.time - 0.79,
-        else => 1,
-    };
-    const top = 1 - d.ease((age - 0.031) / 0.491);
-    const hem = 1 - d.ease((age - 0.121) / 0.524);
-    const pole = tr(6.05, 3.804, 13.15);
-    cyl(pole.pitch(pi / 2), 0.057, 6.04, 8, brass, .brass);
-    for (sides) |s| rect(pole, 0, 0.347, s * 2.616, 0.094, 0.756, 0.081, iron, .metal);
-    const trim = [_]u32{ 0x42212c, 0xbf7744, 0x692430, 0x8e3034, 0x672637, 0xce884a, 0x622232 };
-    const levels = [_]f32{ 0, 0.031, 0.044, 0.057, 0.068, 0.943, 0.957, 1 };
-    var prev: [levels.len]d.V = undefined;
-    for (0..25) |i| {
-        const u = fl(i) / 24;
-        const ridge = if (i % 2 == 0) @as(f32, -1) else 1;
-        const wave = 0.082 * @sin(5 * u + g.clock * 1.92);
-        var seam: [levels.len]d.V = undefined;
-        for (levels, 0..) |height, k| {
-            const span = 0.267 + 5.470 * (top * height + hem * (1 - height));
-            seam[k] = d.v(6.032 + ridge * (0.164 - 0.074 * top) + wave * (1 - height), -2.342 + 6.046 * height + 0.04 * ridge * (1 - height), 10.237 + span * u);
-        }
-        if (i % 3 == 0) d.arc(tr(6.05, 3.787, seam[levels.len - 1][2]).pitch(pi / 2), 0.143, 0.042, 8, brass, .brass, 255, 0);
-        if (i != 0) {
-            for (trim, 0..) |color, k| d.quad(prev[k], prev[k + 1], seam[k + 1], seam[k], color, .cloth);
-        }
-        prev = seam;
-    }
-}
-
-fn porch(g: *const r.Game) void {
-    const time = g.clock;
-    const long = tr(6.05, 0, 8.265).yaw(pi / 2);
-    screen(long, 4.22, 3);
-    screen(tr(6.72, 0, 6.15), 1.34, 1);
-    screen(tr(7.39, 0, 5.602).yaw(pi / 2), 1.096, 1);
-    aleRack(time);
-    curtain(g);
-    const panel = long.move(0, 0, 0.191);
-    pennant(panel.move(-0.36, 1.602, 0.029).scale(0.784), 1);
-    const brace = panel.move(1.539, 1.742, -0.042).roll(0.374);
-    box(brace, 0.174, 3.47, 0.105, grain, .beam);
-    for (sides) |y| box(brace.move(0, 0.819 * y, 0.058).roll(pi / 4), 0.108, 0.108, 0.069, brass, .brass);
-    cask(tr(7.03, floor, 9.777), time, true);
-    // The lower ceiling and entry truss follow the shorter side room.
-    if (d.eye[1] < 4.83) {
-        box(tr(12.193, 5.021, 10.93), 12.728, 0.22, 14.159, 0x412427, .wood);
-        for (0..8) |i| box(tr(6.025 + fl(i) * 1.674, 4.865, 10.93), 0.145, 0.199, 14.177, beam, .wood);
-        for ([_]f32{ 5.06, 8.58, 10.977, 13.61, 16.942 }) |z| {
-            box(tr(12.193, 4.493, z), 12.728, 0.633, 0.401, 0x50281e, .wood);
-            for (sides) |s| rect(tr(11.878 + 5.079 * s, 4.501, z), 0, 0, 0, 0.175, 0.682, 0.455, iron, .metal);
-        }
-        lantern(tr(7.0, 2.73, 8.58).scale(0.674), time);
-        lantern(tr(15.58, 2.57, 13.61).scale(0.721), time);
-    }
+    rect(back, 0, 0.043, 0.417, 5.335, 0.84, 0.56, 0x643425, .beam);
+    for (0..5) |i| rect(back, (fl(i) - 2) * 1.02, -1.098, 0.325, 0.973, 2.473, 0.66, beam, .beam);
 }
 
 fn snug(top: T, time: f32) void {
@@ -506,37 +426,43 @@ fn snug(top: T, time: f32) void {
 }
 
 fn taproom(time: f32) void {
-    countertop(counter.move(10.8, 0, -6.525).yaw(-pi / 2), 14.55, 2.04, 10);
-    counterBend();
-    countertop(counter.move(9.125, 0, 6.65), 7.05, 1.58, 5);
-    rect(counter, 5.622, 0.014, 6.65, 0.082, 0.063, 1.58, brass, .brass);
-    const end = counter.move(5.717, -1.186, 6.65).yaw(-pi / 2);
-    box(end, 1.181, 1.955, 0.065, dark, .beam);
-    rect(end, 0, 0, 0.041, 1.02, 1.792, 0.043, grain, .beam);
-    box(end.move(0, 0, 0.083).roll(pi / 4), 0.298, 0.298, 0.03, brass, .brass);
-    for (sides) |s| rect(end, 0, s * 0.895, 0.075, 1.169, 0.051, 0.088, brass, .brass);
-    tallSeat(tr(11.09, floor, 12.59).yaw(-0.49));
-    for ([_]f32{ -8.91, -4.145, 0.629, 5.395, 10.167 }, 0..) |z, i| rack(tr(east - 1.031, 0, z).yaw(-pi / 2), i * 19);
-    // The player uses the short counter. The east end is a staff entrance.
-    const runner = counter.move(8.68, floor + 0.007, 4.955);
-    box(runner, 3.94, 0.012, 1.60, 0x702528, .cloth);
-    for (sides) |s| rect(runner, 0, 0.009, s * 0.673, 3.94, 0.008, 0.051, brass, .cloth);
-    // Leave the east chair's pull-out path clear of stools.
-    for ([_]f32{ -12.67, -10.39, -7.96, -5.82, -3.70 }, 0..) |z, i| {
-        tallSeat(counter.move(8.9, floor, z));
-        if (i == 0) people.barPatron(counter.move(8.9, floor + 0.32, z).yaw(pi * 0.5 + 0.127), 2, time);
-        const mark = counter.move(10.331, 0.285, z);
+    // The door faces the short return. From the stool the long rail runs
+    // left into the room, with a clear staff entrance at its far end.
+    const corner = counter.move(3.44, 0, 0);
+    countertop(corner.move(-12.04, 0, 0), 22.5, 1.58, 14);
+    elbow(corner);
+    countertop(corner.move(0, 0, -2.85).yaw(pi / 2), 4.12, 1.58, 3);
+    aleRack();
+    for ([_]f32{ -9.04, -4.29, 3.07 }, 0..) |z, i| {
+        rack(tr(east - 1.031, 0, z).yaw(-pi / 2), i * 19);
+    }
+    pennant(tr(east - 0.91, 1.21, -0.64).yaw(-pi / 2).scale(0.78), 1);
+    const runner = counter.move(-2.16, floor + 0.007, -2.16);
+    box(runner, 9.47, 0.012, 1.77, 0x702528, .cloth);
+    for (sides) |s| rect(runner, 0, 0.009, s * 0.778, 9.47, 0.008, 0.051, brass, .cloth);
+
+    tallSeat(r.barSeat);
+    for ([_]f32{ -18.43, -15.76, -12.83, -10.14, -7.19, -4.58, -1.82 }, 0..) |x, i| {
+        const chair = counter.move(x, floor, 2.1);
+        tallSeat(chair);
+        const mark = counter.move(x, 0.285, 0.26);
         d.arc(mark, 0.318, 0.044, 17, 0x4b201c, .wood, 180, 5);
-        if (i != 0 and i % 3 != 1) m.mug(mark.move(0.218, 0.451, 0.197).scale(0.93).yaw(0.364 * fl(i)));
-        bottle(counter.move(11.288, 0.282, z + 0.509).yaw(-pi / 2), 6 * i);
+        if (i == 0 or i == 3) {
+            people.barPatron(chair.move(0, 0.32, 0).yaw(pi + 0.087), if (i == 0) 2 else 0, time);
+        } else if (i == 2 or i == 4) m.mug(mark.move(0.218, 0.451, 0.197).scale(0.93).yaw(0.364 * fl(i)));
+        if (i < 6) bottle(counter.move(x + 0.55, 0.281, -0.49), 6 * i);
     }
-    m.candle(counter.move(9.46, 0.311, 6.812).scale(0.82), time, 0);
-    m.candle(counter.move(9.981, 0.317, 7.016).scale(1.12), time, 1);
-    bottle(counter.move(10.51, 0.281, 6.321).scale(1.26), 0);
-    bottle(counter.move(10.952, 0.281, 6.619).scale(0.94), 4);
+    // No candle stands on either worktop. The lanterns are fastened to
+    // the continuous beam above the serving rail.
     if (d.eye[1] < 5.45) {
-        for ([_]f32{ -11, -4.6, 0.3 }) |z| lantern(counter.move(10.8, 2.6, z), time);
+        for ([_]f32{ -9.5, -3.1, 2.9, 10.92 }) |z| {
+            rect(tr(12.6, 5.43, z), 0, 0, 0, 0.402, 0.494, 0.206, iron, .metal);
+            lantern(tr(12.6, 3.18, z).scale(0.78), time);
+        }
     }
+    bar.service(counter);
+    cask(tr(16.46, floor, 13.66), time, false);
+    cask(tr(15.26, floor, 14.49), time, false);
 }
 
 fn backRoom(time: f32) void {
@@ -686,8 +612,7 @@ pub fn overhead(time: f32) void {
 
 pub fn room(g: *const r.Game) void {
     const time = g.clock;
-    // A trailing lens can cross a divider when the piece rebounds along
-    // the near edge. Cut away only the bay between that lens and the board.
+    // Cut away the west arch if the tracking lens crosses it.
     const follow = switch (g.phase) {
         .aim, .rolling, .settle, .finish => true,
         .returning => g.leftFrom != .walk and g.time < 0.84,
@@ -695,7 +620,6 @@ pub fn room(g: *const r.Game) void {
     };
     const eyeX = d.eye[0];
     const eyeZ = d.eye[2];
-    const behindCounter = follow and eyeX > 5.72 and (eyeZ > 5.67 or (eyeX > 6.62 and 0.748 * eyeX + eyeZ > 9.86));
     const behindArch = follow and eyeX < -3.42 and eyeZ > 11.56;
     boards();
     if (d.eye[1] < 5.45) trusses();
@@ -717,8 +641,6 @@ pub fn room(g: *const r.Game) void {
         for ([_]f32{ -13.1, 14.75 }) |z| lancet(tr(east - 0.88, 0.124, z).yaw(-pi / 2));
         taproom(time);
     }
-    if (!behindCounter and inView(11.69, 10.0, 7.13, 8.38)) porch(g);
-    if (inView(15.58, 13.61, 2.31, 3.64)) snug(tr(15.58, -0.318, 13.61), time);
     if (!behindArch and inView(-3.15, 14.51, 9.55, 3.01)) gallery(time);
     if (inView(midX, south - 0.85, hallWidth * 0.5 + 1, 1.46)) farWall(g);
 }

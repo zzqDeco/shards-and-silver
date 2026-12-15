@@ -77,7 +77,7 @@ def play(out, args):
         seat = out / name
         source = seat
         if name == phone:
-            source = Path(simctl("get_app_container", BUNDLE, "data")) / "Library/Application Support/Ember/Shards/v4"
+            source = Path(simctl("get_app_container", BUNDLE, "data")) / "Library/Application Support/Ember/Shards/v5"
         log = (seat / "play.log").read_text()
         # The local output directory is new. During a film a still is copied
         # from its numbered frame, so only the frame number appears in the log.
@@ -175,7 +175,7 @@ if __name__ == "__main__":
         parser.error("--leave exercises guest departure after --rematch")
     if opt.sim and opt.film:
         parser.error("Use --film on Mac and --sim for iPhone screenshots")
-    folder = opt.out or ROOT / "captures/v4" / time.strftime("%Y%m%d-%H%M%S")
+    folder = opt.out or ROOT / "captures/v5" / time.strftime("%Y%m%d-%H%M%S")
     folder.mkdir(parents=True)
     print(folder, flush=True)
     seats = play(folder, opt)

@@ -15,14 +15,14 @@ const s = d.s;
 const fl = d.fl;
 const mix = d.mix;
 const ease = d.ease;
-const counter = (T{ .p = v(6.48, 0.765, 6.82) + r.counterShift }).yaw(-0.28);
+const counter = r.bar.move(-0.87, 0.765, 0.17).yaw(-0.28);
 
 // The keeper and the player hold the same mug for a quarter second. The
 // keeper is still letting go of the bowl when the player closes on the lug.
 pub fn handoff(time: f32) T {
     const offer = ease((time - 1.68) / 0.62);
     var mug = counter;
-    mug.p = mix(counter.p, v(9.58, 1.20, 8.90), offer) + d.Y * s(0.113 * @sin(offer * d.pi));
+    mug.p = mix(counter.p, r.bar.at(v(0.43, 1.20, 0.75)), offer) + d.Y * s(0.113 * @sin(offer * d.pi));
     return mug;
 }
 
@@ -47,8 +47,8 @@ fn pushDoor(g: *const r.Game) void {
 }
 
 fn barPalm(side: f32) T {
-    const at = r.counterShift + v(8.08 + side * 0.78, 0.413, 7.39);
-    return palm(at, d.X).yaw(-0.19 - 0.24 * side);
+    const at = r.bar.at(v(0.73 + side * 0.78, 0.413, 0.74));
+    return palm(at, r.bar.x).yaw(-0.19 - 0.24 * side);
 }
 
 fn barHand(side: f32, secondsLeft: f32, home: T) void {
@@ -69,11 +69,11 @@ fn pay(time: f32) void {
     // own period, bounces on the oak and skitters into the keeper's hand.
     const lift = ease((time - 0.10) / 0.41);
     const sweep = ease((time - 0.66) / 0.42);
-    const launch = v(6.85, 1.055, 7.84) + r.counterShift;
+    const launch = r.bar.at(v(-0.50, 1.055, 1.19));
     const fetch = ease(time / 0.19);
     const pouch = mix(barPalm(-1).p, near(-0.77, -1.44, 1.24), fetch);
     const wrist = mix(mix(pouch, launch, lift), near(-1, -1.53, 1.12), sweep);
-    const toss = palm(wrist, d.X).yaw(0.05 + 0.45 * fetch).roll(d.pi * fetch + 0.19 * sweep).pitch(0.19 * lift);
+    const toss = palm(wrist, r.bar.x).yaw(0.05 + 0.45 * fetch).roll(d.pi * fetch + 0.19 * sweep).pitch(0.19 * lift);
     if (sweep < 1) hand(toss, near(-1.37 + fetch * 0.37, -1.21 + 0.08 * fetch, 0.58 - 0.26 * fetch), -1, .{ .curl = 0.42 * fetch * (1 - lift) + 0.12 * sweep });
     const gather = ease((time - 1.25) / 0.53);
     if (time < 0.19 or gather == 1) return;
@@ -84,18 +84,18 @@ fn pay(time: f32) void {
         const release = 0.51 + 0.023 * k;
         const t = d.clamp((time - release) / (land - release));
         const slide = d.clamp((time - land) / 0.22);
-        const end = v(7.54 + 0.119 * j, 0.30, 6.564 + 0.113 * l) + r.counterShift;
-        const pick = v(7.48, 0.379 + 0.02 * k, 5.901) + r.counterShift;
+        const end = r.bar.at(v(0.19 + 0.119 * j, 0.30, -0.086 + 0.113 * l));
+        const pick = r.bar.at(v(0.13, 0.379 + 0.02 * k, -0.749));
         const start = toss.at(v(j * 0.064, -0.125 - 0.023 * k, 0.076 + l * 0.07));
-        var p = mix(start, end + v(-0.043, 0, 0.16), t);
+        var p = mix(start, end + r.bar.dir(v(-0.043, 0, 0.16)), t);
         const bounce = @abs(@sin(slide * d.tau)) * (1 - slide);
-        p += v(0.043 * slide, 1.92 * t * (1 - t) + 0.132 * bounce, -0.16 * slide);
+        p += r.bar.dir(v(0.043 * slide, 1.92 * t * (1 - t) + 0.132 * bounce, -0.16 * slide));
         p = mix(p, pick, gather);
         const coin = (T{ .p = p }).roll(d.tau * t + 0.92 * bounce).pitch(j * 0.44 * @sin(t * d.pi));
         d.cyl(coin, 0.102, 0.034, 12, 0xcb7e23, .brass);
         d.cyl(coin, 0.082, 0.038, 12, 0xffce57, .brass);
         d.box(coin.move(0, 0.022, 0).yaw(0.785 + k), 0.07, 0.008, 0.07, 0xba6033, .brass);
-        if (p[2] < 7.36 + r.counterShift[2]) d.shadow(d.tr(p[0], 0.283, p[2]), 0.124, 0.109, 88);
+        if (d.dot(p - r.bar.p, r.bar.z) < 0.71) d.shadow(d.tr(p[0], 0.283, p[2]), 0.124, 0.109, 88);
     }
 }
 
@@ -156,7 +156,7 @@ fn receive(g: *const r.Game) void {
     const lift = ease((g.time - 2.55) / 0.46);
     const mug = moveMug(handoff(g.time), carrying(g, 1), lift, 0.16);
     m.mug(mug);
-    grip(mug, barPalm(1), near(1.37, -1.21, 0.58), d.Z * s(0.21), (2.33 - g.time) / 0.52);
+    grip(mug, barPalm(1), near(1.37, -1.21, 0.58), r.bar.z * s(0.21), (2.33 - g.time) / 0.52);
 }
 
 fn brace(g: *const r.Game, reach: f32) void {
@@ -275,7 +275,7 @@ fn returnDrink(g: *const r.Game) void {
 fn setTable(g: *const r.Game) void {
     const i = g.localPlayer();
     const belt = staging.belt(i);
-    @import("hands.zig").belt(belt, i == 0 and g.players == 2);
+    @import("hands.zig").belt(belt);
     // A rematch begins overhead. Keep both sleeves attached to the seated
     // shoulders until the lens is back in first person.
     const overhead = ease((d.eye[1] - 4.8) / 2.3);

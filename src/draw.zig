@@ -195,8 +195,8 @@ pub fn cameraRoll(frame: *Frame, from: V, target: V, zoom: f32, time: f32, bar: 
         .right = four(right, zoom),
         .up = four(up, shade),
         .front = four(front, 36),
-        .key = four(mix(center + v(-3.84, 3.3, 1.20), v(8.5, 3.1, 9.3), bar), 1.96),
-        .fill = four(mix(center + v(4.18, 2.85, -1.80), v(11.2, 1.9, 6.5), bar), 1.52),
+        .key = four(mix(center + v(-3.84, 3.3, 1.20), v(11.32, 3.62, 7.26), bar), 1.96),
+        .fill = four(mix(center + v(4.18, 2.85, -1.80), v(12.0, 2.73, 10.52), bar), 1.52),
     };
 }
 pub fn enterRoom(t: T) [4]V {

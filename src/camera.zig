@@ -272,12 +272,12 @@ pub fn update(g: *const r.Game, f: *d.Frame, dt: f32) void {
     switch (g.phase) {
         .opening, .welcome, .buy, .choose, .walk, .wait, .arrive, .setting => {
             if (g.phase == .setting) {
-                // Rematches begin above the table. Follow the first presenter
+                // Rematches begin above the table. Follow the local hand
                 // from the actual score view instead of cutting to the chair.
                 if (was != .setting) setupStart = if (was == .finish) previousView else journey.guests(g, r.arriveSeconds);
                 rig = seat(g, g.localPlayer());
                 const seated = journey.View.toward(rig.eye(), rig.target(), rig.zoom);
-                previousView = journey.setting(g, setupStart).blend(seated, ease(1 - (r.setSeconds - g.time) / 1.15));
+                previousView = journey.setting(g, setupStart).blend(seated, ease(1 - (r.setSeconds - g.time) / 0.83));
             } else previousView = journey.enter(g);
             previousView.show(g, f);
             exchange = 0;

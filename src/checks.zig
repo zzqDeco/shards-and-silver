@@ -381,10 +381,18 @@ fn setup(g: *r.Game, role: u8, table: usize, players: usize) !void {
     confirm.keys = 2;
     step(g, confirm);
     if (g.phase != .setting or g.totalShots != 0) return error.InterruptedSetup;
-    for (g.bodies[r.shardStart..r.logStart], 0..) |prop, i| {
-        const until: usize = @intFromFloat(@round((r.propTime(i) - g.time) / idle.dt));
-        rest(g, until);
-        if (staging.owner(g, i) >= players) return error.EmptyChairPlacedProp;
+    rest(g, @intFromFloat(@round((r.propTime - g.time) / idle.dt) - 1));
+    for (0..players) |i| {
+        const grasp = staging.hand(g, i) orelse return error.MissingGrip;
+        if (grasp.grip < 0.99 or grasp.reach < 0.99) return error.EarlyRelease;
+        if (staging.land(g, r.shardStart + i) != r.propTime) return error.StaggeredProps;
+    }
+    if (players == 2 and staging.pose(g, r.shardStart + 2, g.time) != null) return error.GhostProp;
+    for (r.logStart..r.bodyCount) |i| {
+        if (staging.pose(g, i, g.time) != null) return error.PrematureTimber;
+    }
+    rest(g, 2);
+    for (g.bodies[r.shardStart..][0..players]) |prop| {
         if (!d.visible(prop.pos())) return error.MissedPropPlacement;
     }
 
