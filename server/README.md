@@ -1,4 +1,8 @@
-# Casual relay
+# Online tables
+
+The default service runs casual games. The [ranked integration and review checklist](RANKED.md) describe the isolated ranked build, its rating rules and the services still required for public use.
+
+## Casual relay
 
 Table I can match **three players on the same layout**. Clients open outbound WebSockets. The first seat runs the existing physics simulation and decides scores. The relay assigns seats, restricts each client to its own messages and forwards the results to the other seats. An untrusted host can influence a result. Use this service for casual play only.
 
@@ -30,7 +34,7 @@ The Mac bundle and iOS app store the endpoint in `ShardsOnlineURL`. When launchi
 
 ## Operations
 
-Run `server/package.sh` to produce a Linux amd64 Docker build context under `build/`. It contains a static binary, a scratch Dockerfile, checksums and the Go and WebSocket license notices. No registry or daemon is required to prepare it.
+Run `server/package.sh` to produce a Linux amd64 Docker build context under `build/`. With the game build dependencies already prepared, it packages the relay, the native referee, a scratch Dockerfile, checksums and license notices. No registry or daemon is required to prepare it.
 
 The standalone binary defaults to `127.0.0.1:17861`. The container listens on port 17861 in its own namespace. Connect it only to a private proxy network, without a published host port. Use a non-root user, read-only filesystem, no capabilities and a bounded CPU and memory allowance. Only the proxy needs a public TLS listener. Keep the internal `GET /healthz` check private. It should return 204.
 
@@ -54,7 +58,7 @@ handle @shards {
 
 Review the [Caddy WebSocket reload behavior](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy#streaming) for **existing** handlers as well. A reload can disconnect their upgraded sessions. Save the existing configuration, validate the full candidate, and choose a quiet window. After a reload verify the previous routes and a complete match using the real HTTPS origin. To roll back, remove only this handler and matcher, validate and reload, then remove the dedicated relay container and image. Preserve any intervening configuration edits.
 
-## Bounds and failure behavior
+## Casual bounds and failure behavior
 
 - One active table per process, up to two waiting players per layout and twelve WebSocket handlers including handshakes. A full table declines new admissions.
 - Each connection gets a five-second hello deadline and a 30-minute total session budget including queue time. A dropout ends the match. There is no reconnect, account, persistence or rating service.
