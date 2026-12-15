@@ -11,6 +11,7 @@
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$(MARKETING_VERSION)</string>
   <key>CFBundleVersion</key><string>$(CURRENT_PROJECT_VERSION)</string>
+  <key>ShardsOnlineURL</key><string>$(SHARDS_ONLINE_URL)</string>
   <key>NSBonjourServices</key><array><string>_shardstable._tcp</string></array>
   <key>NSLocalNetworkUsageDescription</key><string>Connect to friends at the same game table on your local network.</string>
   <key>LSRequiresIPhoneOS</key><true/>

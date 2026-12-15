@@ -16,6 +16,7 @@
 		8FAF44B353284F3F5F894ADD /* main.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 7C441A4D675CFA05131B6D46 /* main.cpp */; };
 		97D0C0C7E9E5D2179FB19D40 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = A4184A914907E87B34CDE4C3 /* InfoPlist.strings */; };
 		B1447B0B00AD2961DB045DD1 /* GameScene.mm in Sources */ = {isa = PBXBuildFile; fileRef = E04C730DF2B7C34EB327EE5D /* GameScene.mm */; };
+		B1B489CC7B417729F347E919 /* relay.mm in Sources */ = {isa = PBXBuildFile; fileRef = C51EE54A54AE02F57F5E3B54 /* relay.mm */; };
 		B44D8869D701362325B60928 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 6F1085702AEFFDA44BE2F6BE /* Assets.xcassets */; };
 		C9484E45E8F019CEF750F201 /* vk.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 52FAA4FC4A200A3493FF2F69 /* vk.cpp */; };
 		ED3CBF993957E2799BDD2DE0 /* audio.mm in Sources */ = {isa = PBXBuildFile; fileRef = B62E5900696B5019BFBB7E00 /* audio.mm */; };
@@ -37,6 +38,7 @@
 		82C111E5A883D1E0C85822E7 /* font.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = font.cpp; sourceTree = "<group>"; };
 		97FADA334F278E15798A822C /* vk.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = vk.h; sourceTree = "<group>"; };
 		B62E5900696B5019BFBB7E00 /* audio.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = audio.mm; sourceTree = "<group>"; };
+		C51EE54A54AE02F57F5E3B54 /* relay.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = relay.mm; sourceTree = "<group>"; };
 		D33DB17C7ACF520172F9AB88 /* physics.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = physics.cpp; sourceTree = "<group>"; };
 		E26EB166E75339BD8495A677 /* ThirdPartyNotices.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = ThirdPartyNotices.txt; sourceTree = "<group>"; };
 		E04C730DF2B7C34EB327EE5D /* GameScene.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = GameScene.mm; sourceTree = "<group>"; };
@@ -62,6 +64,7 @@
 				0B5C3F1EB3950967C8F12C94 /* language.mm */,
 				7C441A4D675CFA05131B6D46 /* main.cpp */,
 				D33DB17C7ACF520172F9AB88 /* physics.cpp */,
+				C51EE54A54AE02F57F5E3B54 /* relay.mm */,
 				52FAA4FC4A200A3493FF2F69 /* vk.cpp */,
 				97FADA334F278E15798A822C /* vk.h */,
 			);
@@ -194,6 +197,7 @@
 				6AC3C0D1303FAE2EBEC9EE72 /* language.mm in Sources */,
 				8FAF44B353284F3F5F894ADD /* main.cpp in Sources */,
 				431B4A3682CB93BEA345604B /* physics.cpp in Sources */,
+				B1B489CC7B417729F347E919 /* relay.mm in Sources */,
 				C9484E45E8F019CEF750F201 /* vk.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

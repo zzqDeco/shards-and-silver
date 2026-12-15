@@ -14,4 +14,5 @@ mkdir -p build
 if [[ ! -d Shards.xcodeproj ]];then xcodegen generate;fi
 derived="build/Xcode-$platform"
 if [[ ${1:-} == sim-test ]]; then derived+="-tests"; fi
+if [[ -n ${SHARDS_ONLINE_URL:-} ]]; then sign+=("SHARDS_ONLINE_URL=$SHARDS_ONLINE_URL"); fi
 xcodebuild -project Shards.xcodeproj -scheme Shards -configuration Release -sdk "$platform" -destination "$destination" -derivedDataPath "$PWD/$derived" "${sign[@]}" build

@@ -37,7 +37,13 @@ def play(out, args):
         else:
             cmd = [MAC, "--out", seat]
         with (seat / "play.log").open("wb") as log:
-            clients[name] = sp.Popen([*cmd, *flags], stdout=log, stderr=sp.STDOUT)
+            if args.relay:
+                flags += ("--relay",)
+                if args.relay_loss:
+                    flags += ("--relay-loss",)
+                if args.second and name != "host":
+                    flags += ("--second",)
+            clients[name] = sp.Popen([*cmd, *flags], stdout=log, stderr=sp.STDOUT, env=env)
 
     def wait_for(name, marker, timeout):
         deadline = time.monotonic() + timeout
@@ -50,13 +56,27 @@ def play(out, args):
             time.sleep(.10)
         raise RuntimeError(f"{name} missing {marker!r}, see {log}")
 
+    service = None
+    env = dict(os.environ)
+    env.pop("SHARDS_ONLINE_URL", None)
     try:
+        if args.relay:
+            service = sp.Popen([ROOT / "build/relay", "-listen", "127.0.0.1:0"], stdout=sp.PIPE, text=True)
+            addr = service.stdout.readline().strip().removeprefix("Listening on ")
+            assert re.fullmatch(r"127\.0\.0\.1:\d+", addr)
+            env["SHARDS_ONLINE_URL"] = f"ws://{addr}/shards/v1/play"
+        marker = b"Online queued" if args.relay else b"LAN table="
         start("host", "--host", *(f"--{k}" for k in ("duo", "second", "rematch") if getattr(args, k)))
-        wait_for("host", b"LAN table=", 70)
-        start("red", "--touch")
-        if not args.duo:
-            wait_for("red", b"LAN table=", 70)
-            start("blue", "--touch", "--discover")
+        wait_for("host", marker, 70)
+        if args.relay_loss:
+            service.terminate()
+            service.wait(timeout=10)
+            wait_for("host", b"Online unavailable", 30)
+        else:
+            start("red", "--touch")
+        if not args.duo and not args.relay_loss:
+            wait_for("red", marker, 70)
+            start("blue", "--touch", *([] if args.relay else ["--discover"]))
         if phone:
             for marker, key in [(b"10-both.ppm", "arrival"), (b"11-seat.ppm", "turn")]:
                 wait_for(phone, marker, 150)
@@ -67,6 +87,9 @@ def play(out, args):
             if name != phone and child.wait(timeout=10):
                 raise RuntimeError(f"{name} failed")
     finally:
+        if service and service.poll() is None:
+            service.terminate()
+            service.wait(timeout=10)
         if phone in clients and clients[phone].poll() is None:
             simctl("terminate", BUNDLE)
             clients[phone].wait(timeout=10)
@@ -103,10 +126,17 @@ def verify(seats, args):
     tolerance = 1e-5
     mask = (1 << n) - 1
     assert "launch player=0 serial=0" in host, "host did not practice before admission"
-    assert "Retry after rejection on same keypad" in logs[1]
-    if n==3:
-        assert "LAN discovered table 001123456" in logs[2]
-    assert f"LAN begin players={n} table={int(args.second)}" in host
+    if args.relay_loss:
+        assert "Online table=" not in host and "Journey complete" in host
+        assert host.index("Online unavailable") < host.index("launch player=0 serial=0")
+        return "PASS queue disconnected, practice continued, returned to bar"
+    if args.relay:
+        assert all("LAN table=" not in log and "LAN discovered" not in log for log in logs)
+    else:
+        assert "Retry after rejection on same keypad" in logs[1]
+        if n==3:
+            assert "LAN discovered table 001123456" in logs[2]
+        assert f"LAN begin players={n} table={int(args.second)}" in host
     assert host.count(f"LAN all seated mask={mask} placed={mask}") == 1 + int(args.rematch)
     rounds = re.findall(r"^round [123] shots=.*", host, re.M)
     assert len(rounds) == 3
@@ -124,7 +154,8 @@ def verify(seats, args):
         assert scores == list(map(int, totals))
     serials = []
     for seat, log in enumerate(logs):
-        assert f"LAN table={int(args.second)} bodies=25 role={seat+1}" in log
+        prefix = "Online" if args.relay else "LAN"
+        assert f"{prefix} table={int(args.second)} bodies=25 role={seat+1}" in log
         assert f"Cancelled seat={seat} serial={seat}" in log
         assert f"Escape cancelled seat={seat} serial={seat}" in log
         assert "vkQueuePresentKHR=0" in log and "Journey complete" in log
@@ -176,11 +207,17 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for option in ("second", "duo", "rematch", "leave", "sim", "film"):
         parser.add_argument("--" + option, action="store_true")
+    parser.add_argument("--relay-loss", action="store_true", help="Stop the local relay during practice")
+    parser.add_argument("--relay", action="store_true", help="Launch the local casual relay and three Mac clients")
     parser.add_argument("--bilingual", action="store_true",
                         help="Play with a Chinese Hawk and English Stag and Raven")
     parser.add_argument("--out", type=Path)
     parser.add_argument("--tour", choices=("en","zh"), help="Record the walk, hearth turn and local practice in stereo")
     opt = parser.parse_args()
+    if opt.relay_loss:
+        opt.relay = True
+    if opt.relay and (opt.duo or opt.sim or opt.tour):
+        parser.error("--relay uses three Mac clients at the casual table")
     if opt.leave and not opt.rematch:
         parser.error("--leave exercises guest departure after --rematch")
     if opt.sim and opt.film:

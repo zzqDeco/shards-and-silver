@@ -21,6 +21,7 @@ pub const Range = struct {
     fn syncRoom(self: *Range, lobby: *const r.Game) void {
         const play = &self.board;
         play.net.digits = lobby.net.digits;
+        play.net.queue = lobby.net.queue;
         play.net.canStartDuo = lobby.role == 1 and lobby.net.canStartDuo;
         play.net.connected = lobby.net.connected;
     }
@@ -43,7 +44,14 @@ pub const Range = struct {
         if (play.time > 0) lobby.camera.previousView = play.camera.previousView;
         net.update(lobby, if (exit or duo) in else neutral);
         if (lobby.phase != .wait) {
-            if (lobby.phase == .arrive and play.time > 0) lobby.camera.fromRange = play.camera.previousView;
+            if (lobby.phase == .arrive and play.time > 0) {
+                var view = play.camera.previousView;
+                if (play.localPlayer() != lobby.localPlayer()) {
+                    view.eye = r.boardPoint(lobby, r.stage(play).at(view.eye));
+                    view.yaw += r.stageYaw(lobby) - r.stageYaw(play);
+                }
+                lobby.camera.fromRange = view;
+            }
             // The host has already rebuilt the world. Guests use snapshots.
             if (lobby.role >= 2 or lobby.phase == .returning) physics_clear();
             self.active = false;

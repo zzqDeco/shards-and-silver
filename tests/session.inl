@@ -41,7 +41,7 @@ struct Session {
     bool rematch=false,restarted=false,left=false,back=false,first=true,exitGuest=false;
     int age=0,frames=0,previous=-1,oldShot=-1,aimAge=0,keypad=0;
     int fps=15,practiceAge=0,retryAge=0;
-    bool discover=false,tour=false;
+    bool discover=false,tour=false,relay=false,loss=false;
     float x=0,y=0,dx=0,dy=0;
     std::string dir;
     std::ofstream timeline,audio;
@@ -51,6 +51,8 @@ struct Session {
             if(arg=="--desk"){replay=false;dir=argv[++i];}
             else if(arg=="--out")dir=argv[++i];
             else if(arg=="--tour"){tour=true;film=true;host=true;}
+            else if(arg=="--relay")relay=true;
+            else if(arg=="--relay-loss")loss=true;
             else if(arg=="--discover")discover=true;
             else if(arg=="--host")host=true;
             else if(arg=="--film")film=true;
@@ -257,9 +259,9 @@ struct Session {
             else if(age==at(3.4f))click(ui::chat);
             else if(age==at(4.1f))click(ui::chat);
             else if(age==at(4.8f))click(ui::stand);
-            else if(age==at(5.8f))click(885,632);
-            else if(age==at(8.1f)&&host&&second)click(ui::layout);
-            else if(age==at(8.8f)&&!discover)click(host?ui::host:ui::join);
+            else if(age==at(5.8f))click(relay?640:885,632);
+            else if(age==at(8.1f)&&(host||relay)&&second)click(ui::layout);
+            else if(age==at(8.8f)&&!discover)click((host||relay)?ui::host:ui::join);
             else if(discover&&age>=at(8.8f)&&f.rooms>0)click(505,324);
             if(age==at(9.5f))printf("Floor mode=%d rooms=%d\n",f.inn,f.rooms);
             if(age>at(14))throw std::runtime_error("Table or discovery missing");
@@ -284,6 +286,7 @@ struct Session {
                 if(practiceAge==2)push(x+22,y+92,2);
                 practiceAge++;
             }
+            if(loss && practiceAge==3 && age>=at(6.f))click(ui::back);
             if(host&&duo&&f.duo)click(ui::duo);
             if(!film)SDL_Delay(20);
             break;
@@ -303,7 +306,7 @@ struct Session {
             if(host&&age==at(2.f))click(rematch?ui::rematch:ui::leave);
             break;
         case Return:
-            if(!left)throw std::runtime_error("Left before settlement");
+            if(!left && !loss)throw std::runtime_error("Left before settlement");
             back=true;
             break;
         }
@@ -418,6 +421,8 @@ struct Session {
             SDL_Delay(14);
             return;
         }
+        // Fast playback must stay within the real relay's frame budget.
+        if(relay && f.state!=Bar && f.state!=Door && f.state!=Walk)SDL_Delay(31);
         auto name=snapshot(f);
         auto still=name?dir+name+".ppm":"";
         if(film && (host || first)){

@@ -1,4 +1,4 @@
-// The room is local. Only a confirmed LAN seat enters the network state machine.
+// The room is local. Online matchmaking starts after the walk to the first table.
 const d = @import("draw.zig");
 const r = @import("rules.zig");
 const ui = @import("ui.zig");

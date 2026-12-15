@@ -275,7 +275,7 @@ fn welcome(g: *const r.Game, in: d.Input) void {
                     }
                 }
             } else {
-                fitted(640, 286, 23, 654, paper, w.offline);
+                fitted(640, 286, 23, 654, paper, if (@import("online.zig").configured()) w.matchmaking else w.offline);
                 fitted(640, 342, 21, 634, faded, w.noRank);
             }
             const select = ui.layout.hot(in);
@@ -523,7 +523,16 @@ fn practice(g: *const r.Game, in: d.Input) void {
         if (g.inn.mode == .online) {
             plaque(640, 55, 503, 55, brass);
             text(506, 54, 21, honey, if (g.inn.ranked) w.ranked else w.casual);
-            fitted(722, 54, 21, 255, paper, w.solo);
+            switch (g.net.queue) {
+                .off => fitted(722, 54, 21, 255, paper, w.solo),
+                .connecting => fitted(722, 54, 21, 255, paper, w.dialing),
+                .unavailable => fitted(722, 54, 21, 277, paper, w.unavailable),
+                .waiting => {
+                    fitted(680, 54, 21, 180, paper, w.queueing);
+                    num(798, 53, 23, honey, g.net.connected);
+                    text(826, 53, 21, faded, "/3");
+                },
+            }
         } else {
             plaque(640, 54, 636, 57, brass);
             fitted(445, 53, 21, 218, honey, w.warmup);

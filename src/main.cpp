@@ -23,6 +23,7 @@
 bool attachGameWindow(SDL_Window *);
 #endif
 extern "C" void net_close();
+extern "C" void relay_close();
 namespace {
 struct Viewport {
     int w=1280,h=720;
@@ -223,7 +224,7 @@ int main(int argc,char **argv) try {
         vk_frame(frame,path.empty()?nullptr:path.c_str());
 #endif
     }
-    net_close();if(!offline)sound_close();physics_close();vk_stop();SDL_DestroyWindow(win);SDL_Quit();
+    relay_close();net_close();if(!offline)sound_close();physics_close();vk_stop();SDL_DestroyWindow(win);SDL_Quit();
     return 0;
 } catch(const std::exception &error) {
     fprintf(stderr,"Shards & Silver: %s\n",error.what());

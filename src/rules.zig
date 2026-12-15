@@ -60,8 +60,7 @@ pub const halfW = room.halfW;
 pub const halfL = room.halfL;
 pub const seats = [_]V{ v(0, room.floor, halfL + 1.32), v(0, room.floor, -halfL - 1.37), v(halfW + 1.12, room.floor, 0) };
 // Physics, input rays and HUD stay in table space. Rotate the room around the local chair.
-pub fn stageYaw(g: *const Game) f32 {
-    if (g.inn.mode == .online) return @import("inn.zig").onlineYaw;
+fn seatYaw(g: *const Game) f32 {
     return switch (g.localPlayer()) {
         0 => 0,
         1 => d.pi,
@@ -69,8 +68,11 @@ pub fn stageYaw(g: *const Game) f32 {
         else => unreachable,
     };
 }
+pub fn stageYaw(g: *const Game) f32 {
+    return seatYaw(g) + if (g.inn.mode == .online) @import("inn.zig").onlineYaw else 0;
+}
 pub fn stage(g: *const Game) d.T {
-    if (g.inn.mode == .online) return @import("inn.zig").onlineTable;
+    if (g.inn.mode == .online) return @import("inn.zig").onlineTable.yaw(seatYaw(g));
     const edge: f32 = if (g.localPlayer() == 2) halfW else halfL;
     return room.tableEdge.move(0, 0, -edge * sceneScale).yaw(stageYaw(g)).scale(sceneScale);
 }
