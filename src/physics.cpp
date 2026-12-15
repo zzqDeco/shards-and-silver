@@ -26,49 +26,25 @@ RefConst<Shape> compound(const StaticCompoundShapeSettings &parts,const char *na
     }
     return result.Get();
 }
-// Same local origin as models.mug. The handle and its two lugs are part of
-// the moving body, so it can rest on its side without burying the grip.
-RefConst<Shape> mugShape(float radius,float height) {
-    StaticCompoundShapeSettings cup;
-    const auto identity=Quat::sIdentity();
-    cup.AddShape(Vec3::sZero(),identity,new CylinderShape(height/2,radius,0.015f));
-    cup.AddShape(Vec3(.552f,0,0),identity,new BoxShape(Vec3(.045f,.2f,.047f),.012f));
-    for(float side:{-1.f,1.f}) {
-        cup.AddShape(Vec3(.426f,side*.269f,0),identity,new BoxShape(Vec3(.055f,.063f,.062f),.012f));
-        cup.AddShape(Vec3(.496f,side*.22f,0),Quat::sRotation(Vec3::sAxisZ(),-side*.75f),
-                     new BoxShape(Vec3(.088f,.04f,.041f),.012f));
+struct Solid {
+    float p[3], x[3], y[3], z[3], half[3];
+    bool cylinder;
+};
+#include "geometry.h"
+template<size_t N>
+RefConst<Shape> compound(const Solid (&parts)[N],bool fixed) {
+    StaticCompoundShapeSettings settings;
+    auto col=[](const float *a){return Vec4(a[0],a[1],a[2],0);};
+    for(const auto &part:parts) {
+        const auto &h=part.half;
+        ConvexShape *shape;
+        if(part.cylinder) shape=new CylinderShape(h[1],h[0],fixed?.012f:.015f);
+        else shape=new BoxShape(Vec3(h[0],h[1],h[2]),.012f);
+        if(fixed && &part!=parts) shape->SetDensity(0);
+        auto axis=Mat44(col(part.x),col(part.y),col(part.z),Vec3::sZero());
+        settings.AddShape(Vec3(part.p[0],part.p[1],part.p[2]),axis.GetQuaternion(),shape);
     }
-    return compound(cup,"mug");
-}
-RefConst<Shape> shardShape(float length,float height,float width) {
-    StaticCompoundShapeSettings parts;
-    parts.AddShape(Vec3::sZero(),Quat::sIdentity(),new BoxShape(Vec3(length/2,height/2,width/2),.012f));
-    // Use the same local frame and length scale as relic.zig.
-    const bool shortRelic=length<1.6f;
-    const auto axis=shortRelic ? Quat::sRotation(Vec3::sAxisY(),JPH_PI) : Quat::sIdentity();
-    const float scale=shortRelic ? .85f : 1.13f;
-    const auto origin=axis*Vec3(-length*.325f,-height/2,0);
-    const auto tilt=axis*Quat::sRotation(Vec3::sAxisZ(),.697f)*Quat::sRotation(Vec3::sAxisX(),shortRelic ? .966f : -.966f);
-    auto at=[&](float x,float y=0.f){return origin+tilt*Vec3(x*scale,y,0);};
-    auto roll=[&](float angle){return tilt*Quat::sRotation(Vec3::sAxisZ(),angle);};
-    // Avoid shifting the base's centre of mass when Jolt recentres the
-    // compound. These fixed details contribute collision geometry only.
-    auto detail=[&](Vec3Arg p,QuatArg q,ConvexShape *shape){
-        shape->SetDensity(0);
-        parts.AddShape(p,q,shape);
-    };
-    // Start above the flat discs so a bank hits only the low bumper.
-    const float ridgeStart=.50f;
-    const float halfRidge=(.83f*scale-ridgeStart)/2;
-    detail(origin+tilt*Vec3(ridgeStart+halfRidge,0,0),tilt,new BoxShape(Vec3(halfRidge,.15f,.05f),.012f));
-    detail(at(.825f),tilt,new BoxShape(Vec3(.068f*scale,.181f,.095f),.012f));
-    for(float side:{-1.f,1.f}) {
-        detail(at(.855f,side*.248f),roll(-side*.388f),new BoxShape(Vec3(.064f*scale,.195f,.071f),.012f));
-        detail(at(.947f,side*.429f),tilt,new BoxShape(Vec3(.072f*scale,.059f,.081f),.012f));
-    }
-    detail(at(1.114f),roll(-JPH_PI/2),new CylinderShape(.226f*scale,.068f,.012f));
-    detail(at(1.35f),roll(JPH_PI/4),new BoxShape(Vec3(.097f*scale,.097f,.07f),.012f));
-    return compound(parts,"shard");
+    return compound(settings,fixed?"relic":"cup");
 }
 struct Contacts final: ContactListener {
     Hit hits[8];
@@ -163,8 +139,8 @@ void physics_close() {
 }
 int body_add(int type,float x,float y,float z,float sx,float sy,float sz,float yaw,float mass,float friction,float bounce) {
     RefConst<Shape> shape;
-    if(type==3) shape=shardShape(sx,sy,sz);
-    else if(type==2) shape=mugShape(sx,sy);
+    if(type==3) shape=sx==shortRelic[0].half[0]*2 ? compound(shortRelic,true) : compound(longRelic,true);
+    else if(type==2) shape=compound(cup,false);
     else if(type==1) shape=new CylinderShape(sy/2,sx,0.015f);
     else shape=new BoxShape(Vec3(sx/2,sy/2,sz/2),0.012f);
     bool dynamic=mass>0;
@@ -193,7 +169,7 @@ int body_add(int type,float x,float y,float z,float sx,float sy,float sz,float y
     }
     world->ids[i]=body->GetID();
     // Held tankards only join the simulation when put down.
-    if(type!=2) bi.AddBody(body->GetID(),dynamic?EActivation::Activate:EActivation::DontActivate);
+    if(type!=2) bi.AddBody(body->GetID(),EActivation::DontActivate);
     return i;
 }
 void body_read(int id, Pose *out) {
@@ -209,7 +185,7 @@ void body_place(int id,float x,float y,float z,float yaw) {
     const auto key=world->ids[id];
     bi.SetPositionRotationAndVelocity(key,RVec3(x,y,z),Quat::sRotation(Vec3::sAxisY(),yaw),
                                       Vec3::sZero(),Vec3::sZero());
-    bi.AddBody(key,EActivation::Activate);
+    bi.AddBody(key,EActivation::DontActivate);
 }
 void body_launch(int id,float x,float z,float ox,float oz) {
     auto &bi=world->sys.GetBodyInterface();
@@ -239,5 +215,6 @@ int body_hits(Hit *out) {
 
 #ifdef SHARDS_PROBES
 extern "C" uint64_t body_contacts(int id){return world->contacts.contacts[id];}
+extern "C" void body_wake(int id){world->sys.GetBodyInterface().ActivateBody(world->ids[id]);}
 extern "C" int body_added(int id){return world->sys.GetBodyInterface().IsAdded(world->ids[id]);}
 #endif

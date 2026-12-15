@@ -203,7 +203,7 @@ fn landings(g: *const r.Game) void {
         const u = (g.time - staging.land(g, i)) / 0.31;
         if (u < 0 or u >= 1) continue;
         const color = switch (b.kind) {
-            .shard => @import("relic.zig").glow(i - r.shardStart),
+            .shard => @import("relic.zig").glow(b.local),
             .coin => timbre(.coin).cold,
             .crest => r.colors[i],
             .log => timbre(.log).hot,

@@ -3,8 +3,7 @@ set -eu
 cd "$(dirname "$0")/.."
 d=build/${1:-macosx}
 mkdir -p "$d"
-scripts/zig.sh run src/generate.zig -lc -O ReleaseSmall > "$d/layout.tmp"
-if ! cmp -s "$d/layout.tmp" "$d/layout.glsl"; then mv "$d/layout.tmp" "$d/layout.glsl"; fi
+scripts/generate.sh "$d"
 for f in shadow.vert world.vert world.frag ui.vert ui.frag; do
   if [[ "shaders/$f" -nt "$d/$f.spv" || "$d/layout.glsl" -nt "$d/$f.spv" || shaders/scene.glsl -nt "$d/$f.spv" ]]; then
     .deps/glsl/bin/glslang -I"$d" -V "shaders/$f" -o "$d/$f.spv"

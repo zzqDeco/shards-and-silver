@@ -5,6 +5,7 @@ const d = @import("draw.zig");
 extern fn printf([*:0]const u8, ...) c_int;
 extern fn physics_step() c_int;
 extern fn body_read(id: c_int, out: *d.Pose) void;
+extern fn body_wake(id: c_int) void;
 extern fn body_added(id: c_int) c_int;
 extern fn body_contacts(id: c_int) u64;
 
@@ -30,9 +31,9 @@ fn atRest(table: usize, players: usize) !void {
             if (b.kind != .shard or b.dim[0] != width or body_added(b.id) == 0) return error.MissingBumper;
             if (distance(b.pos(), d.v(p[0], 0.095, p[2])) > 0.001) return error.MisplacedBumper;
         }
-        // Check that pre-settling itself did not knock anything over.
+        // The host starts at the authored pose, with no warm-up simulation.
         for (g.bodies[r.logStart..], map.timbers) |b, wood| {
-            if (!b.alive or distance(b.pos(), wood.p) > 0.02 or d.rigid(b.pose).y[1] < 0.999) return error.BridgeUnstable;
+            if (!b.alive or distance(b.pos(), wood.p) != 0 or d.rigid(b.pose).y[1] < 0.999) return error.BridgeUnstable;
         }
         const coins = g.bodies[r.coinStart..r.cupStart];
         for (coins, layout, [_]u8{ 1, 1, 3, 1 }, 0..) |b, p, value, i| {
@@ -44,7 +45,10 @@ fn atRest(table: usize, players: usize) !void {
                 clearance = @min(clearance, distance(b.pos(), other.pos()) - radius - other.dim[0]);
             }
         }
-        // Newly placed mugs start awake. Follow all bodies for two seconds.
+        if (physics_step() != 0) return error.AwakeOpening;
+        // Wake the entire set only in this test, including supports and coins.
+        // Any unsupported or intersecting piece will shift under gravity.
+        for (g.bodies) |b| if (b.alive and b.kind != .shard) body_wake(b.id);
         var lastActive: usize = 0;
         for (1..241) |tick| {
             if (physics_step() != 0) lastActive = tick;

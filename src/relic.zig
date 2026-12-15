@@ -1,3 +1,4 @@
+const shapes = @import("shapes.zig");
 // Relics of the inn. Local XY is the ornamental face. The low split
 // in the board uses the same footprint as the fixed contact in Jolt.
 const d = @import("draw.zig");
@@ -138,7 +139,7 @@ fn crown(t: T, short: bool, style: Style) void {
     }
     relief(t, &.{ .{ 0.653, 0 }, .{ 0.773, -0.159 }, .{ 0.913, -0.142 }, .{ 1.008, 0 }, .{ 0.913, 0.142 }, .{ 0.773, 0.159 } }, 0.109, style);
     for ([_]T{ t, t.pitch(d.pi) }) |face| {
-        const socket = face.move(0.829, 0, 0.108);
+        const socket = face.move(shapes.socket, 0, 0.108);
         if (short) {
             d.cyl(socket.pitch(d.pi / 2), 0.119, 0.022, 10, 0x114349, .metal);
             jewel(socket.move(0, 0, 0.012), 0.106, 0.091, 0.053, style);
@@ -228,29 +229,18 @@ fn binding(t: T, short: bool, style: Style) void {
     }
 }
 
-fn base(t: T, len: f32) T {
-    return (if (len < 1.6) t.yaw(d.pi) else t).move(0, -0.095, 0);
-}
-
-fn ornament(foot: T, len: f32) T {
-    const short = len < 1.6;
-    var reliefAxis = foot.move(-len * 0.325, 0, 0).roll(0.697).pitch(if (short) 0.966 else -0.966);
-    reliefAxis.x *= s(if (short) 0.85 else 1.13);
-    return reliefAxis;
-}
-
 // The raised jewel is the common attachment point for the belt and glove.
 pub fn anchor(t: T, len: f32) V {
-    return ornament(base(t, len), len).at(v(0.829, 0, 0));
+    return shapes.ornament(shapes.base(t, len), len).at(v(shapes.socket, 0, 0));
 }
 
 pub fn draw(t: T, index: usize, landed: bool) void {
     const len = @import("rules.zig").shardWidths[index];
-    const short = len < 1.6;
+    const short = shapes.small(len);
     const style = styles[index];
-    const foot = base(t, len);
+    const foot = shapes.base(t, len);
     if (landed) breach(foot, len, style);
-    const axis = ornament(foot, len);
+    const axis = shapes.ornament(foot, len);
     enamel(axis, short, style);
     crown(axis, short, style);
     binding(axis, short, style);

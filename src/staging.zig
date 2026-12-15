@@ -1,3 +1,4 @@
+const shapes = @import("shapes.zig");
 // The table is dressed in canonical board space. Each path ends at the
 // settled rigid body's pose, including the small tilt of stacked timbers.
 const std = @import("std");
@@ -14,13 +15,14 @@ const ease = d.ease;
 // One shared beat for the whole party. In a pair the unclaimed ornament
 // rises with the architecture, with no extra hand or spectator.
 pub fn land(g: *const r.Game, index: usize) f32 {
-    if (index < r.coinStart) return 3.86 + fl(index) * 0.105;
-    if (index < r.cupStart) return 3.42 + fl(index - r.coinStart) * 0.21;
-    if (index < r.shardStart) return 0;
-    if (index < r.logStart) return if (index - r.shardStart < g.players) r.propTime else 2.83;
-    // A rising front reaches the top of each fitted board in turn.
     const b = g.bodies[index];
-    return r.propTime + 0.11 + 0.63 * (b.pose.y + b.dim[1] * 0.5);
+    return switch (b.kind) {
+        .crest => 3.86 + fl(b.local) * 0.105,
+        .coin => 3.42 + fl(b.local) * 0.21,
+        .cup => 0,
+        .shard => if (b.local < g.players) r.propTime else 2.83,
+        .log => r.propTime + 0.11 + 0.63 * (b.pose.y + b.dim[1] * 0.5),
+    };
 }
 
 // +X is the wearer's right, +Z faces into the table.
@@ -37,7 +39,7 @@ fn attach(frame: T, width: f32, at: V) T {
 }
 
 fn hanging(at: T, width: f32) T {
-    const side: f32 = if (width < 1.6) -1 else 1;
+    const side: f32 = if (shapes.small(width)) -1 else 1;
     const x = at.x * s(side);
     const t = T{ .x = x, .z = d.cross(x, d.Y) };
     return attach(t.roll(side * 0.76), width, at.p);
@@ -116,7 +118,7 @@ fn placing(g: *const r.Game, i: usize, end: T, time: f32) T {
     if (time <= -1.69) return start;
     const at = carry(g, i, time).at(grasp);
     // Rotate about the inset jewel, taking the short arc to the final yaw.
-    const side: f32 = if (width < 1.6) -1 else 1;
+    const side: f32 = if (shapes.small(width)) -1 else 1;
     const yaw = std.math.atan2(d.dot(start.z, end.x), d.dot(start.z, end.z));
     const straighten = ease((time + 1.69) / 1.69);
     const axis = end.yaw(yaw * (1 - straighten)).roll(side * 0.76 * (1 - straighten));
@@ -149,10 +151,10 @@ pub fn pose(g: *const r.Game, index: usize, time: f32) ?T {
     const t = time - land(g, index);
     if (t >= 0) return end;
     return switch (body.kind) {
-        .shard => if (index - r.shardStart < g.players)
-            placing(g, index - r.shardStart, end, t)
+        .shard => if (body.local < g.players)
+            placing(g, body.local, end, t)
         else if (t > -0.49) emerge(end, ease(1 + t / 0.49), 0) else null,
-        .coin => toss(g, index - r.coinStart, end, t),
+        .coin => toss(g, body.local, end, t),
         .crest => blk: {
             if (t <= -0.42) return null;
             const u = ease(1 + t / 0.42);

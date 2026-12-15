@@ -36,4 +36,20 @@ pub fn main() void {
         for (name) |c| _ = printf("%c", @as(c_int, c - 32));
         _ = printf("=%d.;\n", @as(c_int, value));
     }
+    _ = printf("// geometry.h\n");
+    parts("cup", &shapes.cup);
+    parts("shortRelic", &shapes.shortRelic);
+    parts("longRelic", &shapes.longRelic);
+}
+
+const shapes = @import("shapes.zig");
+fn parts(name: [*:0]const u8, list: []const shapes.Part) void {
+    _ = printf("static constexpr Solid %s[]={\n", name);
+    for (list) |part| {
+        const t = part.frame;
+        _ = printf("    {");
+        for ([_]d.V{ t.p, t.x, t.y, t.z, part.half }) |v| _ = printf("{%.9ef,%.9ef,%.9ef},", @as(f64, v[0]), @as(f64, v[1]), @as(f64, v[2]));
+        _ = printf("%d},\n", @as(c_int, @intFromBool(part.cylinder)));
+    }
+    _ = printf("};\n");
 }

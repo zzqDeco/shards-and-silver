@@ -27,10 +27,10 @@ fn piece(g: *const r.Game, index: usize, a: d.T, landed: bool) void {
     }
     switch (b.kind) {
         .crest => m.crest(a, index),
-        .coin => m.coin(a, index - r.coinStart),
+        .coin => m.coin(a, b.local),
         .cup => m.mug(a),
-        .log => @import("timber.zig").draw(a, b.dim, index - r.logStart, g.table),
-        .shard => m.shard(a, index - r.shardStart, landed),
+        .log => @import("timber.zig").draw(a, r.maps[g.table].timbers[b.local], g.table == 1),
+        .shard => m.shard(a, b.local, landed),
     }
 }
 
@@ -84,7 +84,7 @@ pub fn draw(g: *const r.Game) void {
     for (g.bodies[0..g.n], 0..) |b, i| {
         if (!b.alive) continue;
         if (b.kind == .cup) {
-            const id = i - r.cupStart;
+            const id = b.local;
             if (!g.seated(id) or (returning and id == g.localPlayer())) continue;
         } else switch (phase) {
             .walk, .wait, .arrive => continue,

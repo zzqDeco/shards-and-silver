@@ -1,3 +1,4 @@
+const shapes = @import("shapes.zig");
 // Hands, money and tankard are in the same world coordinates as the counter,
 // chairs and playing pieces. A hand follows the handle, never the reverse.
 const std = @import("std");
@@ -144,7 +145,7 @@ fn moveMug(a: T, b: T, amount: f32, height: f32) T {
 fn grip(mug: T, home: T, root: V, away: V, release: f32) void {
     const retract = ease((release - 0.245) / 0.755);
     const size = @sqrt(d.dot(mug.x, mug.x));
-    const clear = mug.move(0.552 + 0.34 * ease(release / 0.28), 0, 0).p + away * s(ease((release - 0.105) / 0.44));
+    const clear = mug.move(shapes.grip + 0.34 * ease(release / 0.28), 0, 0).p + away * s(ease((release - 0.105) / 0.44));
     const pos = mix(clear, home.p, retract) + d.Y * s(0.22 * size * @sin(d.pi * retract));
     const axis = d.norm(mix(mug.x * v(1, 0, 1), home.x, retract));
     const wrist = palm(pos, axis).roll(-d.pi * 0.5 * (1 - retract)).scale(size);
@@ -223,8 +224,8 @@ fn recover(g: *const r.Game, b: r.Body) T {
     q.qw = unit[3];
     var cup = d.rigid(q);
     cup.p = mix(b.pos(), final, slide);
-    const radial = 0.392 * @sqrt(cup.y[0] * cup.y[0] + cup.y[2] * cup.y[2]);
-    const bottom = 0.485 * @abs(cup.y[1]) + radial;
+    const radial = shapes.cupRadius * @sqrt(cup.y[0] * cup.y[0] + cup.y[2] * cup.y[2]);
+    const bottom = shapes.cupBase * @abs(cup.y[1]) + radial;
     cup.p[1] = @max(cup.p[1], bottom * ease((g.time - 0.33) / 0.09));
     return cup;
 }

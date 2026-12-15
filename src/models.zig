@@ -1,3 +1,4 @@
+const shapes = @import("shapes.zig");
 const d = @import("draw.zig");
 const r = @import("rules.zig");
 const T = d.T;
@@ -149,7 +150,7 @@ pub fn mug(t: T) void {
         if (i % 2 == 0) rect(a, 0.372, 0, -0.031, 0.006, 0.29, 0.012, 0xd48546, .beam);
     }
     for ([_]f32{ -0.434, -0.273, 0.27 }) |y| {
-        cyl(t.move(0, y, 0), 0.392, 0.084, 16, 0x4a4b54, .metal);
+        cyl(t.move(0, y, 0), shapes.cupRadius, 0.084, 16, 0x4a4b54, .metal);
         cyl(t.move(0, y + 0.034, 0), 0.394, 0.014, 16, 0xcb9a60, .brass);
         for (0..6) |i| {
             const hoop = t.yaw(d.tau * fl(i) / 6);
@@ -157,14 +158,14 @@ pub fn mug(t: T) void {
         }
     }
     // A continuous open brass rim with two different bevel profiles.
-    const lip = t.move(0, 0.484, 0);
+    const lip = t.move(0, shapes.cupBase, 0);
     arc(lip, 0.374, 0.049, 16, 0xe4bc79, .brass, 255, 0);
     for (0..16) |i| {
         const a = t.dir(d.circle(d.tau * fl(i) / 16));
         const b = t.dir(d.circle(d.tau * fl(i + 1) / 16));
         const top = lip.p;
         const bottom = t.move(0, 0.417, 0).p;
-        d.quad(bottom + a * d.s(0.392), top + a * d.s(0.374), top + b * d.s(0.374), bottom + b * d.s(0.392), 0xbd8240, .brass);
+        d.quad(bottom + a * d.s(shapes.cupRadius), top + a * d.s(0.374), top + b * d.s(0.374), bottom + b * d.s(shapes.cupRadius), 0xbd8240, .brass);
         d.quad(bottom + b * d.s(0.311), top + b * d.s(0.325), top + a * d.s(0.325), bottom + a * d.s(0.311), 0x925023, .brass);
     }
     cyl(t.move(0, 0.346, 0), 0.33, 0.112, 16, 0x793315, .flat);
@@ -196,12 +197,12 @@ pub fn mug(t: T) void {
         for (r.sides) |i| rect(stamp, 0, 0, i * 0.069, 0.019, 0.008, 0.04, 0xf2b95b, .brass);
     }
     // Leather-wrapped D handle and paired cast lugs.
-    for (r.sides) |side| {
-        rect(t, 0.426, side * 0.269, 0, 0.109, 0.127, 0.125, 0xb6743c, .brass);
-        box(t.move(0.496, side * 0.22, 0).roll(-side * 0.75), 0.176, 0.079, 0.082, brass, .brass);
+    for (shapes.cup[1..], 0..) |part, i| {
+        const size = part.half * d.s(2);
+        const a = part.at(t);
+        if (i == 0) bevel(a, size[0], size[1], size[2], 0.017, 0x5c3023, .leather) else box(a, size[0], size[1], size[2], if (i % 2 == 1) 0xb6743c else brass, .brass);
     }
-    bevel(t.move(0.552, 0, 0), 0.082, 0.397, 0.094, 0.017, 0x5c3023, .leather);
-    for ([_]f32{ -0.15, 0.15 }) |y| rect(t, 0.55, y, 0, 0.096, 0.044, 0.101, 0xc58642, .brass);
+    for ([_]f32{ -0.15, 0.15 }) |y| rect(t, shapes.grip, y, 0, 0.096, 0.044, 0.101, 0xc58642, .brass);
 }
 
 pub const shard = @import("relic.zig").draw;

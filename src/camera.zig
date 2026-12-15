@@ -1,3 +1,4 @@
+const shapes = @import("shapes.zig");
 // Angles are measured clockwise from the far end of the table. Keeping the
 // point of interest and the eye radius separate lets us turn *around* a crest.
 const std = @import("std");
@@ -259,10 +260,11 @@ pub fn obstructs(g: *const r.Game, index: usize) bool {
     return switch (b.kind) {
         .crest, .coin => crosses(eye, ray, body, b.dim * v(1, 0.5, 1)),
         .log => crosses(eye, ray, body, b.dim * s(0.5)),
-        .cup => crosses(eye, ray, body, b.dim * v(1, 0.5, 1)) or
-            crosses(eye, ray, body.move(0.49, 0, 0), v(0.11, 0.27, 0.05)),
-        .shard => crosses(eye, ray, body, v(b.dim[0] * 0.5, 0.99, b.dim[2] * 0.5)) or
-            crosses(eye, ray, body.move(0, 0.49, 0), v(0.44, 0.33, 0.50)),
+        .cup, .shard => {
+            const parts: []const shapes.Part = if (b.kind == .cup) &shapes.cup else shapes.relic(b.dim[0]);
+            for (parts) |part| if (crosses(eye, ray, part.at(body), part.half)) return true;
+            return false;
+        },
     };
 }
 

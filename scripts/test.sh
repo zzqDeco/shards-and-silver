@@ -3,8 +3,9 @@ set -eu
 cd "$(dirname "$0")/.."
 scripts/deps.sh macosx
 scripts/libs.sh macosx
+scripts/generate.sh build/macosx
 scripts/zig.sh build-obj src/check_main.zig -target aarch64-macos.14.0 -O ReleaseFast -lc -femit-bin=build/logic.o
-clang++ -O2 -std=c++17 -fno-rtti -DNDEBUG -DSHARDS_PROBES -DJPH_OBJECT_LAYER_BITS=16 -DJPH_OBJECT_STREAM -DJPH_USE_CPU_COMPUTE -I.deps/JoltPhysics-5.7.0 -Isrc -c src/physics.cpp -o build/test-physics.o
+clang++ -O2 -std=c++17 -fno-rtti -DNDEBUG -DSHARDS_PROBES -DJPH_OBJECT_LAYER_BITS=16 -DJPH_OBJECT_STREAM -DJPH_USE_CPU_COMPUTE -I.deps/JoltPhysics-5.7.0 -Isrc -Ibuild/macosx -c src/physics.cpp -o build/test-physics.o
 for name in logic bounce; do
   objects=(build/test-physics.o build/macosx/jolt/libJolt.a)
   if [[ $name == logic ]];then objects=(build/logic.o "${objects[@]}");fi

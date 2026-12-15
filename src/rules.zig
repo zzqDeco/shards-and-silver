@@ -1,3 +1,4 @@
+const shapes = @import("shapes.zig");
 const room = @import("layout.zig");
 const inputDriver = @import("controls.zig");
 const d = @import("draw.zig");
@@ -17,6 +18,7 @@ pub extern fn sound(c_int, f32) void;
 pub extern fn sound_mute(c_int) void;
 extern fn printf([*:0]const u8, ...) c_int;
 pub const State = enum(c_int) { welcome, choose, walk, arrive, aim, rolling, settle, finish, buy, wait, opening, returning, setting };
+pub const stepsPerSecond = 120;
 pub const openSeconds = 5.0;
 pub const walkSeconds = 3.35;
 pub const placeTime = walkSeconds - 0.32;
@@ -35,6 +37,7 @@ pub const Kind = enum { crest, coin, cup, log, shard };
 pub const Body = struct {
     id: c_int,
     kind: Kind,
+    local: usize = 0, // index within the entity group
     dim: V,
     pose: d.Pose,
     alive: bool = true,
@@ -50,6 +53,8 @@ pub const names = [_][]const u8{ "苍鹿", "赤隼", "暮鸦" };
 pub const bar = room.bar;
 pub const barSeat = room.barSeat;
 pub const radius = 0.36;
+pub const coinHalf = 0.066;
+pub const crestHalf = 0.1;
 pub const halfW = room.halfW;
 pub const halfL = room.halfL;
 pub const seats = [_]V{ v(0, room.floor, halfL + 1.32), v(0, room.floor, -halfL - 1.37), v(halfW + 1.12, room.floor, 0) };
@@ -80,9 +85,24 @@ pub const coinRadii = [_]f32{ 0.283, 0.283, 0.435, 0.283 };
 pub const coinStart = 3;
 pub const cupStart = coinStart + coinValues.len;
 pub const shardStart = cupStart + 3;
-pub const shardWidths = [_]f32{ 1.52, 1.78, 1.52 };
+pub const shardWidths = [_]f32{ shapes.shortWidth, shapes.longWidth, shapes.shortWidth };
 pub const logStart = shardStart + shardWidths.len;
 pub const bodyCount = logStart + maps[0].timbers.len;
+pub fn groupStart(kind: Kind) usize {
+    return switch (kind) {
+        .crest => 0,
+        .coin => coinStart,
+        .cup => cupStart,
+        .shard => shardStart,
+        .log => logStart,
+    };
+}
+pub fn coinIndex(i: usize) usize {
+    return coinStart + i;
+}
+pub fn propIndex(i: usize) usize {
+    return shardStart + i;
+}
 pub fn cupIndex(i: usize) usize {
     return cupStart + i;
 }
@@ -97,9 +117,10 @@ pub fn cupAngle(table: usize, i: usize) f32 {
 pub fn cupAnchor(table: usize, i: usize) d.T {
     return (d.T{ .p = maps[table].mugs[i] }).yaw(cupAngle(table, i));
 }
-pub const Timber = struct { p: V, dim: V, yaw: f32 };
-fn timber(p: V, dim: V, yaw: f32) Timber {
-    return .{ .p = p, .dim = dim, .yaw = yaw };
+pub const Joinery = enum { pier, arch, crown, beam, parapet, span };
+pub const Timber = struct { p: V, dim: V, yaw: f32, style: Joinery };
+fn timber(style: Joinery, x: f32, support: f32, z: f32, dim: V, yaw: f32) Timber {
+    return .{ .style = style, .p = v(x, support + dim[1] / 2, z), .dim = dim, .yaw = yaw };
 }
 pub const SeatMap = struct {
     // Offset from each player's own chair onto the playing surface.
@@ -113,59 +134,59 @@ pub const maps = [2]SeatMap{
     .{
         .start = .{ v(-0.55, 0, -2.21), v(-0.48, 0, 2.29), v(-2.07, 0, 0.95) },
         .coins = .{
-            .{ v(-5.49, 0.08, -0.39), v(0.92, 0.08, -0.57), v(-0.55, 0.08, -2.05), v(3.44, 0.08, -0.72) },
-            .{ v(5.58, 0.08, 2.70), v(1.343, 0.08, 0.33), v(-1.57, 0.08, -2.19), v(-4.89, 0.08, 1.29) },
-            .{ v(-0.44, 0.08, -1.75), v(4.67, 0.08, -1.37), v(-3.88, 0.08, 1.57), v(1.95, 0.08, 1.29) },
+            .{ v(-5.49, coinHalf, -0.39), v(0.92, coinHalf, -0.57), v(-0.55, coinHalf, -2.05), v(3.44, coinHalf, -0.72) },
+            .{ v(5.58, coinHalf, 2.70), v(1.343, coinHalf, 0.33), v(-1.57, coinHalf, -2.19), v(-4.89, coinHalf, 1.29) },
+            .{ v(-0.44, coinHalf, -1.75), v(4.67, coinHalf, -1.37), v(-3.88, coinHalf, 1.57), v(1.95, coinHalf, 1.29) },
         },
-        .mugs = .{ v(1.93, 0.485, 3.815), v(-1.76, 0.485, -3.845), v(6.415, 0.485, -1.34) },
+        .mugs = .{ v(1.93, shapes.cupBase, 3.815), v(-1.76, shapes.cupBase, -3.845), v(6.415, shapes.cupBase, -1.34) },
         .shards = .{ v(-2.73, -0.49, 3.34), v(1.65, 0.21, -3.25), v(5.22, 0.63, -2.69) },
         .timbers = .{
             // Gatehouse. The lower beam clears the direct lane to the far seat.
-            timber(v(-1.62, 0.28, -0.15), v(0.46, 0.56, 0.56), -0.13),
-            timber(v(0.57, 0.28, 0.23), v(0.47, 0.56, 0.59), -0.23),
-            timber(v(-0.52, 0.67, 0.04), v(3.27, 0.22, 0.61), -0.175),
-            timber(v(-1.55, 0.95, -0.14), v(0.42, 0.34, 0.46), -0.09),
-            timber(v(0.52, 0.95, 0.22), v(0.36, 0.34, 0.45), -0.27),
-            timber(v(-0.71, 1.22, 0.01), v(2.99, 0.20, 0.38), -0.13),
+            timber(.pier, -1.62, 0.0, -0.15, v(0.46, 0.56, 0.56), -0.13),
+            timber(.pier, 0.57, 0.0, 0.23, v(0.47, 0.56, 0.59), -0.23),
+            timber(.arch, -0.52, 0.56, 0.04, v(3.27, 0.22, 0.61), -0.175),
+            timber(.pier, -1.55, 0.78, -0.14, v(0.42, 0.34, 0.46), -0.09),
+            timber(.pier, 0.52, 0.78, 0.22, v(0.36, 0.34, 0.45), -0.27),
+            timber(.crown, -0.71, 1.12, 0.01, v(2.99, 0.20, 0.38), -0.13),
             // The east tower steps sideways as it rises.
-            timber(v(3.48, 0.15, 1.30), v(0.96, 0.30, 0.67), 0.44),
-            timber(v(4.48, 0.15, 0.84), v(0.85, 0.30, 0.74), 0.34),
-            timber(v(4.00, 0.42, 1.05), v(2.34, 0.24, 0.58), 0.43),
-            timber(v(4.22, 0.675, 0.95), v(1.47, 0.27, 0.51), 0.54),
-            timber(v(3.91, 0.94, 1.10), v(0.48, 0.26, 0.41), 0.62),
-            timber(v(4.61, 0.94, 0.72), v(0.43, 0.26, 0.38), 0.33),
+            timber(.beam, 3.48, 0.0, 1.30, v(0.96, 0.30, 0.67), 0.44),
+            timber(.beam, 4.48, 0.0, 0.84, v(0.85, 0.30, 0.74), 0.34),
+            timber(.beam, 4.00, 0.3, 1.05, v(2.34, 0.24, 0.58), 0.43),
+            timber(.beam, 4.22, 0.54, 0.95, v(1.47, 0.27, 0.51), 0.54),
+            timber(.parapet, 3.91, 0.81, 1.10, v(0.48, 0.26, 0.41), 0.62),
+            timber(.parapet, 4.61, 0.81, 0.72, v(0.43, 0.26, 0.38), 0.33),
         },
     },
     .{
         .start = .{ v(0.28, 0, -2.18), v(0.95, 0, 2.31), v(-2.08, 0, -0.74) },
         .coins = .{
-            .{ v(5.27, 0.08, 0.87), v(0.05, 0.08, -1.40), v(-2.45, 0.08, -1.39), v(-4.28, 0.08, 1.96) },
-            .{ v(3.137, 0.08, 1.20), v(-4.51, 0.08, 2.19), v(2.23, 0.08, -1.50), v(-0.82, 0.08, -2.25) },
-            .{ v(-0.22, 0.08, -1.69), v(-4.20, 0.08, -1.07), v(4.94, 0.08, 1.32), v(-2.72, 0.08, 2.40) },
+            .{ v(5.27, coinHalf, 0.87), v(0.05, coinHalf, -1.40), v(-2.45, coinHalf, -1.39), v(-4.28, coinHalf, 1.96) },
+            .{ v(3.137, coinHalf, 1.20), v(-4.51, coinHalf, 2.19), v(2.23, coinHalf, -1.50), v(-0.82, coinHalf, -2.25) },
+            .{ v(-0.22, coinHalf, -1.69), v(-4.20, coinHalf, -1.07), v(4.94, coinHalf, 1.32), v(-2.72, coinHalf, 2.40) },
         },
-        .mugs = .{ v(2.23, 0.485, 3.895), v(-1.41, 0.485, -3.855), v(6.415, 0.485, 1.38) },
+        .mugs = .{ v(2.23, shapes.cupBase, 3.895), v(-1.41, shapes.cupBase, -3.855), v(6.415, shapes.cupBase, 1.38) },
         .shards = .{ v(-2.11, -0.32, 3.69), v(2.84, -0.11, -3.15), v(5.60, 0.34, -2.44) },
         .timbers = .{
             // Two oblique spans rest on one common pier. Either side is open.
-            timber(v(-2.34, 0.25, 1.12), v(0.52, 0.50, 0.64), 0.75),
-            timber(v(0.04, 0.25, -0.37), v(0.94, 0.50, 0.55), 0.03),
-            timber(v(-1.48, 0.60, 0.535), v(3.10, 0.20, 0.58), 0.60),
-            timber(v(2.50, 0.25, 0.71), v(0.49, 0.50, 0.57), -0.35),
-            timber(v(1.586, 0.60, 0.29), v(3.05, 0.20, 0.61), -0.43),
-            timber(v(-2.27, 0.83, 1.08), v(0.83, 0.26, 0.42), -0.90),
-            timber(v(0.05, 0.83, -0.22), v(0.99, 0.26, 0.55), -0.08),
-            timber(v(2.40, 0.83, 0.66), v(0.96, 0.26, 0.41), 1.12),
+            timber(.pier, -2.34, 0.0, 1.12, v(0.52, 0.50, 0.64), 0.75),
+            timber(.pier, 0.04, 0.0, -0.37, v(0.94, 0.50, 0.55), 0.03),
+            timber(.span, -1.48, 0.5, 0.535, v(3.10, 0.20, 0.58), 0.60),
+            timber(.pier, 2.50, 0.0, 0.71, v(0.49, 0.50, 0.57), -0.35),
+            timber(.span, 1.586, 0.5, 0.29, v(3.05, 0.20, 0.61), -0.43),
+            timber(.beam, -2.27, 0.7, 1.08, v(0.83, 0.26, 0.42), -0.90),
+            timber(.beam, 0.05, 0.7, -0.22, v(0.99, 0.26, 0.55), -0.08),
+            timber(.beam, 2.40, 0.7, 0.66, v(0.96, 0.26, 0.41), 1.12),
             // A broken landing on the far bank.
-            timber(v(-4.56, 0.19, -1.85), v(0.88, 0.38, 0.49), -1.16),
-            timber(v(-3.57, 0.19, -2.22), v(0.79, 0.38, 0.52), -1.31),
-            timber(v(-4.02, 0.51, -2.04), v(2.18, 0.26, 0.62), 0.36),
-            timber(v(-3.64, 0.765, -2.17), v(0.96, 0.25, 0.40), 0.17),
+            timber(.beam, -4.56, 0.0, -1.85, v(0.88, 0.38, 0.49), -1.16),
+            timber(.beam, -3.57, 0.0, -2.22, v(0.79, 0.38, 0.52), -1.31),
+            timber(.span, -4.02, 0.38, -2.04, v(2.18, 0.26, 0.62), 0.36),
+            timber(.beam, -3.64, 0.64, -2.17, v(0.96, 0.25, 0.40), 0.17),
         },
     },
 };
 pub fn spawn(table: usize, i: usize) V {
     const position = seats[i] + maps[table].start[i];
-    return v(position[0], 0.11, position[2]);
+    return v(position[0], crestHalf, position[2]);
 }
 pub const Game = struct {
     role: u8 = 0, // 0 at the bar, otherwise seat + 1
@@ -243,11 +264,11 @@ pub const Game = struct {
             else => 0,
         };
         const id: c_int = if (g.role >= 2) @intCast(g.n + 1) else body_add(shape, p[0], p[1], p[2], size[0], size[1], size[2], yaw, mass, fr, re);
-        g.bodies[g.n] = .{ .id = id, .kind = kind, .dim = size, .pose = .{ .x = p[0], .y = p[1], .z = p[2], .qx = 0, .qy = @sin(yaw * 0.5), .qz = 0, .qw = @cos(yaw * 0.5), .speed = 0 } };
+        g.bodies[g.n] = .{ .id = id, .kind = kind, .local = g.n - groupStart(kind), .dim = size, .pose = .{ .x = p[0], .y = p[1], .z = p[2], .qx = 0, .qy = @sin(yaw * 0.5), .qz = 0, .qw = @cos(yaw * 0.5), .speed = 0 } };
         g.n += 1;
     }
     fn addCup(g: *Game, i: usize) void {
-        g.add(.cup, maps[g.table].mugs[i], v(0.392, 0.97, 0.392), cupAngle(g.table, i), 0.98, 0.45, 0.26);
+        g.add(.cup, maps[g.table].mugs[i], v(shapes.cupRadius, 2 * shapes.cupBase, shapes.cupRadius), cupAngle(g.table, i), 0.98, 0.45, 0.26);
     }
     pub fn prepare(g: *Game) void {
         if (g.role < 2) physics_clear();
@@ -263,22 +284,17 @@ pub const Game = struct {
         g.awarded = @splat(-1);
         if (g.role < 2) _ = body_add(0, 0, -0.20, 0, halfW * 2, 0.40, halfL * 2, 0, 0, 0.34, 0.02);
         const map = maps[g.table];
-        for (0..3) |i| g.add(.crest, spawn(g.table, i), v(radius, 0.20, radius), 0, 1.15, 0.195, 0.53);
+        for (0..3) |i| g.add(.crest, spawn(g.table, i), v(radius, 2 * crestHalf, radius), 0, 1.15, 0.195, 0.53);
         for (map.coins[g.round], coinRadii) |p, rad| {
-            g.add(.coin, p, v(rad, 0.132, rad), 0, 0.50 * rad * rad / (0.283 * 0.283), 0.29, 0.42);
+            g.add(.coin, p, v(rad, 2 * coinHalf, rad), 0, 0.50 * rad * rad / (0.283 * 0.283), 0.29, 0.42);
         }
         for (0..3) |i| g.addCup(i);
-        for (map.shards, 0..) |p, i| g.add(.shard, v(p[0], 0.095, p[2]), v(shardWidths[i], 0.19, 0.32), p[1], 0, 0.17, 0.91);
+        for (map.shards, 0..) |p, i| g.add(.shard, v(p[0], shapes.height / 2, p[2]), v(shardWidths[i], shapes.height, shapes.depth), p[1], 0, 0.17, 0.91);
         for (map.timbers) |wood| {
             const size = wood.dim;
             const volume = size[0] * size[1] * size[2];
             g.add(.log, wood.p, size, wood.yaw, volume * 2.0, 0.48, 0.25);
         }
-        if (g.role >= 2) return;
-        for (0..180) |_| {
-            if (physics_step() == 0) break;
-        }
-        g.refresh();
     }
     // Preserve network body indices while removing both shapes of the empty seat.
     fn leaveEmpty(g: *Game) void {
@@ -344,6 +360,9 @@ pub const Game = struct {
                 }
             }
         }
+    }
+    pub fn coins(g: *const Game) []const Body {
+        return g.bodies[coinStart..cupStart];
     }
     pub fn nearest(g: *const Game, coin: usize) i32 {
         if (!g.bodies[coinStart + coin].alive) return -1;
@@ -418,8 +437,8 @@ pub const Game = struct {
     }
     pub fn move(g: *Game, dt: f32) void {
         g.tick += dt;
-        while (g.tick >= 1.0 / 120.0) {
-            g.tick -= 1.0 / 120.0;
+        while (g.tick >= 1.0 / @as(f32, stepsPerSecond)) {
+            g.tick -= 1.0 / @as(f32, stepsPerSecond);
             const active = physics_step();
             g.refresh();
             const p = g.bodies[g.player].pose;
@@ -437,7 +456,7 @@ pub const Game = struct {
                     g.hit = weight;
                 }
             }
-            if (active == 0 and g.time > 0.16) {
+            if (active == 0) {
                 g.tick = 0;
                 g.advance();
                 return;

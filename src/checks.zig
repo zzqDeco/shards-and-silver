@@ -385,9 +385,9 @@ fn setup(g: *r.Game, role: u8, table: usize, players: usize) !void {
     for (0..players) |i| {
         const grasp = staging.hand(g, i) orelse return error.MissingGrip;
         if (grasp.grip < 0.99 or grasp.reach < 0.99) return error.EarlyRelease;
-        if (staging.land(g, r.shardStart + i) != r.propTime) return error.StaggeredProps;
+        if (staging.land(g, r.propIndex(i)) != r.propTime) return error.StaggeredProps;
     }
-    if (players == 2 and staging.pose(g, r.shardStart + 2, g.time) != null) return error.GhostProp;
+    if (players == 2 and staging.pose(g, r.propIndex(2), g.time) != null) return error.GhostProp;
     for (r.logStart..r.bodyCount) |i| {
         if (staging.pose(g, i, g.time) != null) return error.PrematureTimber;
     }
@@ -776,7 +776,7 @@ fn testScoring() !void {
     g.bodies[0].pose.z = 0;
     g.bodies[1].pose.z = 0;
     g.bodies[0].pose.y = 1.4;
-    g.bodies[r.coinStart + 2].pose.x = 0;
+    g.bodies[r.coinIndex(2)].pose.x = 0;
     g.bodies[0].pose.x += 1e-6;
     if (g.nearest(2) != 0) return error.NearestPlanarCrest;
     g.bodies[0].pose.x = -1;
@@ -814,20 +814,20 @@ fn testEdges() !void {
     // The last opponent is still moving off the table while one coin is
     // sliding. Even the sole survivor must wait for that coin to settle.
     g = seatedGame(2);
-    body_launch(g.bodies[r.coinStart].id, -9, 0, 0, 0);
-    body_launch(g.bodies[r.coinStart + 3].id, 2.0, 0, 0, 0);
+    body_launch(g.bodies[r.coinIndex(0)].id, -9, 0, 0, 0);
+    body_launch(g.bodies[r.coinIndex(3)].id, 2.0, 0, 0, 0);
     step(&g, pullFrom(&g, g.bodies[0].pos() + d.v(0.19, 0, 1), 158));
     var waited = false;
     for (0..300) |_| {
         if (g.phase != .rolling) break;
         step(&g, idle);
-        if (!g.bodies[0].alive and g.bodies[r.coinStart + 3].pose.vx > 0.1) {
+        if (!g.bodies[0].alive and g.bodies[r.coinIndex(3)].pose.vx > 0.1) {
             if (g.phase != .rolling or g.scores[1] != 0) return error.EarlySurvivorCredit;
             waited = true;
         }
     }
     if (!waited or g.phase != .settle or g.bodies[0].alive or g.winner() != 1) return error.LastPeer;
-    if (g.bodies[r.coinStart].alive or g.awarded[0] != -1 or g.scores[1] != 5) return error.OffTableCoin;
+    if (g.bodies[r.coinIndex(0)].alive or g.awarded[0] != -1 or g.scores[1] != 5) return error.OffTableCoin;
     rest(&g, 150);
     if (g.totalShots != 1 or g.scores[1] != 5 or g.gains[1] != 5) return error.RepeatedSurvivorAward;
     _ = printf("PASS reverse flick, three-seat elimination, real coin exit, sole peer paid 5 once after sleep\n");
@@ -852,8 +852,8 @@ fn testLastCrest() !void {
     g = .{ .players = 2 };
     g.layout();
     g.shots = .{ 3, 2, 0 };
-    g.bodies[r.coinStart].pose.x = g.bodies[0].pose.x;
-    g.bodies[r.coinStart].pose.z = g.bodies[0].pose.z - 0.75;
+    g.bodies[r.coinIndex(0)].pose.x = g.bodies[0].pose.x;
+    g.bodies[r.coinIndex(0)].pose.z = g.bodies[0].pose.z - 0.75;
     g.advance();
     if (g.phase != .aim or g.player != 1) return error.SpentCrestEliminated;
     g.shots[1] = 3;
