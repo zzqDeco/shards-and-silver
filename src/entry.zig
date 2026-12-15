@@ -179,7 +179,7 @@ fn street(g: *const r.Game) void {
         const k = d.rand(17 * i);
         const y = @mod(7.09 * d.rand(5 * i) + g.clock * (6.66 + 1.93 * k), 7.09);
         const rain = wall.move((d.rand(i * 7) - 0.5) * 12.73 - y * 0.167, 4.67 - y, 2.363 + d.rand(11 * i) * 3.916);
-        if (d.dot(rain.p - d.eye, d.front) > 1.1)
+        if (d.dot(rain.p - d.scene.eye, d.scene.front) > 1.1)
             box(rain.roll(-0.166), 0.013, 0.142 + k * 0.172, 0.011, 0x4e6781, .lit);
     }
 }
@@ -195,5 +195,5 @@ pub fn door(g: *const r.Game) void {
         for ([_]f32{ -1.94, 0.19, 2.324 }) |y| rect(frame, 1.89 * s, y, -0.057, 0.465, 0.182, 0.705, iron, .metal);
     }
     leaf(journey.door(g));
-    if (g.phase == .opening and d.eye[2] > 17.58) street(g);
+    if (g.phase == .opening and d.scene.eye[2] > 17.58) street(g);
 }

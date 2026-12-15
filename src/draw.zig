@@ -154,79 +154,85 @@ fn rotate(p: Pose, a: V) V {
 pub fn rigid(p: Pose) T {
     return .{ .p = p.pos(), .x = rotate(p, X), .y = rotate(p, Y), .z = rotate(p, Z) };
 }
-pub var out: *Frame = undefined;
-pub var eye: V = zero;
-pub var right: V = X;
-pub var up: V = Y;
-pub var front: V = Z;
-pub var focal: f32 = 1;
+pub const Context = struct {
+    out: *Frame = undefined,
+    eye: V = zero,
+    right: V = X,
+    up: V = Y,
+    front: V = Z,
+    focal: f32 = 1,
+    daylight: V = sun,
+};
+// Exactly one output stream is bound during this frame. It preserves the
+// projection of the last presented image until input has been consumed.
+pub var scene = Context{};
 fn four(p: V, w: f32) [4]f32 {
     return .{ p[0], p[1], p[2], w };
 }
 pub fn cameraRoll(frame: *Frame, from: V, target: V, zoom: f32, time: f32, bar: f32, shade: f32, center: V, rightHint: V) void {
-    out = frame;
-    daylight = sun;
-    out.count = 0;
-    eye = from;
-    front = norm(target - from);
-    right = rightHint;
-    up = cross(right, front);
-    focal = zoom;
-    out.camera = .{
-        .eye = four(eye, time),
-        .right = four(right, zoom),
-        .up = four(up, shade),
-        .front = four(front, 36),
+    scene.out = frame;
+    scene.daylight = sun;
+    scene.out.count = 0;
+    scene.eye = from;
+    scene.front = norm(target - from);
+    scene.right = rightHint;
+    scene.up = cross(scene.right, scene.front);
+    scene.focal = zoom;
+    scene.out.camera = .{
+        .eye = four(scene.eye, time),
+        .right = four(scene.right, zoom),
+        .up = four(scene.up, shade),
+        .front = four(scene.front, 36),
         .key = four(mix(center + layout.tableKey, layout.key, bar), 1.96),
         .fill = four(mix(center + layout.tableFill, layout.fill, bar), 1.52),
     };
 }
 pub fn enterRoom(t: T) [4]V {
-    const boardCamera: [4]V = .{ eye, right, up, front };
-    eye = t.at(eye);
-    right = norm(t.dir(right));
-    up = norm(t.dir(up));
-    front = norm(t.dir(front));
-    const c = &out.camera;
-    c.eye = four(eye, c.eye[3]);
-    c.right = four(right, focal);
-    c.up = four(up, c.up[3]);
-    c.front = four(front, c.front[3]);
+    const boardCamera: [4]V = .{ scene.eye, scene.right, scene.up, scene.front };
+    scene.eye = t.at(scene.eye);
+    scene.right = norm(t.dir(scene.right));
+    scene.up = norm(t.dir(scene.up));
+    scene.front = norm(t.dir(scene.front));
+    const c = &scene.out.camera;
+    c.eye = four(scene.eye, c.eye[3]);
+    c.right = four(scene.right, scene.focal);
+    c.up = four(scene.up, c.up[3]);
+    c.front = four(scene.front, c.front[3]);
     return boardCamera;
 }
 pub fn exitRoom(t: T, boardCamera: [4]V) void {
-    daylight = v(dot(sun, t.x), dot(sun, t.y), dot(sun, t.z));
-    eye, right, up, front = boardCamera;
+    scene.daylight = v(dot(sun, t.x), dot(sun, t.y), dot(sun, t.z));
+    scene.eye, scene.right, scene.up, scene.front = boardCamera;
 }
 pub fn toRoom(start: u32, t: T) void {
     const inv = s(1 / @sqrt(dot(t.x, t.x)));
-    for (out.vertices[start..out.count]) |*vert| {
+    for (scene.out.vertices[start..scene.out.count]) |*vert| {
         vert.p = t.at(vert.p);
         vert.n = t.dir(vert.n) * inv;
     }
 }
 pub fn ray(p: Point) V {
-    return norm(front * s(focal * 360) + right * s(p.x - 640) + up * s(360 - p.y));
+    return norm(scene.front * s(scene.focal * 360) + scene.right * s(p.x - 640) + scene.up * s(360 - p.y));
 }
 pub fn visible(p: V) bool {
-    const delta = p - eye;
-    const depth = dot(delta, front);
+    const delta = p - scene.eye;
+    const depth = dot(delta, scene.front);
     if (depth <= layout.near) return false;
-    return @abs(dot(delta, right)) * focal * 360 < 800 * depth and @abs(dot(delta, up)) * focal * 360 < 432 * depth;
+    return @abs(dot(delta, scene.right)) * scene.focal * 360 < 800 * depth and @abs(dot(delta, scene.up)) * scene.focal * 360 < 432 * depth;
 }
 pub fn project(p: V) Point {
-    const delta = p - eye;
-    const k = focal * 360 / @max(0.01, dot(front, delta));
-    return .{ .x = 640 + dot(delta, right) * k, .y = 360 - dot(delta, up) * k };
+    const delta = p - scene.eye;
+    const k = scene.focal * 360 / @max(0.01, dot(scene.front, delta));
+    return .{ .x = 640 + dot(delta, scene.right) * k, .y = 360 - dot(delta, scene.up) * k };
 }
 pub fn packedColor(c: u32, alpha: u32) u32 {
     return ((c & 255) << 16) | (c & 0xff00) | ((c >> 16) & 255) | (alpha << 24);
 }
 pub const Mat = enum(u8) { flat, wood, metal, lit, ink, beam, stone, leather, cloth, wax, silver, ember, oak, brass, foam, plaster, inlay };
 fn put(p: V, n: V, c: u32, k: f32) void {
-    if (out.count >= 1200000) @panic("geometry capacity");
-    out.vertices[out.count] = .{ .p = p, .n = n, .rgba = c, .kind = k };
-    out.count += 1;
+    if (scene.out.count >= 1200000) @panic("geometry capacity");
+    scene.out.vertices[scene.out.count] = .{ .p = p, .n = n, .rgba = c, .kind = k };
+    scene.out.count += 1;
 }
 fn quadN(a: V, b: V, c: V, d: V, n: V, color: u32, mat: Mat, alpha: u32) void {
     const col = packedColor(color, alpha);
@@ -241,10 +247,10 @@ fn quadN(a: V, b: V, c: V, d: V, n: V, color: u32, mat: Mat, alpha: u32) void {
 pub fn quad(a: V, b: V, c: V, d: V, color: u32, mat: Mat) void {
     quadN(a, b, c, d, norm(cross(b - a, d - a)), color, mat, 255);
 }
-// The eye and the fixed light in shaders/scene.glsl share a vertex stream.
+// The scene.eye and the fixed light in shaders/scene.glsl share a vertex stream.
 // Include both silhouettes so orbiting the camera never rotates a shadow.
 const sun = layout.sun;
-var daylight = sun;
+
 pub fn box(t: T, w: f32, h: f32, l: f32, c: u32, m: Mat) void {
     const a = t.x * s(w * 0.5);
     const b = t.y * s(h * 0.5);
@@ -253,13 +259,13 @@ pub fn box(t: T, w: f32, h: f32, l: f32, c: u32, m: Mat) void {
     const tx = norm(t.x);
     const ty = norm(t.y);
     const tz = norm(t.z);
-    const q = eye - p;
-    if (dot(tx, q) > 0 or dot(tx, daylight) > 0) quadN(p + a - b + d, p + a - b - d, p + a + b - d, p + a + b + d, tx, c, m, 255);
-    if (dot(tx, q) < 0 or dot(tx, daylight) < 0) quadN(p - a - b - d, p - a - b + d, p - a + b + d, p - a + b - d, -tx, c, m, 255);
-    if (dot(ty, q) > 0 or dot(ty, daylight) > 0) quadN(p - a + b + d, p + a + b + d, p + a + b - d, p - a + b - d, ty, c, m, 255);
-    if (dot(ty, q) < 0 or dot(ty, daylight) < 0) quadN(p - a - b - d, p + a - b - d, p + a - b + d, p - a - b + d, -ty, c, m, 255);
-    if (dot(tz, q) > 0 or dot(tz, daylight) > 0) quadN(p - a - b + d, p + a - b + d, p + a + b + d, p - a + b + d, tz, c, m, 255);
-    if (dot(tz, q) < 0 or dot(tz, daylight) < 0) quadN(p + a - b - d, p - a - b - d, p - a + b - d, p + a + b - d, -tz, c, m, 255);
+    const q = scene.eye - p;
+    if (dot(tx, q) > 0 or dot(tx, scene.daylight) > 0) quadN(p + a - b + d, p + a - b - d, p + a + b - d, p + a + b + d, tx, c, m, 255);
+    if (dot(tx, q) < 0 or dot(tx, scene.daylight) < 0) quadN(p - a - b - d, p - a - b + d, p - a + b + d, p - a + b - d, -tx, c, m, 255);
+    if (dot(ty, q) > 0 or dot(ty, scene.daylight) > 0) quadN(p - a + b + d, p + a + b + d, p + a + b - d, p - a + b - d, ty, c, m, 255);
+    if (dot(ty, q) < 0 or dot(ty, scene.daylight) < 0) quadN(p - a - b - d, p + a - b - d, p + a - b + d, p - a - b + d, -ty, c, m, 255);
+    if (dot(tz, q) > 0 or dot(tz, scene.daylight) > 0) quadN(p - a - b + d, p + a - b + d, p + a + b + d, p - a + b + d, tz, c, m, 255);
+    if (dot(tz, q) < 0 or dot(tz, scene.daylight) < 0) quadN(p + a - b - d, p - a - b - d, p - a + b - d, p + a + b - d, -tz, c, m, 255);
 }
 pub fn rect(t: T, x: f32, y: f32, z: f32, w: f32, h: f32, l: f32, c: u32, m: Mat) void {
     box(t.move(x, y, z), w, h, l, c, m);
@@ -272,15 +278,15 @@ pub fn tube(t: T, rb: f32, rt: f32, h: f32, steps: usize, c: u32, m: Mat) void {
     const top = t.p + t.y * s(h * 0.5);
     var a = t.x;
     const yn = norm(t.y);
-    const q = eye - t.p;
-    const above = dot(q, yn) > 0 or dot(daylight, yn) > 0;
-    const below = dot(q, yn) < 0 or dot(daylight, yn) < 0;
+    const q = scene.eye - t.p;
+    const above = dot(q, yn) > 0 or dot(scene.daylight, yn) > 0;
+    const below = dot(q, yn) < 0 or dot(scene.daylight, yn) < 0;
     const col = packedColor(c, 255);
     const k = fl(@backingInt(m));
     for (0..steps) |i| {
         const d = t.dir(circle(tau * fl(i + 1) / fl(steps)));
         const normal = norm((a + d) * s(h * 0.5) + t.y * s(rb - rt));
-        if (dot(q, normal) > 0 or dot(daylight, normal) > 0) quadN(b + a * s(rb), b + d * s(rb), top + d * s(rt), top + a * s(rt), normal, c, m, 255);
+        if (dot(q, normal) > 0 or dot(scene.daylight, normal) > 0) quadN(b + a * s(rb), b + d * s(rb), top + d * s(rt), top + a * s(rt), normal, c, m, 255);
         if (above) {
             put(top, yn, col, k);
             put(top + a * s(rt), yn, col, k);
@@ -330,7 +336,7 @@ pub fn plane(x: f32, y: f32, w: f32, h: f32, c: u32, alpha: u32, k: f32) void {
     put(d, Y, col, k);
 }
 pub fn ui() void {
-    out.split = out.count;
+    scene.out.split = scene.out.count;
     plane(0, 0, 1280, 720, 0xffffff, 255, -1);
 }
 pub fn fill(x: f32, y: f32, w: f32, h: f32, c: u32, alpha: u32) void {

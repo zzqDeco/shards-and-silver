@@ -457,7 +457,7 @@ fn taproom(time: f32) void {
     }
     // No candle stands on either worktop. The lanterns are fastened to
     // the continuous beam above the serving rail.
-    if (d.eye[1] < 5.45) {
+    if (d.scene.eye[1] < 5.45) {
         for (layout.barLights) |lamp| {
             rect(lamp.move(0, 2.25, 0), 0, 0, 0, 0.402, 0.494, 0.206, iron, .metal);
             lantern(lamp.scale(0.78), time);
@@ -499,7 +499,7 @@ fn backRoom(time: f32) void {
     tube(pot, 0.347, 0.526, 0.328, 12, 0xaa5428, .brass);
     cyl(pot.move(0, 0.156, 0), 0.538, 0.067, 12, brass, .brass);
     for (0..3) |i| cask(tr(-2.237 + 1.401 * fl(i), floor, -13.393), time, i == 1);
-    if (d.eye[1] < 5.45) {
+    if (d.scene.eye[1] < 5.45) {
         for (layout.backLights[0..2]) |lamp| lantern(lamp, time);
     }
     hearth(time);
@@ -561,7 +561,7 @@ fn rug(t: T, length: f32) void {
 fn gallery(time: f32) void {
     const arch = tr(-4.86, 0, 14.591).yaw(pi / 2);
     arcade(arch, 4.922);
-    if (d.eye[1] < 4.84) {
+    if (d.scene.eye[1] < 4.84) {
         rect(arch, 0, 5.324, -3.927, 6.188, 0.762, 8.26, 0x342023, .wood);
         for (0..5) |i| rect(arch, 0, 4.914, -0.561 - 1.69 * fl(i), 6.135, 0.221, 0.248, 0x5a3428, .wood);
         for (sides) |s| rect(arch, 2.469 * s, 4.754, -3.976, 0.442, 0.417, 8.168, beam, .beam);
@@ -588,11 +588,11 @@ fn farWall(g: *const r.Game) void {
 // Test the whole furnished wall against the four edges of the extended
 // 1600 x 864 render area. A heading alone cannot tell which corner is visible.
 fn inView(x: f32, z: f32, halfWidth: f32, halfDepth: f32) bool {
-    const centre = d.v(x, 2.15, z) - d.eye;
+    const centre = d.v(x, 2.15, z) - d.scene.eye;
     const radius = d.v(halfWidth, 4.8, halfDepth);
     for (sides) |sign| {
-        const horizontal = d.front * d.s(800.0 / 360.0) + d.right * d.s(sign * d.focal);
-        const vertical = d.front * d.s(432.0 / 360.0) + d.up * d.s(sign * d.focal);
+        const horizontal = d.scene.front * d.s(800.0 / 360.0) + d.scene.right * d.s(sign * d.scene.focal);
+        const vertical = d.scene.front * d.s(432.0 / 360.0) + d.scene.up * d.s(sign * d.scene.focal);
         for ([_]d.V{ horizontal, vertical }) |n| if (d.dot(centre, n) + d.dot(radius, @abs(n)) < 0) return false;
     }
     return true;
@@ -600,16 +600,16 @@ fn inView(x: f32, z: f32, halfWidth: f32, halfDepth: f32) bool {
 
 // Fade the chandelier before the moving lens reaches its candles.
 pub fn overhead(time: f32) void {
-    const rise = d.ease((5.45 - d.eye[1]) / 1.20);
+    const rise = d.ease((5.45 - d.scene.eye[1]) / 1.20);
     const t = layout.wheel;
-    const gap = d.eye - t.p;
+    const gap = d.scene.eye - t.p;
     const opacity = rise * d.ease((@sqrt(d.dot(gap, gap)) - 3.3) / 2.53);
     if (opacity == 0) return;
-    const first = d.out.count;
+    const first = d.scene.out.count;
     wheel(t, time);
     if (opacity < 1) {
         const alpha: u32 = @intFromFloat(opacity * 255);
-        for (d.out.vertices[first..d.out.count]) |*p| p.rgba = (p.rgba & 0xffffff) | (alpha << 24);
+        for (d.scene.out.vertices[first..d.scene.out.count]) |*p| p.rgba = (p.rgba & 0xffffff) | (alpha << 24);
     }
 }
 
@@ -621,11 +621,11 @@ pub fn room(g: *const r.Game) void {
         .returning => g.leftFrom != .walk and g.time < 0.84,
         else => false,
     };
-    const eyeX = d.eye[0];
-    const eyeZ = d.eye[2];
+    const eyeX = d.scene.eye[0];
+    const eyeZ = d.scene.eye[2];
     const behindArch = follow and eyeX < -3.42 and eyeZ > 11.56;
     boards();
-    if (d.eye[1] < 5.45) trusses();
+    if (d.scene.eye[1] < 5.45) trusses();
     if (inView(midX, -11.5, hallWidth * 0.5 + 1, 4.2)) {
         wall(tr(midX, 0, north), hallWidth, 5);
         for (layout.northWindows) |p| lancet(p);

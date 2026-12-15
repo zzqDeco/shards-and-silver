@@ -44,7 +44,18 @@ pub fn main() void {
     inline for (.{ "Vertex", "Camera", "Frame", "PointerSample", "Input", "Pose", "Hit" }) |name| verify(@field(d, name), name);
     _ = printf("#ifdef SHARDS_TEST\n");
     verify(@import("observation.zig").Probe, "Probe");
-    _ = printf("#endif\n");
+    _ = printf("namespace ui { struct Point {float x,y;};\n");
+    const ui = @import("ui.zig");
+    inline for (@typeInfo(ui).@"struct".decl_names) |name| {
+        const value = @field(ui, name);
+        if (@TypeOf(value) == ui.Rect) _ = printf("constexpr Point %s={%.0f,%.0f};\n", name.ptr, @as(f64, value.x), @as(f64, value.y));
+    }
+    _ = printf("constexpr int padThreshold=%d; constexpr Point keys[]={", @as(c_int, ui.padThreshold));
+    for (0..12) |i| {
+        const key = ui.key(i);
+        _ = printf("{%.0f,%.0f},", @as(f64, key.x), @as(f64, key.y));
+    }
+    _ = printf("}; }\n#endif\n");
 }
 
 const shapes = @import("shapes.zig");

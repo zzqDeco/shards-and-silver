@@ -45,20 +45,20 @@ fn room(g: *const r.Game) void {
     hall.overhead(g.clock);
 }
 
-pub fn draw(g: *const r.Game) void {
+pub fn draw(g: *r.Game, dt: f32) void {
     switch (g.phase) {
         .opening, .welcome, .buy, .choose => {
             room(g);
             player.draw(g);
             // The open aisle gives a glimpse of the actual table on entry.
-            if (g.phase == .opening and d.eye[2] < 19) {
+            if (g.phase == .opening and d.scene.eye[2] < 19) {
                 const stage = r.stage(g);
-                const start = d.out.count;
-                const eye = d.eye;
-                d.eye = r.boardPoint(g, eye);
+                const start = d.scene.out.count;
+                const eye = d.scene.eye;
+                d.scene.eye = r.boardPoint(g, eye);
                 @import("table.zig").table(g);
                 d.toRoom(start, stage);
-                d.eye = eye;
+                d.scene.eye = eye;
             }
             return;
         },
@@ -71,11 +71,11 @@ pub fn draw(g: *const r.Game) void {
     const boardCamera = d.enterRoom(stage);
     room(g);
     d.exitRoom(stage, boardCamera);
-    const start = d.out.count;
+    const start = d.scene.out.count;
     defer d.toRoom(start, stage);
     @import("table.zig").table(g);
     player.draw(g);
-    knights.actors(g);
+    knights.actors(g, dt);
 
     const returning = g.phase == .returning;
     const phase = if (returning) g.leftFrom else g.phase;
@@ -103,10 +103,10 @@ pub fn draw(g: *const r.Game) void {
     }
     @import("effects.zig").world(g, .{});
     // Blend occluders over the selected crest and predicted path.
-    const first = d.out.count;
+    const first = d.scene.out.count;
     while (blockers != 0) : (blockers &= blockers - 1) {
         const i = @ctz(blockers);
         piece(g, i, d.rigid(g.bodies[i].pose), true);
     }
-    for (d.out.vertices[first..d.out.count]) |*vertex| vertex.rgba = (vertex.rgba & 0xffffff) | (36 << 24);
+    for (d.scene.out.vertices[first..d.scene.out.count]) |*vertex| vertex.rgba = (vertex.rgba & 0xffffff) | (36 << 24);
 }

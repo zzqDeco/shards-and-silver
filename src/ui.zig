@@ -1,0 +1,38 @@
+// One set of logical 1280x720 hit targets for both input devices and HUD.
+const d = @import("draw.zig");
+pub const Rect = struct {
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    pub fn contains(self: Rect, x: f32, y: f32) bool {
+        return @abs(x - self.x) < self.w / 2 and @abs(y - self.y) < self.h / 2;
+    }
+    pub fn hot(self: Rect, in: d.Input) bool {
+        return if (in.pressed != 0) self.contains(in.pressX, in.pressY) else self.contains(in.x, in.y);
+    }
+};
+fn area(x: f32, y: f32, w: f32, h: f32) Rect {
+    return .{ .x = x, .y = y, .w = w, .h = h };
+}
+pub const back = area(76, 54, 100, 56);
+pub const help = area(1146, 54, 60, 56);
+pub const mute = area(1216, 54, 60, 56);
+pub const view = area(1070, 54, 60, 56);
+pub const layout = area(155, 530, 200, 56);
+pub const host = area(196, 614, 282, 72);
+pub const join = area(442, 614, 170, 62);
+pub const duo = area(640, 594, 280, 64);
+pub const next = area(640, 541, 310, 72);
+pub const rematch = area(640, 520, 320, 70);
+pub const leave = area(640, 595, 260, 60);
+
+pub fn key(i: usize) Rect {
+    return area(476 + 164 * d.fl(i % 3), 320 + 74 * d.fl(i / 3), 148, 66);
+}
+pub const cancelLeft = area(155, 542, 200, 88);
+pub const cancelRight = area(1125, 542, 200, 88);
+pub const padThreshold = 450;
+pub fn pad(x: f32) Rect {
+    return if (x < padThreshold) cancelRight else cancelLeft;
+}

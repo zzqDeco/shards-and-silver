@@ -1,3 +1,4 @@
+const ui = @import("ui.zig");
 // Input is in logical pixels of the last presented frame. The view may move
 // through the entire shot; only the projected contact at pointer-down is used.
 const d = @import("draw.zig");
@@ -7,12 +8,13 @@ const s = d.s;
 
 const clickSlop = 6;
 pub const returnRadius = 18;
-pub const cancelWidth: f32 = 200;
-pub const cancelHeight: f32 = 88;
+pub const cancelWidth = ui.cancelLeft.w;
+pub const cancelHeight = ui.cancelLeft.h;
 
 // The pad stays opposite the original press, beyond the longest normal pull.
 fn pad(start_x: f32) d.Point {
-    return .{ .x = if (start_x < 450) 1125 else 155, .y = 542 };
+    const target = ui.pad(start_x);
+    return .{ .x = target.x, .y = target.y };
 }
 
 pub fn cancelZone(g: *const r.Game) d.Point {
@@ -76,7 +78,7 @@ pub fn view(g: *r.Game, in: d.Input) bool {
         cancel(g);
         return true;
     }
-    const button = in.pressed != 0 and r.inside(in, 1070, 54, 60, 56);
+    const button = in.pressed != 0 and ui.view.hot(in);
     if (in.keys & 32 != 0 or button) {
         g.controls.top = !g.controls.top;
         // A keyboard camera toggle may share a frame with the mouse release.
@@ -90,7 +92,7 @@ pub fn view(g: *r.Game, in: d.Input) bool {
 fn contact(g: *const r.Game, ray: V) ?V {
     const pawn = g.bodies[g.player];
     const axis = d.rigid(pawn.pose).y;
-    const eye = d.eye - pawn.pos();
+    const eye = d.scene.eye - pawn.pos();
     const height = d.dot(eye, axis);
     const slope = d.dot(ray, axis);
     const half = pawn.dim[1] * 0.5;
@@ -131,8 +133,8 @@ fn press(g: *r.Game, p: d.Point) void {
     c.orbit = false;
     // Horizontal-plane differential of the perspective projection, omitting
     // its common scale. The aim projects exactly opposite to the pull.
-    c.right = ray * s(d.right[1]) - d.right * s(ray[1]);
-    c.forward = ray * s(d.up[1]) - d.up * s(ray[1]);
+    c.right = ray * s(d.scene.right[1]) - d.scene.right * s(ray[1]);
+    c.forward = ray * s(d.scene.up[1]) - d.scene.up * s(ray[1]);
     if (c.precision) {
         // Picking another spot on the same crest keeps the dialled-in shot.
         c.selectedPower = g.power;

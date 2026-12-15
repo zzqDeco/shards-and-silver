@@ -7,12 +7,12 @@ extern fn sound_room(openness: f32) void;
 
 export fn game_update(input: *const d.Input, frame: *d.Frame) void {
     // Pick against the image on screen before advancing the camera.
-    d.out = frame;
+    d.scene.out = frame;
     net.update(&game, input.*);
     sound_room(if (game.phase == .opening) d.ease((game.time - 1.22) / 1.16) else 1);
     effects.step(&game, input.dt);
     @import("camera.zig").update(&game, frame, input.dt);
-    @import("world.zig").draw(&game);
+    @import("world.zig").draw(&game, input.dt);
     @import("hud.zig").draw(&game, input.*);
     effects.overlay(&game, input.*);
 }

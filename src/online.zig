@@ -1,3 +1,4 @@
+const ui = @import("ui.zig");
 // Protocol 8. Each client animates its own walk and setup. Only the host
 // advances physics. Seat zero is the host; each TCP stream owns one seat.
 const d = @import("draw.zig");
@@ -17,27 +18,29 @@ extern fn body_spin(id: c_int) f32;
 extern fn printf([*:0]const u8, ...) c_int;
 
 pub const Mode = enum(u8) { solo = 0, entering = 2, joining = 3, host = 4, guest = 5, failed = 6 };
-pub var mode: Mode = .solo;
-pub var digits: [9]u8 = @splat(' ');
-pub var errorHint: []const u8 = "";
-pub var connected: usize = 0;
-pub var ready: usize = 0;
-pub var canStartDuo = false;
-pub var live = false;
+pub const State = struct {
+    mode: Mode = .solo,
+    digits: [9]u8 = @splat(' '),
+    errorHint: []const u8 = "",
+    connected: usize = 0,
+    ready: usize = 0,
+    canStartDuo: bool = false,
+    live: bool = false,
 
-var length: usize = 0;
-var pending: ?Move = null;
-var launchSpin: f32 = 0;
-// Each bit is one seat. Repeated ready messages cannot add extra people.
-var links: u32 = 0;
-var waiting: u32 = 0;
-var seated: u32 = 0;
-var locked = false;
-var lastAction: ?Move = null;
-var heartbeat: f32 = 0;
-var nextPose: f32 = 0;
-var sentPhase: r.State = .opening;
-var sentLinks: u32 = 0;
+    length: usize = 0,
+    pending: ?Move = null,
+    launchSpin: f32 = 0,
+    // Each bit is one seat. Repeated ready messages cannot add extra people.
+    links: u32 = 0,
+    waiting: u32 = 0,
+    seated: u32 = 0,
+    locked: bool = false,
+    lastAction: ?Move = null,
+    heartbeat: f32 = 0,
+    nextPose: f32 = 0,
+    sentPhase: r.State = .opening,
+    sentLinks: u32 = 0,
+};
 const disconnected = "连接中断，对局已结束";
 const rejected = "连接失败，请检查桌号、版本和局域网";
 
@@ -51,26 +54,14 @@ fn departure(g: *const r.Game, seat: u32) []const u8 {
     };
 }
 
-fn room() void {
-    connected = @popCount(links);
-    ready = @popCount(waiting);
-    canStartDuo = !locked and links == 3 and waiting == 3;
+fn room(g: *r.Game) void {
+    g.net.connected = @popCount(g.net.links);
+    g.net.ready = @popCount(g.net.waiting);
+    g.net.canStartDuo = !g.net.locked and g.net.links == 3 and g.net.waiting == 3;
 }
 fn leave(g: *r.Game, hint: []const u8) void {
-    if (mode == .host) net_drain() else net_close();
-    pending = null;
-    launchSpin = 0;
-    links = 0;
-    waiting = 0;
-    seated = 0;
-    locked = false;
-    live = false;
-    lastAction = null;
-    nextPose = 0;
-    sentLinks = 0;
-    room();
-    errorHint = hint;
-    mode = if (hint.len == 0) .solo else .failed;
+    if (g.net.mode == .host) net_drain() else net_close();
+    g.net = .{ .errorHint = hint, .mode = if (hint.len == 0) .solo else .failed };
     if (g.phase != .returning) g.enter(if (g.phase == .choose) .welcome else .returning);
 }
 
@@ -190,16 +181,16 @@ fn share(g: *const r.Game, departing: ?u32) void {
     var p: Snapshot = undefined;
     @memset(@as([*]u8, @ptrCast(&p))[0..@sizeOf(Snapshot)], 0);
     p.players = @intCast(g.players);
-    p.connected_mask = links;
-    p.ready_mask = waiting;
+    p.connected_mask = g.net.links;
+    p.ready_mask = g.net.waiting;
     p.gesture = .capture(g, false);
     if (departing) |seat| {
         p.gesture.phase = @backingInt(r.State.returning);
         p.player = seat;
-    } else if (locked and !live) {
+    } else if (g.net.locked and !g.net.live) {
         // Keep showing setup to slower peers even after the host reaches aim.
         if (g.phase == .aim) p.gesture.phase = @backingInt(r.State.setting);
-    } else if (live) {
+    } else if (g.net.live) {
         p.player = @intCast(g.player);
         p.placed = g.placed;
         p.time = g.time;
@@ -208,7 +199,7 @@ fn share(g: *const r.Game, departing: ?u32) void {
         p.lost = @intCast(g.lost);
         p.velocity = g.shotVelocity;
         p.focus = g.focus;
-        p.spin = launchSpin;
+        p.spin = g.net.launchSpin;
         p.count = @intCast(g.contactCount);
         @memcpy(p.contacts[0..g.contactCount], g.contacts[0..g.contactCount]);
         for (0..3) |i| {
@@ -218,14 +209,14 @@ fn share(g: *const r.Game, departing: ?u32) void {
         p.awards = g.awarded;
     }
     // All entrances and rematches end at the host’s actual poses.
-    if (locked) {
+    if (g.net.locked) {
         for (g.bodies, 0..) |b, i| {
             p.poses[i] = b.pose;
             if (b.alive) p.alive |= @as(u32, 1) << @intCast(i);
         }
     }
     for (0..2) |i| {
-        if (links & (@as(u32, 2) << @intCast(i)) == 0) continue;
+        if (g.net.links & (@as(u32, 2) << @intCast(i)) == 0) continue;
         p.gesture.role = @intCast(i + 2);
         net_write(@intCast(i), &p, @sizeOf(Snapshot), @intFromBool(departing != null));
     }
@@ -240,7 +231,7 @@ fn sync(g: *r.Game, p: *const Snapshot, state: r.State) void {
     const changed = g.phase != state or g.totalShots != m.serial;
     if (changed) {
         g.enter(state);
-        pending = null;
+        g.net.pending = null;
         if (state == .rolling) {
             r.sound(1, 0.44 + @sqrt(d.dot(p.velocity, p.velocity)) * 0.041);
             if (r.tracing() and p.player == g.localPlayer()) _ = printf("LAN guest confirmed serial=%d strike=%.4f,%.4f spin=%.4f role=%d\n", m.serial - 1, @as(f64, m.ox), @as(f64, m.oz), @as(f64, p.spin), @as(c_int, g.role));
@@ -306,20 +297,20 @@ fn sync(g: *r.Game, p: *const Snapshot, state: r.State) void {
 fn localInput(g: *r.Game, in: d.Input) void {
     g.clock += in.dt;
     if (r.toolbar(g, in) or controls.view(g, in)) return;
-    if (in.keys & 1 != 0 or (in.pressed != 0 and (r.inside(in, 76, 54, 100, 55) or
-        (g.phase == .finish and r.inside(in, 640, 595, 260, 60)))))
+    if (in.keys & 1 != 0 or (in.pressed != 0 and (ui.back.hot(in) or
+        (g.phase == .finish and ui.leave.hot(in)))))
     {
         g.enter(.returning);
         r.sound(0, 0.55);
         return;
     }
-    if (live and pending == null and g.phase == .aim and g.player == g.localPlayer() and controls.update(g, in)) {
-        pending = .capture(g, true);
+    if (g.net.live and g.net.pending == null and g.phase == .aim and g.player == g.localPlayer() and controls.update(g, in)) {
+        g.net.pending = .capture(g, true);
     }
 }
 fn guest(g: *r.Game, in: d.Input) void {
     const status = net_status(0);
-    if (status < 0) return leave(g, if (mode == .joining) rejected else if (g.phase == .finish) "" else disconnected);
+    if (status < 0) return leave(g, if (g.net.mode == .joining) rejected else if (g.phase == .finish) "" else disconnected);
     if (status == 0) return;
     g.contactCount = 0;
     var p: Snapshot = undefined;
@@ -331,17 +322,17 @@ fn guest(g: *r.Game, in: d.Input) void {
         if (!p.valid()) return leave(g, "酒桌数据不一致，已离桌");
         const role = p.gesture.role;
         const state: r.State = @fromBackingInt(@intCast(p.gesture.phase));
-        links = p.connected_mask;
-        waiting = p.ready_mask;
-        if (mode == .joining) {
+        g.net.links = p.connected_mask;
+        g.net.waiting = p.ready_mask;
+        if (g.net.mode == .joining) {
             if (state != .walk and state != .wait) return leave(g, rejected);
-            mode = .guest;
+            g.net.mode = .guest;
             g.role = @intCast(role);
             g.reset(p.gesture.table);
             r.sound(5, 0.5);
             if (r.tracing()) _ = printf("LAN table=%u bodies=%u role=%d\n", p.gesture.table, @as(u32, @intCast(g.n)), role);
         } else if (role != g.role) {
-            if (locked or g.role != 3 or role != 2) return leave(g, rejected);
+            if (g.net.locked or g.role != 3 or role != 2) return leave(g, rejected);
             // Same chair in the room. Keep the walk and handoff on their
             // current frame while rotating the board to the new seat.
             g.role = 2;
@@ -351,31 +342,31 @@ fn guest(g: *r.Game, in: d.Input) void {
             }
             if (r.tracing()) _ = printf("LAN reseated role=2 placed=%u\n", g.placed);
         }
-        if (locked and p.players != g.players) return leave(g, rejected);
+        if (g.net.locked and p.players != g.players) return leave(g, rejected);
         if (p.gesture.table != g.table) {
             // A replay switches layout. The same setup announcement repeats
             // until each peer finishes its animation, but restart runs once.
-            if (!live or state != .setting) return leave(g, rejected);
-            live = false;
-            pending = null;
+            if (!g.net.live or state != .setting) return leave(g, rejected);
+            g.net.live = false;
+            g.net.pending = null;
             g.restart();
             p.place(g);
         }
         if (state == .walk or state == .wait) {
-            if (locked) return leave(g, rejected);
+            if (g.net.locked) return leave(g, rejected);
             continue;
         }
         if (state == .arrive or state == .setting) {
-            if (!locked) {
+            if (!g.net.locked) {
                 if (g.phase != .wait) return leave(g, rejected);
-                locked = true;
+                g.net.locked = true;
                 g.beginMatch(p.players);
                 p.place(g);
             }
             continue;
         }
-        if (!locked) return leave(g, rejected);
-        if (r.tracing() and !live) {
+        if (!g.net.locked) return leave(g, rejected);
+        if (r.tracing() and !g.net.live) {
             var gap: f32 = 0;
             for (g.bodies, p.poses) |b, pose| {
                 const delta = b.pos() - pose.pos();
@@ -383,27 +374,27 @@ fn guest(g: *r.Game, in: d.Input) void {
             }
             _ = printf("LAN opening positionError=%.6f\n", @as(f64, @sqrt(gap)));
         }
-        live = true;
+        g.net.live = true;
         sync(g, &p, state);
         // Show the launch itself before draining subsequent motion.
         if (state == .rolling and p.time == 0) break;
     }
-    if (mode == .joining) return;
-    room();
+    if (g.net.mode == .joining) return;
+    room(g);
     switch (g.phase) {
         .walk, .wait, .arrive, .setting => r.update(g, in),
         else => localInput(g, in),
     }
     if (g.phase == .returning) return leave(g, "");
     // The same release is retried until the authoritative serial advances.
-    const action = pending orelse Move.capture(g, false);
-    heartbeat -= in.dt;
+    const action = g.net.pending orelse Move.capture(g, false);
+    g.net.heartbeat -= in.dt;
     // Pointer changes and releases are immediate. An idle client only
     // acknowledges its seat once a second; repeat a paused shot until ack.
-    if (lastAction == null or !@import("std").meta.eql(lastAction.?, action) or heartbeat <= 0) {
+    if (g.net.lastAction == null or !@import("std").meta.eql(g.net.lastAction.?, action) or g.net.heartbeat <= 0) {
         net_write(0, &action, @sizeOf(Move), 0);
-        lastAction = action;
-        heartbeat = if (action.release == 1) 0.12 else 1;
+        g.net.lastAction = action;
+        g.net.heartbeat = if (action.release == 1) 0.12 else 1;
     }
 }
 
@@ -413,7 +404,7 @@ fn receive(g: *r.Game, slot: c_int, bit: u32) bool {
     const role = net_status(slot);
     if (role < 0) return false;
     if (role == 0) return true;
-    links |= bit;
+    g.net.links |= bit;
     var m: Move = undefined;
     while (true) {
         const got = net_read(slot, &m, @sizeOf(Move));
@@ -421,13 +412,13 @@ fn receive(g: *r.Game, slot: c_int, bit: u32) bool {
         if (got == 0) break;
         if (!m.valid()) return false;
         if (m.role != role or m.table != g.table) continue;
-        if (!locked) {
-            if (m.phase == @backingInt(r.State.wait)) waiting |= bit;
+        if (!g.net.locked) {
+            if (m.phase == @backingInt(r.State.wait)) g.net.waiting |= bit;
             continue;
         }
         if (m.phase != @backingInt(r.State.aim)) continue;
-        if (!live) {
-            seated |= bit;
+        if (!g.net.live) {
+            g.net.seated |= bit;
             continue;
         }
         if (g.phase != .aim or g.player != role - 1 or m.serial != g.totalShots or m.round != g.round) continue;
@@ -436,89 +427,89 @@ fn receive(g: *r.Game, slot: c_int, bit: u32) bool {
         m.apply(g);
         if (m.release == 1) {
             g.fire(g.aim * d.s(r.launchSpeed(g.power)));
-            launchSpin = body_spin(g.bodies[g.player].id);
-            if (r.tracing()) _ = printf("LAN guest shot accepted serial=%d strike=%.4f,%.4f spin=%.4f role=%d\n", m.serial, @as(f64, m.ox), @as(f64, m.oz), @as(f64, launchSpin), role);
+            g.net.launchSpin = body_spin(g.bodies[g.player].id);
+            if (r.tracing()) _ = printf("LAN guest shot accepted serial=%d strike=%.4f,%.4f spin=%.4f role=%d\n", m.serial, @as(f64, m.ox), @as(f64, m.oz), @as(f64, g.net.launchSpin), role);
         }
     }
     return true;
 }
 fn host(g: *r.Game, in: d.Input) void {
-    const startDuo = canStartDuo and !g.help and in.pressed != 0 and r.inside(in, 640, 594, 280, 64);
-    if (g.phase == .aim and !live) localInput(g, in) else r.update(g, in);
+    const startDuo = g.net.canStartDuo and !g.help and in.pressed != 0 and ui.duo.hot(in);
+    if (g.phase == .aim and !g.net.live) localInput(g, in) else r.update(g, in);
     if (g.phase == .returning) {
         share(g, 0);
         return leave(g, "");
     }
-    if (live and g.phase == .setting) {
-        live = false;
-        seated = 0;
-        launchSpin = 0;
+    if (g.net.live and g.phase == .setting) {
+        g.net.live = false;
+        g.net.seated = 0;
+        g.net.launchSpin = 0;
     }
-    if (!locked and net_accept() < 0) return leave(g, "无法接待好友，请重新开桌");
+    if (!g.net.locked and net_accept() < 0) return leave(g, "无法接待好友，请重新开桌");
     for (0..2) |i| {
         const bit = @as(u32, 2) << @intCast(i);
         if (!receive(g, @intCast(i), bit)) {
-            if (locked) {
+            if (g.net.locked) {
                 const seat: u32 = @intCast(i + 1);
                 share(g, seat);
                 return leave(g, departure(g, seat));
             }
             net_drop(@intCast(i));
-            links &= ~bit;
-            waiting &= ~bit;
+            g.net.links &= ~bit;
+            g.net.waiting &= ~bit;
         }
     }
-    if (!locked) {
-        if (links == 5 and net_promote() != 0) {
-            links = 3;
-            waiting &= 1; // wait for the guest to confirm the new seat
+    if (!g.net.locked) {
+        if (g.net.links == 5 and net_promote() != 0) {
+            g.net.links = 3;
+            g.net.waiting &= 1; // wait for the guest to confirm the new seat
         }
-        if (g.phase == .wait) waiting |= 1;
-        room();
-        if ((waiting == 7 or (startDuo and canStartDuo)) and net_lock() != 0) {
-            locked = true;
-            g.beginMatch(ready);
-            canStartDuo = false;
+        if (g.phase == .wait) g.net.waiting |= 1;
+        room(g);
+        if ((g.net.waiting == 7 or (startDuo and g.net.canStartDuo)) and net_lock() != 0) {
+            g.net.locked = true;
+            g.beginMatch(g.net.ready);
+            g.net.canStartDuo = false;
             if (r.tracing()) _ = printf("LAN begin players=%d table=%d\n", @as(c_int, @intCast(g.players)), @as(c_int, @intCast(g.table)));
         }
     }
-    if (!live and g.phase == .aim and (seated | 1) == links) {
-        live = true;
-        if (r.tracing()) _ = printf("LAN all seated mask=%d placed=%d\n", links, g.placed);
+    if (!g.net.live and g.phase == .aim and (g.net.seated | 1) == g.net.links) {
+        g.net.live = true;
+        if (r.tracing()) _ = printf("LAN all seated mask=%d placed=%d\n", g.net.links, g.placed);
     }
     // Broadcast motion at 30 Hz. Never defer a phase change, contact,
     // handoff, launch or disconnect behind an ordinary pose.
-    nextPose -= in.dt;
-    if (links != 1 and (nextPose <= 0 or g.phase != sentPhase or links != sentLinks or g.contactCount != 0 or g.time == 0)) {
+    g.net.nextPose -= in.dt;
+    if (g.net.links != 1 and (g.net.nextPose <= 0 or g.phase != g.net.sentPhase or g.net.links != g.net.sentLinks or g.contactCount != 0 or g.time == 0)) {
         share(g, null);
-        sentPhase = g.phase;
-        sentLinks = links;
-        nextPose = 1.0 / 30.0;
+        g.net.sentPhase = g.phase;
+        g.net.sentLinks = g.net.links;
+        g.net.nextPose = 1.0 / 30.0;
     }
 }
 
 pub fn digit(x: f32, y: f32) ?u8 {
-    for (0..12) |i| if (@abs(x - (476 + 164 * d.fl(i % 3))) < 74 and @abs(y - (320 + 74 * d.fl(i / 3))) < 33) return @intCast(i);
+    for (0..12) |i| if (ui.key(i).contains(x, y)) return @intCast(i);
     return null;
 }
 fn open(g: *r.Game) void {
-    errorHint = "";
+    g.net = .{};
     if (g.joining) {
-        mode = .entering;
-        length = 0;
-        @memset(&digits, ' ');
+        g.net.mode = .entering;
+        g.net.length = 0;
+        @memset(&g.net.digits, ' ');
         return;
     }
     const code = net_open(1, 0);
     if (code < 0) return leave(g, "开桌失败，请检查局域网或已有酒桌");
     var n: u32 = @intCast(code);
     for (0..9) |i| {
-        digits[8 - i] = @intCast(n % 10 + 48);
+        g.net.digits[8 - i] = @intCast(n % 10 + 48);
         n /= 10;
     }
-    mode = .host;
-    links = 1;
-    room();
+    g.net.mode = .host;
+    g.net.links = 1;
+    room(g);
     g.role = 1;
     g.reset(g.nextTable);
     if (r.tracing()) _ = printf("LAN table=%u bodies=%u role=1\n", @as(u32, @intCast(g.table)), @as(u32, @intCast(g.n)));
@@ -527,19 +518,19 @@ fn enterCode(g: *r.Game, in: d.Input) void {
     if (in.pressed == 0) return;
     const i = digit(in.pressX, in.pressY) orelse return;
     if (i == 9) {
-        if (length > 0) {
-            length -= 1;
-            digits[length] = ' ';
+        if (g.net.length > 0) {
+            g.net.length -= 1;
+            g.net.digits[g.net.length] = ' ';
         }
     } else if (i == 11) {
-        if (length != digits.len) return;
+        if (g.net.length != g.net.digits.len) return;
         var code: u32 = 0;
-        for (digits) |ch| code = code * 10 + ch - 48;
+        for (g.net.digits) |ch| code = code * 10 + ch - 48;
         if (net_open(0, code) < 0) return leave(g, rejected);
-        mode = .joining;
-    } else if (length < digits.len) {
-        digits[length] = if (i == 10) '0' else 49 + i;
-        length += 1;
+        g.net.mode = .joining;
+    } else if (g.net.length < g.net.digits.len) {
+        g.net.digits[g.net.length] = if (i == 10) '0' else 49 + i;
+        g.net.length += 1;
     }
 }
 pub fn update(g: *r.Game, in: d.Input) void {
@@ -554,8 +545,8 @@ pub fn update(g: *r.Game, in: d.Input) void {
     }
     if (g.phase == .choose) {
         g.clock += in.dt;
-        if (in.keys & 1 != 0 or (in.pressed != 0 and r.inside(in, 76, 54, 100, 55))) return leave(g, "");
-        if (mode == .entering) return enterCode(g, in);
+        if (in.keys & 1 != 0 or (in.pressed != 0 and ui.back.hot(in))) return leave(g, "");
+        if (g.net.mode == .entering) return enterCode(g, in);
     }
-    if (mode == .host) host(g, in) else guest(g, in);
+    if (g.net.mode == .host) host(g, in) else guest(g, in);
 }

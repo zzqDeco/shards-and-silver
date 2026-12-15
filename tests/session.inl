@@ -27,6 +27,7 @@ void push(float x,float y,int state){
     if(SDL_PushEvent(&e)<0)throw std::runtime_error(SDL_GetError());
 }
 void click(float x,float y){push(x,y,1);push(x,y,2);}
+void click(ui::Point p){click(p.x,p.y);}
 void key(SDL_Keycode code){
     SDL_Event e{};
     e.type=SDL_KEYDOWN;
@@ -95,7 +96,11 @@ struct Session {
         else {
             float a,b;
             if(!(file>>a>>b))throw std::runtime_error("Expected screen coordinates");
-            if(action=="click")click(a,b);
+            if(action=="digit"){
+                if(!(a>=0 && a<12))throw std::runtime_error("Expected keypad index");
+                click(ui::keys[int(a)]);
+            }
+            else if(action=="click")click(a,b);
             else if(action=="down")push(a,b,1);
             else if(action=="move")push(a,b,0);
             else if(action=="up")push(a,b,2);
@@ -109,13 +114,13 @@ struct Session {
     void aim(const ObservedFrame &f){
         ++aimAge;
         if(restarted)return;
-        auto pad=[&]{return x<450?1125:155;};
+        const auto pad=x<ui::padThreshold?ui::cancelRight:ui::cancelLeft;
         if(first){
             if(aimAge==at(1.9f)){x=f.pawnX;y=f.pawnY;push(x,y,1);}
             if(aimAge==at(2.1f))push(x-36,y+81,0);
             if(aimAge==at(2.65f)){
                 if(f.power==0)throw std::runtime_error("Did not acquire crest");
-                push(pad(),542,0);
+                push(pad.x,pad.y,0);
             }
             if(aimAge==at(3.05f))push(x-36,y+81,0);
             if(aimAge==at(3.24f))push(x-36,y+81,2);
@@ -174,35 +179,35 @@ struct Session {
                     printf("Journey complete frames=%d restarted=%d\n",frames,restarted);
                     return true;
                 }
-            }else if(host&&second&&age==at(.54f))click(155,530);
-            else if(age==at(1.2f))click(host?196:442,614);
+            }else if(host&&second&&age==at(.54f))click(ui::layout);
+            else if(age==at(1.2f))click(host?ui::host:ui::join);
             break;
         case Code:
             if(!host && f.capture==2 && age>3 && keypad<10){
                 const int keys[]={10,10,0,0,1,2,3,4,5,11};
                 int i=keys[keypad++];
-                click(476+(i%3)*164,320+(i/3)*74);
+                click(ui::keys[i]);
             }
             break;
         case Wait:
-            if(host&&duo&&f.duo)click(640,594);
+            if(host&&duo&&f.duo)click(ui::duo);
             if(!film)SDL_Delay(20);
             break;
         case Setting:
-            if(age==at(.65f))click(640,541);
+            if(age==at(.65f))click(ui::next);
             if(age==at(.92f))key(SDLK_v);
             break;
         case Aim:
             if(restarted){
                 if(!f.live)age=0;
-                if(exitGuest && f.local==1 && age==at(1.4f))click(76,54);
-                if(!exitGuest && host && age==at(1.6f))click(76,54);
+                if(exitGuest && f.local==1 && age==at(1.4f))click(ui::back);
+                if(!exitGuest && host && age==at(1.6f))click(ui::back);
             }else if(f.canShoot)aim(f);
             break;
-        case Round: if(host&&age==at(2.35f))click(640,541);break;
+        case Round: if(host&&age==at(2.35f))click(ui::next);break;
         case Final:
             left=true;
-            if(host&&age==at(2.f))click(640,rematch?520:595);
+            if(host&&age==at(2.f))click(rematch?ui::rematch:ui::leave);
             break;
         case Return:
             if(!left)throw std::runtime_error("Left before settlement");

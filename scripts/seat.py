@@ -24,7 +24,7 @@ def commands(action, values):
             raise ValueError("请在桌号输入页使用 keypad 加九位数字")
         keys = [10 if digit == "0" else int(digit) - 1 for digit in values[0]]
         keys.append(11)  # Join
-        return [f"click {476 + k % 3 * 164} {320 + k // 3 * 74}" for k in keys]
+        return [f"digit {k} 0" for k in keys]
     if values:
         raise ValueError(f"{action} 不接受额外参数")
     return ["view" if action == "start" else action]

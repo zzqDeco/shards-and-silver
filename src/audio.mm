@@ -10,16 +10,10 @@
 namespace {
 struct Voice {float freq, amp, decay, noise, bend, delay, t;};
 struct Event {int id; float amp;};
-Event events[64];
-std::atomic_uint writer{0}, reader{0};
-std::atomic_bool muted{false};
-std::atomic<float> sampleRate{48000}, openness{0};
-Voice notes[32];
-unsigned nextVoice=0;
-uint32_t rng=70013;
 constexpr float tau=6.2831853f;
 
 float random01() {
+    static uint32_t rng=70013;
     rng=rng*1664525u+1013904223u;
     return float(rng>>8)/16777216.f;
 }
@@ -108,7 +102,7 @@ struct Room {
         pressure+=(conversation-pressure)*dt*410;
         return (1-open)*night+(.06f+.94f*open)*(conversation-pressure)+open*hearth;
     }
-} room;
+};
 
 // A heavy hinge sticks and releases in uneven grains. A chair leg produces
 // a shorter, rougher scrape with a separate thud as the weight settles.
@@ -132,10 +126,21 @@ struct Friction {
         }
         return gain*arc*(wood.tick(drive)+.36f*hinge.tick(drive));
     }
-} friction;
+};
+struct Mixer {
+    Room room;
+    Friction friction;
+    Event events[64];
+    std::atomic_uint writer{0}, reader{0};
+    std::atomic_bool muted{false};
+    std::atomic<float> sampleRate{48000}, openness{0};
+    Voice notes[32];
+    unsigned nextVoice=0;
+} mixer;
+
 
 void note(float hz,float gain,float decay,float noise,float slide=0,float delay=0) {
-    notes[nextVoice++%32]={hz,gain,decay,noise,slide,delay,0};
+    mixer.notes[mixer.nextVoice++%32]={hz,gain,decay,noise,slide,delay,0};
 }
 void trigger(Event e){
     const float a=e.amp*.102f;
@@ -177,13 +182,13 @@ void trigger(Event e){
             note(186,a*.75,28,.43,-411); note(987,a*.43,23,.17,37,.034);
             note(370,a*.49,29,.39,-267,.103); break;
         case 13:
-            friction={0,0,a*.43f,false};
+            mixer.friction={0,0,a*.43f,false};
             note(121,a*.29,16,.18,-60); break;
         case 14: // oak against the doorstop
             note(86,a,11,.11,-53); note(181,a*.76,17,.23,-188);
             note(280,a*.28,24,.37,-142,.065); break;
         case 15:
-            friction={0,0,a*.34f,true};
+            mixer.friction={0,0,a*.34f,true};
             note(125,a*.28,20,.3,-98); note(93,a*.77,14,.13,-71,.519);
             note(183,a*.46,19,.22,-22,.568); note(311,a*.19,33,.45,11,.69); break;
         case 16: { // leather heel, then toe
@@ -194,14 +199,14 @@ void trigger(Event e){
     }
 }
 void mix(float *out,int frames,int channels){
-    auto r=reader.load();
-    while(r!=writer.load()){trigger(events[r]);r=(r+1)%64;}
-    reader.store(r);
-    const bool silent=muted.load();
-    const float dt=1/sampleRate.load(), door=openness.load();
+    auto r=mixer.reader.load();
+    while(r!=mixer.writer.load()){trigger(mixer.events[r]);r=(r+1)%64;}
+    mixer.reader.store(r);
+    const bool silent=mixer.muted.load();
+    const float dt=1/mixer.sampleRate.load(), door=mixer.openness.load();
     for(int i=0;i<frames;i++){
-        float sum=room.tick(door,dt)+friction.tick(dt);
-        for(auto &n:notes){
+        float sum=mixer.room.tick(door,dt)+mixer.friction.tick(dt);
+        for(auto &n:mixer.notes){
             if(n.amp<.00008f)continue;
             if(n.delay>0){n.delay-=dt;continue;}
             const float tone=sinf(tau*(n.freq+n.bend*n.t*.5f)*n.t);
@@ -212,12 +217,12 @@ void mix(float *out,int frames,int channels){
     }
 }
 }
-extern "C" void sound_room(float amount){openness=amount;}
-void sound_mute(int m){muted=m!=0;}
+extern "C" void sound_room(float amount){mixer.openness=amount;}
+void sound_mute(int m){mixer.muted=m!=0;}
 void sound(int id,float amp){
-    unsigned i=writer.load();
-    if((i+1)%64==reader.load())return;
-    events[i]={id,amp};writer.store((i+1)%64);
+    unsigned i=mixer.writer.load();
+    if((i+1)%64==mixer.reader.load())return;
+    mixer.events[i]={id,amp};mixer.writer.store((i+1)%64);
 }
 void sound_init(){
     saudio_desc desc{};desc.sample_rate=48000;desc.buffer_frames=512;desc.num_channels=1;
@@ -227,7 +232,7 @@ void sound_init(){
         fprintf(stderr,"Shards audio: sokol_audio could not open an output device.\n");
         return;
     }
-    sampleRate=float(saudio_sample_rate());
+    mixer.sampleRate=float(saudio_sample_rate());
     printf("sokol_audio valid=1 sample_rate=%d\n",saudio_sample_rate());
 }
 void sound_close(){saudio_shutdown();}

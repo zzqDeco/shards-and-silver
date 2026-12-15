@@ -1,3 +1,4 @@
+const ui = @import("ui.zig");
 const r = @import("rules.zig");
 const d = @import("draw.zig");
 const camera = @import("camera.zig");
@@ -36,12 +37,15 @@ fn release(held: d.Input) d.Input {
     up.released = 1;
     return up;
 }
+fn click(area: ui.Rect) d.Input {
+    return tap(area.x, area.y);
+}
 fn tap(x: f32, y: f32) d.Input {
     return drag(.{ .x = x, .y = y }, 0, 0);
 }
 fn step(g: *r.Game, in: d.Input) void {
     r.update(g, in);
-    camera.update(g, d.out, in.dt);
+    camera.update(g, d.scene.out, in.dt);
 }
 fn rest(g: *r.Game, ticks: usize) void {
     for (0..ticks) |_| step(g, idle);
@@ -74,8 +78,8 @@ fn bit(b: r.Body) u64 {
 // The hall camera is in world units. At the table it works in the same
 // unscaled coordinates as pointer picking and physics.
 fn checkView(eye: d.V, forward: d.V) !void {
-    const delta = eye - d.eye;
-    if (d.dot(delta, delta) > 0.01 or d.dot(forward, d.front) < 0.99) return error.SceneCameraCut;
+    const delta = eye - d.scene.eye;
+    if (d.dot(delta, delta) > 0.01 or d.dot(forward, d.scene.front) < 0.99) return error.SceneCameraCut;
 }
 
 // Check either side of the transition, allowing one frame for float rounding.
@@ -84,8 +88,8 @@ fn finishPhase(g: *r.Game, from: r.State, seconds: f32, to: r.State) !void {
     const ticks: usize = @intFromFloat(@round((seconds - g.time) / idle.dt));
     rest(g, ticks - 1);
     if (g.phase != from) return error.EarlyTransition;
-    const eye = if (from == .returning) r.stage(g).at(d.eye) else d.eye;
-    const forward = if (from == .returning) d.norm(r.stage(g).dir(d.front)) else d.front;
+    const eye = if (from == .returning) r.stage(g).at(d.scene.eye) else d.scene.eye;
+    const forward = if (from == .returning) d.norm(r.stage(g).dir(d.scene.front)) else d.scene.front;
     step(g, idle);
     if (g.phase == from) step(g, idle);
     if (g.phase != to) return error.MissingTransition;
@@ -93,14 +97,14 @@ fn finishPhase(g: *r.Game, from: r.State, seconds: f32, to: r.State) !void {
 }
 
 fn returnToInn(g: *r.Game) !void {
-    const from = d.eye;
-    const facing = d.front;
+    const from = d.scene.eye;
+    const facing = d.scene.front;
     const phase = g.phase;
     const age = g.time;
-    step(g, if (g.phase == .finish) tap(640, 595) else tap(76, 54));
+    step(g, if (g.phase == .finish) click(ui.leave) else click(ui.back));
     if (g.leftFrom != phase or g.leftAt < age or g.leftAt > age + idle.dt) return error.LostDeparture;
-    const jump = from - d.eye;
-    if (d.dot(jump, jump) > 1e-6 or d.dot(facing, d.front) < 0.99999) return error.JumpLeavingTable;
+    const jump = from - d.scene.eye;
+    if (d.dot(jump, jump) > 1e-6 or d.dot(facing, d.scene.front) < 0.99999) return error.JumpLeavingTable;
     if (phase == .walk and age < 0.2 and g.returnDuration() > 1.35) return error.IdleAtCounter;
     try finishPhase(g, .returning, g.returnDuration(), .welcome);
     if (g.role != 0 or g.n != 0 or g.totalShots != 0 or g.joining or g.placed != 0) return error.StaleSeat;
@@ -108,23 +112,23 @@ fn returnToInn(g: *r.Game) !void {
 
 fn testMenu() !void {
     var g = r.Game{};
-    step(&g, tap(196, 614));
-    const outside = d.eye;
+    step(&g, click(ui.host));
+    const outside = d.scene.eye;
     try finishPhase(&g, .opening, r.openSeconds, .welcome);
-    const stool = d.eye;
+    const stool = d.scene.eye;
     if (outside[2] - stool[2] < 6) return error.MissingEntranceWalk;
-    step(&g, tap(1146, 54));
+    step(&g, click(ui.help));
     if (!g.help) return error.MissingHelp;
-    step(&g, tap(196, 614));
+    step(&g, click(ui.host));
     if (g.help or g.phase != .welcome) return error.StartThroughHelp;
-    step(&g, tap(442, 614));
+    step(&g, click(ui.join));
     try finishPhase(&g, .buy, 3.85, .choose);
     if (!g.joining) return error.JoinRoute;
     var back = idle;
     back.keys = 1;
     step(&g, back);
     if (g.phase != .welcome or g.joining) return error.CancelJoin;
-    step(&g, tap(155, 530));
+    step(&g, click(ui.layout));
     if (g.phase != .welcome or g.nextTable != 1) return error.LayoutButton;
     var enter = idle;
     enter.keys = 2;
@@ -132,7 +136,7 @@ fn testMenu() !void {
     if (g.phase != .buy or g.joining or g.nextTable != 1) return error.KeyboardStart;
     step(&g, back);
     if (g.phase != .welcome) return error.CancelBuy;
-    step(&g, tap(196, 614));
+    step(&g, click(ui.host));
     try finishPhase(&g, .buy, 3.85, .choose);
     g.role = 1;
     g.reset(g.nextTable);
@@ -142,7 +146,7 @@ fn testMenu() !void {
     g.reset(0);
     rest(&g, 8);
     try returnToInn(&g);
-    const offset = d.eye - stool;
+    const offset = d.scene.eye - stool;
     if (d.dot(offset, offset) > 0.01) return error.DidNotReturnToBar;
     _ = printf("PASS opening, help, join, layout button, keyboard start, cancel purchase, turn back immediately and mid-walk\n");
 }
@@ -170,7 +174,7 @@ fn landing(g: *r.Game, i: usize, seconds: f32) !void {
 
 fn start(g: *r.Game, role: u8, table: usize, players: usize) !void {
     if (g.phase == .opening) try finishPhase(g, .opening, r.openSeconds, .welcome);
-    step(g, tap(if (role == 1) 196 else 442, 614));
+    step(g, click(if (role == 1) ui.host else ui.join));
     try finishPhase(g, .buy, 3.85, .choose);
     rest(g, 60);
     if (g.phase != .choose or g.joining != (role != 1)) return error.RoomNotRequested;
@@ -178,9 +182,9 @@ fn start(g: *r.Game, role: u8, table: usize, players: usize) !void {
     // Seat assignment and the ready signal normally come from the room.
     g.role = role;
     g.reset(table);
-    const eye = r.boardPoint(g, d.eye);
-    const ahead = r.boardPoint(g, d.eye + d.front);
-    camera.update(g, d.out, idle.dt);
+    const eye = r.boardPoint(g, d.scene.eye);
+    const ahead = r.boardPoint(g, d.scene.eye + d.scene.front);
+    camera.update(g, d.scene.out, idle.dt);
     try checkView(eye, d.norm(ahead - eye));
     const seat = g.localPlayer();
     try landing(g, seat, r.placeTime);
@@ -230,33 +234,33 @@ fn testTracking() !void {
     step(&g, pull);
     pull.pressed = 0;
     for (0..75) |_| step(&g, pull);
-    const low = d.eye;
+    const low = d.scene.eye;
     const point = face(&g, 0);
     step(&g, release(pull));
     const released = face(&g, 0);
     if (g.phase != .rolling or @abs(point.x - released.x) + @abs(point.y - released.y) > 0.01) return error.JumpAtRelease;
     var high: f32 = low[1];
-    var widest = d.focal;
-    var last = d.eye;
-    var lastZoom = d.focal;
+    var widest = d.scene.focal;
+    var last = d.scene.eye;
+    var lastZoom = d.scene.focal;
     var hits: usize = 0;
     for (0..600) |_| {
         if (g.phase != .rolling) break;
         if (!d.visible(g.bodies[0].pos())) return error.LostCrest;
-        high = @max(high, d.eye[1]);
-        widest = @min(widest, d.focal);
+        high = @max(high, d.scene.eye[1]);
+        widest = @min(widest, d.scene.focal);
         hits += g.contactCount;
-        last = d.eye;
-        lastZoom = d.focal;
+        last = d.scene.eye;
+        lastZoom = d.scene.focal;
         step(&g, idle);
     }
     if (hits == 0 or high <= last[1] or high <= low[1] or widest >= lastZoom) return error.NoSpeedTracking;
     if (g.phase != .aim or g.player != 1) return error.MissingHandOff;
     rest(&g, 45);
-    const transit = d.eye[1];
+    const transit = d.scene.eye[1];
     rest(&g, 65);
-    if (transit <= high or transit <= d.eye[1] or !d.visible(g.bodies[1].pos())) return error.MissingCameraTransfer;
-    _ = printf("PASS tracking y=%.2f (aim) %.2f (fast) %.2f (slow) %.2f (transfer) %.2f (opponent), hits=%d\n", @as(f64, low[1]), @as(f64, high), @as(f64, last[1]), @as(f64, transit), @as(f64, d.eye[1]), @as(c_int, @intCast(hits)));
+    if (transit <= high or transit <= d.scene.eye[1] or !d.visible(g.bodies[1].pos())) return error.MissingCameraTransfer;
+    _ = printf("PASS tracking y=%.2f (aim) %.2f (fast) %.2f (slow) %.2f (transfer) %.2f (opponent), hits=%d\n", @as(f64, low[1]), @as(f64, high), @as(f64, last[1]), @as(f64, transit), @as(f64, d.scene.eye[1]), @as(c_int, @intCast(hits)));
 }
 
 fn testReturnToSeat() !void {
@@ -269,23 +273,23 @@ fn testReturnToSeat() !void {
         g.layout();
         g.player = g.localPlayer();
         g.enter(.setting);
-        camera.update(&g, d.out, idle.dt);
+        camera.update(&g, d.scene.out, idle.dt);
         g.enter(.aim);
         const pawn = &g.bodies[g.player];
-        for (0..100) |_| camera.update(&g, d.out, idle.dt);
-        const seat = d.eye;
+        for (0..100) |_| camera.update(&g, d.scene.out, idle.dt);
+        const seat = d.scene.eye;
         for ([_]f32{ -edgeX, 0, edgeX }) |x| for ([_]f32{ -edgeZ, 0, edgeZ }) |z| {
             // Only move the displayed pose. We test the sight line and
             // screen pick after a slide, without advancing the physics.
             pawn.pose.x = x;
             pawn.pose.z = z;
-            for (0..100) |_| camera.update(&g, d.out, idle.dt);
-            const delta = d.eye - seat;
+            for (0..100) |_| camera.update(&g, d.scene.out, idle.dt);
+            const delta = d.scene.eye - seat;
             farthest = @max(farthest, @sqrt(d.dot(delta, delta)));
             const center = pawn.pos() + d.v(0, 0.10, 0);
             const p = d.project(center);
             if (p.x < 70 or p.x > 1210 or p.y < 100 or p.y > 650) return error.CrestNotInReach;
-            const diameter = 2 * (d.project(center + d.right * d.s(r.radius)).x - p.x);
+            const diameter = 2 * (d.project(center + d.scene.right * d.s(r.radius)).x - p.x);
             smallest = @min(smallest, diameter);
             _ = controls.update(&g, press(p));
             if (!g.drag or d.dot(g.strike, g.strike) > 0.0001) return error.CrestMissAfterMove;
@@ -345,10 +349,10 @@ fn testGuests() !void {
         // poses during setup and must not access any Jolt body handles.
         g.enter(.finish);
         rest(&g, 65);
-        const eye = d.eye;
-        const forward = d.front;
+        const eye = d.scene.eye;
+        const forward = d.scene.front;
         g.restart();
-        camera.update(&g, d.out, idle.dt);
+        camera.update(&g, d.scene.out, idle.dt);
         try checkView(eye, forward);
         try setup(&g, role, 0, players);
         try returnToInn(&g);
@@ -459,14 +463,14 @@ fn play(g: *r.Game) !void {
             // Resolve movement as host, then switch to the receiving seat.
             g.role = 1;
             for (0..720) |_| {
-                const eye = d.eye;
+                const eye = d.scene.eye;
                 r.update(g, idle);
                 if (g.phase == .aim) g.role = @intCast((player + 1) % players + 1);
-                camera.update(g, d.out, idle.dt);
+                camera.update(g, d.scene.out, idle.dt);
                 contacts += g.contactCount;
                 try checkSeats(g, players);
-                if (!(@abs(d.dot(d.front, d.front) - 1) < 0.001 and @abs(d.dot(d.right, d.right) - 1) < 0.001)) return error.InvalidCameraBasis;
-                const delta = d.eye - eye;
+                if (!(@abs(d.dot(d.scene.front, d.scene.front) - 1) < 0.001 and @abs(d.dot(d.scene.right, d.scene.right) - 1) < 0.001)) return error.InvalidCameraBasis;
+                const delta = d.scene.eye - eye;
                 maxStep = @max(maxStep, @sqrt(d.dot(delta, delta)));
                 if (g.phase == .settle) break;
                 for (g.scores, scores) |actual, expected| if (actual != expected) return error.PrematureCredit;
@@ -480,14 +484,14 @@ fn play(g: *r.Game) !void {
             if (owner != g.nearest(i)) return error.AwardedToWrongCrest;
             if (owner >= 0) scores[@intCast(owner)] += value;
         }
-        step(g, tap(640, 541));
+        step(g, click(ui.next));
         if (g.phase != .settle) return error.SkippedRoundSummary;
         rest(g, 120);
         for (g.gains, 0..) |gain, i| {
             if (g.scores[i] != scores[i]) return error.RepeatedCredit;
             if (scores[i] - before[i] != gain) return error.DisplayedGainMismatch;
         }
-        step(g, tap(640, 541));
+        step(g, click(ui.next));
         if (round < 2) g.role = @intCast((round + 1) % players + 1);
     }
     if (g.phase != .finish or g.totalShots != 9 * players or handovers != 9 * players - 3 or contacts == 0) return error.IncompleteMatch;
@@ -500,12 +504,12 @@ fn testMatch(players: usize) !void {
     for ([_]usize{ 1, 0 }) |next| {
         try play(&g);
         const seated = g.placed;
-        const eye = d.eye;
-        const forward = d.front;
-        const right = d.right;
-        step(&g, tap(640, 520));
+        const eye = d.scene.eye;
+        const forward = d.scene.front;
+        const right = d.scene.right;
+        step(&g, click(ui.rematch));
         try checkView(eye, forward);
-        if (d.dot(right, d.right) < 0.9999) return error.SpinOnRematch;
+        if (d.dot(right, d.scene.right) < 0.9999) return error.SpinOnRematch;
         if (g.placed != seated) return error.ReplayLostSeats;
         try setup(&g, 1, next, players);
     }
@@ -519,12 +523,36 @@ fn expectCancelled(g: *const r.Game) !void {
     if (g.power != 0 or d.dot(g.strike, g.strike) != 0 or d.dot(g.aim, g.aim) != 0) return error.CancelKeptShot;
 }
 
+fn testGuestClock() !void {
+    var g = seatedGame(3);
+    g.role = 2;
+    g.player = 1;
+    g.drag = true;
+    var separate = g;
+    for ([_]f32{ 0, 237.2, 2.5, 99.8, 0 }, 1..) |clock, frame| {
+        g.clock = clock;
+        camera.update(&g, d.scene.out, 0.012);
+        const expected = d.fl(frame) * 0.05;
+        if (@abs(g.camera.gesture.reach - expected) > 1e-5) return error.ClockDiscontinuity;
+    }
+    if (separate.camera.gesture.reach != 0) return error.SharedGesture;
+    g.controls.cancelled = true;
+    g.clock = 600;
+    camera.update(&g, d.scene.out, 0.012);
+    if (@abs(g.camera.gesture.reach - 0.20) > 1e-5) return error.CancelClockJump;
+    separate.enter(.rolling);
+    g.enter(.rolling);
+    g.enter(.aim);
+    if (g.camera.gesture.reach != 0 or separate.camera.exchange != 0) return error.StaleGesture;
+    _ = printf("PASS two game contexts, host clock jumps, guest cancel and phase reset at fixed 12 ms\n");
+}
+
 fn testControl() !void {
     var g = seatedGame(3);
-    const seated = d.eye;
-    step(&g, tap(1070, 54));
+    const seated = d.scene.eye;
+    step(&g, click(ui.view));
     rest(&g, 70);
-    if (!g.controls.top or d.front[1] > -0.99999) return error.NotOverhead;
+    if (!g.controls.top or d.scene.front[1] > -0.99999) return error.NotOverhead;
     const map = face(&g, 0);
     // The bottom edge is closer than a normal full-length pull in this view.
     var toEdge = drag(map, 0, 708 - map.y);
@@ -543,7 +571,7 @@ fn testControl() !void {
     toggle.keys = 32;
     step(&g, toggle);
     rest(&g, 75);
-    if (d.dot(d.eye - seated, d.eye - seated) > 0.002) return error.SeatChanged;
+    if (d.dot(d.scene.eye - seated, d.scene.eye - seated) > 0.002) return error.SeatChanged;
     const p = face(&g, 0.16);
     var down = press(p);
     down.touch = 1;
@@ -552,7 +580,7 @@ fn testControl() !void {
     var held = down;
     held.pressed = 0;
     for (0..15) |_| step(&g, held);
-    if (d.dot(d.eye - seated, d.eye - seated) > 0.002) return error.MovedBeforePull;
+    if (d.dot(d.scene.eye - seated, d.scene.eye - seated) > 0.002) return error.MovedBeforePull;
     held.x -= 24;
     held.y += 28;
     step(&g, held);
@@ -572,7 +600,7 @@ fn testControl() !void {
     _ = printf("Selected contact: worst drift during lean %.3f px\n", @as(f64, drift));
     if (drift > 1) return error.ContactDrift;
     if (g.power <= weak or g.aim[0] <= 0 or g.aim[2] >= 0 or d.dot(g.aim, direction) < 0.99999) return error.PullChangedWithCamera;
-    if (d.eye[1] >= seated[1] - 0.45) return error.NotLowEnough;
+    if (d.scene.eye[1] >= seated[1] - 0.45) return error.NotLowEnough;
     // Return to the original touch with a little jitter after leaning in.
     held.x = p.x + 3;
     held.y = p.y - 2;
@@ -598,17 +626,17 @@ fn testControl() !void {
     step(&g, release(reacquire));
     try expectCancelled(&g);
     rest(&g, 80);
-    if (d.dot(d.eye - seated, d.eye - seated) > 0.002) return error.CancelLostSeat;
+    if (d.dot(d.scene.eye - seated, d.scene.eye - seated) > 0.002) return error.CancelLostSeat;
     _ = printf("PASS edge power, simultaneous cancel + release, jitter return, low-view reacquisition, latched cancel\n");
 }
 
 fn testMouse() !void {
     var g = seatedGame(3);
-    const seated = d.eye;
+    const seated = d.scene.eye;
     step(&g, drag(.{ .x = 240, .y = 185 }, 110, 65));
     if (g.drag or g.totalShots != 0 or g.controls.precision) return error.EmptySpaceShot;
     rest(&g, 80);
-    if (d.dot(d.eye - seated, d.eye - seated) < 0.1) return error.DidNotOrbit;
+    if (d.dot(d.scene.eye - seated, d.scene.eye - seated) < 0.1) return error.DidNotOrbit;
     const center = face(&g, 0);
     step(&g, drag(center, 3, 2));
     if (!g.controls.precision or g.totalShots != 0) return error.MouseSelect;
@@ -627,13 +655,13 @@ fn testMouse() !void {
     const afterPad = face(&g, 0);
     step(&g, tap(afterPad.x, afterPad.y));
     if (!g.controls.precision) return error.MouseReaim;
-    step(&g, tap(1146, 54));
+    step(&g, click(ui.help));
     if (!g.help or g.controls.precision) return error.HelpDoesNotCancel;
     step(&g, tap(center.x, center.y));
     if (g.help or g.controls.precision) return error.HelpTapPropagated;
-    step(&g, tap(1216, 54));
+    step(&g, click(ui.mute));
     if (!g.muted) return error.Mute;
-    step(&g, tap(1216, 54));
+    step(&g, click(ui.mute));
     if (g.muted) return error.Unmute;
     rest(&g, 80);
     const restored = face(&g, 0);
@@ -711,7 +739,7 @@ fn testSpin() !void {
         var g = r.Game{};
         g.layout();
         g.enter(.setting);
-        camera.update(&g, d.out, idle.dt);
+        camera.update(&g, d.scene.out, idle.dt);
         g.enter(.aim);
         g.controls.top = true;
         rest(&g, 100);
@@ -765,10 +793,10 @@ fn testScoring() !void {
     g.shots = .{ 3, 3, 0 };
     g.advance();
     if (g.winner() != -1 or g.scores[0] != 3 or g.scores[1] != 3) return error.TiedFinal;
-    step(&g, tap(640, 541));
+    step(&g, click(ui.next));
     if (g.phase != .settle) return error.EarlySummarySkip;
     rest(&g, 120);
-    step(&g, tap(640, 541));
+    step(&g, click(ui.next));
     if (g.phase != .finish or g.winner() != -1) return error.LostTie;
     try returnToInn(&g);
 
@@ -811,7 +839,7 @@ fn testEdges() !void {
     for (0..180) |_| {
         if (g.phase != .rolling) break;
         step(&g, idle);
-        if (d.eye[1] <= 0) return error.FellWithCrest;
+        if (d.scene.eye[1] <= 0) return error.FellWithCrest;
     }
     if (g.bodies[0].alive or g.player != 1 or g.phase != .aim or g.drop <= 0 or g.lost != 0) return error.KnockedOut;
 
@@ -847,7 +875,7 @@ fn testLastCrest() !void {
     if (g.phase != .settle or g.gains[0] != 6 or g.scores[0] != 6 or g.winner() != 0) return error.LastPlayer;
     for (g.awarded) |owner| if (owner != 0) return error.LastPlayerOwner;
     rest(&g, 125);
-    step(&g, tap(640, 541));
+    step(&g, click(ui.next));
     if (g.phase != .aim or g.round != 1 or g.player != 1 or g.scores[0] != 6) return error.SurvivorRound;
     for (g.gains, g.bodies[0..3]) |gain, crest| if (gain != 0 or !crest.alive) return error.StaleCrest;
     for (g.awarded, g.bodies[r.coinStart..r.cupStart]) |owner, coin| if (owner != -1 or !coin.alive) return error.StaleAwards;
@@ -948,12 +976,13 @@ fn stress() !void {
 
 pub fn run() !void {
     var f: d.Frame = undefined;
-    d.out = &f;
+    d.scene.out = &f;
     try testMenu();
     try testGuests();
     try testMatch(2);
     try testMatch(3);
     try testCups();
+    try testGuestClock();
     try testControl();
     try testMouse();
     try testQuickGestures();

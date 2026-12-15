@@ -6,7 +6,6 @@ const d = @import("draw.zig");
 const r = @import("rules.zig");
 const hand = @import("hands.zig").hand;
 const journey = @import("journey.zig");
-const camera = @import("camera.zig");
 const m = @import("models.zig");
 const staging = @import("staging.zig");
 const T = d.T;
@@ -31,7 +30,7 @@ fn palm(p: V, right: V) T {
     return .{ .p = p, .x = right, .z = d.cross(d.Y, right) };
 }
 fn near(x: f32, y: f32, z: f32) V {
-    return d.eye + d.right * s(x) + d.up * s(y) + d.front * s(z);
+    return d.scene.eye + d.scene.right * s(x) + d.scene.up * s(y) + d.scene.front * s(z);
 }
 
 fn pushDoor(g: *const r.Game) void {
@@ -130,7 +129,7 @@ fn barToBoard(g: *const r.Game, a: T) T {
 fn carrying(g: *const r.Game, size: f32) T {
     const sway = 0.029 * @sin(g.clock * 4.1);
     const p = near((1.01 + sway) * size, (-0.62 + sway * 0.81) * size, 2.34 * size);
-    return (T{ .p = p }).yaw(std.math.atan2(-d.right[2], d.right[0]) - 0.24).scale(size);
+    return (T{ .p = p }).yaw(std.math.atan2(-d.scene.right[2], d.scene.right[0]) - 0.24).scale(size);
 }
 
 fn moveMug(a: T, b: T, amount: f32, height: f32) T {
@@ -279,7 +278,7 @@ fn setTable(g: *const r.Game) void {
     @import("hands.zig").belt(belt);
     // A rematch begins overhead. Keep both sleeves attached to the seated
     // shoulders until the lens is back in first person.
-    const overhead = ease((d.eye[1] - 4.8) / 2.3);
+    const overhead = ease((d.scene.eye[1] - 4.8) / 2.3);
     const shoulders = belt.move(-0.78, 1.12, -1.37);
     hand(rest(g, -1), mix(elbow(-1), shoulders.move(-0.56, 0, 0).p, overhead), -1, .{});
     var wrist = rest(g, 1);
@@ -308,16 +307,16 @@ fn setTable(g: *const r.Game) void {
 fn takeAim(g: *const r.Game) void {
     const active = g.player == g.localPlayer();
     const release = active and g.phase == .rolling and g.time < 0.156;
-    const gesture = camera.gesture;
+    const gesture = g.camera.gesture;
     const contact = gesture.contact + v(0, 0.013, 0);
     const reach = ease(gesture.reach);
-    const direction = d.cross(d.Y, d.right);
+    const direction = d.cross(d.Y, d.scene.right);
     const flick = if (release) ease(g.time / 0.156) else @as(f32, 0);
     // Only brace against our edge when the chair is within reach.
     const seat = r.seats[g.localPlayer()];
-    const shift = (d.eye - seat) * v(1, 0, 1);
+    const shift = (d.scene.eye - seat) * v(1, 0, 1);
     const away = ease((@sqrt(d.dot(shift, shift)) - 2.15) / 1.55) * (1 - reach);
-    const withdraw = @max(away, ease((d.eye[1] - 2.95) / 1.12));
+    const withdraw = @max(away, ease((d.scene.eye[1] - 2.95) / 1.12));
     if (withdraw == 1 or g.phase == .rolling and !release or !active and g.phase == .aim) return;
     for (r.sides) |side| {
         const resting = rest(g, side);

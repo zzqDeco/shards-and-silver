@@ -1,3 +1,4 @@
+const ui = @import("ui.zig");
 const shapes = @import("shapes.zig");
 const room = @import("layout.zig");
 const inputDriver = @import("controls.zig");
@@ -192,6 +193,10 @@ pub fn spawn(table: usize, i: usize) V {
     return v(position[0], crestHalf, position[2]);
 }
 pub const Game = struct {
+    camera: @import("camera.zig").State = .{},
+    effects: @import("effects.zig").State = .{},
+    windup: @import("knights.zig").Windup = .{},
+    net: @import("online.zig").State = .{},
     role: u8 = 0, // 0 at the bar, otherwise seat + 1
     players: usize = 3,
     phase: State = .opening,
@@ -240,13 +245,14 @@ pub const Game = struct {
     }
     pub fn enter(g: *Game, state: State) void {
         if (state == .welcome) {
-            g.* = .{ .phase = .welcome, .clock = g.clock, .muted = g.muted, .nextTable = g.nextTable };
+            g.* = .{ .net = g.net, .phase = .welcome, .clock = g.clock, .muted = g.muted, .nextTable = g.nextTable };
             return;
         }
         if (state == .returning) {
             g.leftFrom = g.phase;
             g.leftAt = g.time;
         }
+        g.camera.enter(g, state);
         g.phase = state;
         g.help = false;
         g.controls.reset();
@@ -330,7 +336,7 @@ pub const Game = struct {
         g.enter(.setting);
     }
     pub fn reset(g: *Game, table: usize) void {
-        g.* = .{ .clock = g.clock, .role = g.role, .table = table, .nextTable = 1 - table, .muted = g.muted, .players = g.players };
+        g.* = .{ .net = g.net, .clock = g.clock, .role = g.role, .table = table, .nextTable = 1 - table, .muted = g.muted, .players = g.players };
         g.prepare();
         g.enter(.walk);
     }
@@ -467,24 +473,19 @@ pub const Game = struct {
         }
     }
 };
-pub fn inside(input: d.Input, x: f32, y: f32, w: f32, h: f32) bool {
-    const px = if (input.pressed != 0) input.pressX else input.x;
-    const py = if (input.pressed != 0) input.pressY else input.y;
-    return @abs(px - x) < w / 2 and @abs(py - y) < h / 2;
-}
 pub fn toolbar(g: *Game, input: d.Input) bool {
     const press = input.pressed != 0;
     if (g.help) {
         if (press or input.keys & 11 != 0) g.help = false;
         return true;
     }
-    const volume = press and inside(input, 1216, 54, 60, 56);
+    const volume = press and ui.mute.hot(input);
     if (input.keys & 4 != 0 or volume) {
         g.muted = !g.muted;
         sound_mute(@intFromBool(g.muted));
         if (volume) return true;
     }
-    if (input.keys & 8 != 0 or (press and inside(input, 1146, 54, 61, 56))) {
+    if (input.keys & 8 != 0 or (press and ui.help.hot(input))) {
         g.help = true;
         if (g.phase == .aim and g.player == g.localPlayer()) inputDriver.cancel(g);
         sound(0, 0.5);
@@ -543,9 +544,9 @@ pub fn update(g: *Game, input: d.Input) void {
     const menu = g.phase != .buy and g.phase != .choose;
     if (menu and toolbar(g, input)) return;
     const changedView = inputDriver.view(g, input);
-    if (!changedView and (input.keys & 1 != 0 or (g.phase != .welcome and menu and press and inside(input, 76, 54, 100, 55)))) {
+    if (!changedView and (input.keys & 1 != 0 or (g.phase != .welcome and menu and press and ui.back.hot(input)))) {
         if (g.phase == .welcome) {
-            d.out.quit = 1;
+            d.scene.out.quit = 1;
             return;
         }
         g.enter(if (g.phase == .buy or g.phase == .choose) .welcome else .returning);
@@ -558,13 +559,13 @@ pub fn update(g: *Game, input: d.Input) void {
     switch (g.phase) {
         .opening, .returning, .setting => unreachable,
         .welcome => {
-            if (press and inside(input, 155, 530, 200, 56)) {
+            if (press and ui.layout.hot(input)) {
                 g.nextTable = 1 - g.nextTable;
                 sound(0, 0.48);
                 return;
             }
-            g.joining = press and inside(input, 442, 614, 170, 62);
-            if (g.joining or confirm or (press and inside(input, 196, 614, 282, 72))) {
+            g.joining = press and ui.join.hot(input);
+            if (g.joining or confirm or (press and ui.host.hot(input))) {
                 g.enter(.buy);
                 sound(0, 0.54);
             }
@@ -602,7 +603,7 @@ pub fn update(g: *Game, input: d.Input) void {
         },
         .rolling => g.move(dt),
         .settle => {
-            if (g.time > 1.7 and (confirm or (press and inside(input, 640, 541, 310, 72)))) {
+            if (g.time > 1.7 and (confirm or (press and ui.next.hot(input)))) {
                 if (g.round == 2) {
                     g.enter(.finish);
                     sound(5, 0.85);
@@ -615,10 +616,10 @@ pub fn update(g: *Game, input: d.Input) void {
             }
         },
         .finish => {
-            if (confirm or (press and inside(input, 640, 520, 320, 70))) {
+            if (confirm or (press and ui.rematch.hot(input))) {
                 g.restart();
                 sound(0, 0.8);
-            } else if (press and inside(input, 640, 595, 260, 60)) {
+            } else if (press and ui.leave.hot(input)) {
                 g.enter(.returning);
                 sound(0, 0.45);
             }

@@ -396,7 +396,7 @@ fn materialize(first: u32, base: T, id: usize, age: f32) void {
     const glow = r.colors[id];
     const reveal = d.ease(age / 0.39);
     const height = 5.87 - 6.22 * reveal;
-    for (d.out.vertices[first..d.out.count]) |*vertex| {
+    for (d.scene.out.vertices[first..d.scene.out.count]) |*vertex| {
         const delta = height - (vertex.p[1] - base.p[1]);
         if (delta < -0.29) continue;
         vertex.kind = fl(@backingInt(d.Mat.lit));
@@ -413,30 +413,28 @@ fn materialize(first: u32, base: T, id: usize, age: f32) void {
 
 // Hold the contact fixed as the moving crest leaves the hand. The host's
 // turn time starts at zero, irrespective of each client's time in the lobby.
-var contactPoint: V = d.zero;
-var tension: f32 = 0;
-var raise: f32 = 0;
-var previousAim: f32 = 0;
-pub fn actors(g: *const r.Game) void {
+pub const Windup = struct {
+    contactPoint: V = d.zero,
+    tension: f32 = 0,
+    raise: f32 = 0,
+};
+pub fn actors(g: *r.Game, dt: f32) void {
     switch (g.phase) {
         .arrive, .setting, .aim, .rolling, .settle, .finish, .returning => {},
         else => return,
     }
     const target = if (g.phase == .aim or g.phase == .rolling) g.bodies[g.player].pos() else d.zero;
     if (g.phase == .aim and g.player != g.localPlayer()) {
-        const dt = g.time - previousAim;
-        previousAim = g.time;
         if (g.power > 0) {
-            contactPoint = target + g.strike + v(0, 0.116, 0);
-            tension = g.power;
+            g.windup.contactPoint = target + g.strike + v(0, 0.116, 0);
+            g.windup.tension = g.power;
         }
-        raise = d.clamp(raise + (if (g.power > 0) dt else -dt) / 0.225);
+        g.windup.raise = d.clamp(g.windup.raise + (if (g.power > 0) dt else -dt) / 0.225);
     } else {
-        previousAim = 0;
-        if (g.phase != .rolling or g.time >= 0.486) raise = 0;
+        if (g.phase != .rolling or g.time >= 0.486) g.windup.raise = 0;
     }
     const launch = if (g.phase == .rolling) g.time else 0;
-    const pull = d.ease(raise) * (1 - d.ease((launch - 0.097) / 0.389));
+    const pull = d.ease(g.windup.raise) * (1 - d.ease((launch - 0.097) / 0.389));
     const flick = d.ease(launch / 0.097) * pull;
     const launchDir = d.norm(g.shotVelocity);
     for (0..g.players) |id| {
@@ -447,24 +445,24 @@ pub fn actors(g: *const r.Game) void {
         const home = table.seat(id);
         const back = table.chairBack(g, id);
         const base = approach(home, id, back, age);
-        const camera = d.eye - base.p;
+        const camera = d.scene.eye - base.p;
         if (camera[0] * camera[0] + camera[2] * camera[2] < 2.55 and camera[1] < 5.5) continue;
         const sit = d.ease((age - 1.03) / 0.53);
         const turn = d.dot(base.z, home.z);
         const active = g.player == id;
         const local = localPoint(base, target) * v(1, 0, 1);
         const seat = r.seats[id];
-        const first = d.out.count;
+        const first = d.scene.out.count;
         d.shadow(base.move(0, 0.01, 0), 0.934, 0.735, 95);
         var motion = Motion{
             .gait = 0.63 * @sin(d.tau * d.ease((age - 0.39) / 0.61)),
             .sit = sit,
             .windup = if (active) pull else 0,
             .release = if (active) flick else 0,
-            .charge = tension,
+            .charge = g.windup.tension,
             .push = v(d.dot(launchDir, base.x), 0, d.dot(launchDir, base.z)),
             .gaze = turn * 0.823 * d.norm(local)[0],
-            .finger = localPoint(base, contactPoint),
+            .finger = localPoint(base, g.windup.contactPoint),
             .legs = d.ease((age - 0.935) / 0.34),
             .ledge = if (id == 2) seat[0] - r.halfW else @abs(seat[2]) - r.halfL,
         };

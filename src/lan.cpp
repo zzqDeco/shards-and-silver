@@ -34,12 +34,7 @@ using Clock=std::chrono::steady_clock;
 using namespace std::chrono_literals;
 #ifdef SHARDS_TEST
 bool testOnly=false;
-
 #endif
-bool host=false;
-int listener=-1;
-uint32_t address,pin;
-
 bool configure(int fd){
     int on=1;
     return fcntl(fd,F_SETFL,O_NONBLOCK)==0 &&
@@ -126,25 +121,32 @@ struct Peer {
         got=0;received=Clock::now();
         return 1;
     }
-} peers[2];
+};
+struct Table {
+    bool host=false;
+    int listener=-1;
+    uint32_t address=0,pin=0;
+    Peer peers[2];
+} table;
+
 }
 
 #ifdef SHARDS_TEST
 extern "C" void net_test_loopback(){testOnly=true;}
 #endif
-extern "C" void net_drop(int slot){peers[slot].drop();}
+extern "C" void net_drop(int slot){table.peers[slot].drop();}
 extern "C" int net_promote(){
     // The first connection may still be completing its handshake. Only
     // transfer the other live stream after the first socket has gone.
-    if(peers[0].fd>=0)return 0;
-    peers[0]=peers[1];
-    peers[0].role=2;
-    peers[1]=Peer{};
+    if(table.peers[0].fd>=0)return 0;
+    table.peers[0]=table.peers[1];
+    table.peers[0].role=2;
+    table.peers[1]=Peer{};
     return 1;
 }
 extern "C" void net_drain(){
-    if(listener>=0){close(listener);listener=-1;}
-    for(auto &p:peers)if(p.fd>=0){
+    if(table.listener>=0){close(table.listener);table.listener=-1;}
+    for(auto &p:table.peers)if(p.fd>=0){
         // An immediate close can reset a slower peer still reading the
         // preceding frames. Keep its socket until the return walk ends.
         if(!p.role || p.lost)p.drop();
@@ -154,51 +156,51 @@ extern "C" void net_drain(){
 extern "C" int net_lock(){
     // A third player may have connected on the same frame as a duo click.
     // Finish the login before committing the number of seats.
-    for(auto &p:peers)if(p.fd>=0 && !p.role)return 0;
-    close(listener);
-    listener=-1;
+    for(auto &p:table.peers)if(p.fd>=0 && !p.role)return 0;
+    close(table.listener);
+    table.listener=-1;
     return 1;
 }
 extern "C" void net_close(){
-    if(listener>=0)close(listener);
-    listener=-1;
-    for(auto &p:peers)p.drop();
+    if(table.listener>=0)close(table.listener);
+    table.listener=-1;
+    for(auto &p:table.peers)p.drop();
 }
 extern "C" int net_open(int server,uint32_t code){
-    net_close();host=server!=0;
-    address=chooseAddress();
-    if(!address)return -1;
+    net_close();table.host=server!=0;
+    table.address=chooseAddress();
+    if(!table.address)return -1;
     sockaddr_in addr{};addr.sin_family=AF_INET;addr.sin_port=htons(port);addr.sin_len=sizeof(addr);
     int fd=socket(AF_INET,SOCK_STREAM,IPPROTO_TCP);
     if(fd<0)return -1;
     if(!configure(fd)){close(fd);return -1;}
-    if(host){
-        listener=fd;addr.sin_addr.s_addr=htonl(address);
+    if(table.host){
+        table.listener=fd;addr.sin_addr.s_addr=htonl(table.address);
         int on=1;
         if(setsockopt(fd,SOL_SOCKET,SO_REUSEADDR,&on,sizeof(on)) ||
            bind(fd,(sockaddr*)&addr,sizeof(addr)) || listen(fd,2)){net_close();return -1;}
-        pin=100000+arc4random_uniform(900000);
+        table.pin=100000+arc4random_uniform(900000);
 #ifdef SHARDS_TEST
-        if(testOnly)pin=123456;
+        if(testOnly)table.pin=123456;
 #endif
-        return int((address&255)*1000000+pin);
+        return int((table.address&255)*1000000+table.pin);
     }
-    auto &p=peers[0];
+    auto &p=table.peers[0];
     p.fd=fd;
     const auto last=code/1000000;
     if(last==0 || last>254){net_close();return -1;}
-    pin=code%1000000;
-    addr.sin_addr.s_addr=htonl((address&0xffffff00)|last);
+    table.pin=code%1000000;
+    addr.sin_addr.s_addr=htonl((table.address&0xffffff00)|last);
     if(connect(fd,(sockaddr*)&addr,sizeof(addr))<0 && errno!=EINPROGRESS){net_close();return -1;}
     p.connecting=true;p.received=Clock::now();
     return 0;
 }
 extern "C" int net_accept(){
     sockaddr_in peer{};socklen_t n=sizeof(peer);
-    int fd=accept(listener,(sockaddr*)&peer,&n);
+    int fd=accept(table.listener,(sockaddr*)&peer,&n);
     if(fd<0)return transient() || errno==ECONNABORTED?0:-1;
-    if((ntohl(peer.sin_addr.s_addr)>>8)==(address>>8) && configure(fd)){
-        for(auto &p:peers)if(p.fd<0){
+    if((ntohl(peer.sin_addr.s_addr)>>8)==(table.address>>8) && configure(fd)){
+        for(auto &p:table.peers)if(p.fd<0){
             p.fd=fd;p.received=Clock::now();
             return 1;
         }
@@ -208,7 +210,7 @@ extern "C" int net_accept(){
 }
 // 0 = empty or logging in, -1 = disconnected, 2/3 = authenticated role.
 extern "C" int net_status(int slot){
-    auto &p=peers[slot];
+    auto &p=table.peers[slot];
     if(p.fd<0)return 0;
     const auto now=Clock::now();
     if(now-p.received>(p.role?18s:8s) || (p.remaining && now-p.progress>8s))return -1;
@@ -219,18 +221,18 @@ extern "C" int net_status(int slot){
         int err=0;socklen_t len=sizeof(err);
         if(getsockopt(p.fd,SOL_SOCKET,SO_ERROR,&err,&len)||err)return -1;
         p.connecting=false;
-        const uint32_t login=htonl(pin);
+        const uint32_t login=htonl(table.pin);
         p.write(Packet::hello,&login,sizeof(login));
     }
     p.flush();
     if(p.lost)return -1;
     if(p.role)return p.role;
     uint32_t value;
-    int received=p.read(host?Packet::hello:Packet::seat,&value,sizeof(value));
+    int received=p.read(table.host?Packet::hello:Packet::seat,&value,sizeof(value));
     if(received<=0)return received;
     value=ntohl(value);
-    if(host){
-        if(value!=pin)return -1;
+    if(table.host){
+        if(value!=table.pin)return -1;
         p.role=slot+2;
         const uint32_t ok=htonl(p.role);
         p.write(Packet::seat,&ok,sizeof(ok));
@@ -238,8 +240,8 @@ extern "C" int net_status(int slot){
         if(value!=2 && value!=3)return -1;
         p.role=int(value);
     }
-    printf("LAN authenticated role=%s protocol=%u seat=%d\n",host?"host":"guest",version,p.role-1);
+    printf("LAN authenticated role=%s protocol=%u seat=%d\n",table.host?"host":"guest",version,p.role-1);
     return p.role;
 }
-extern "C" void net_write(int slot,const void *p,unsigned n,int final){peers[slot].write(host?Packet::table:Packet::move,p,n,final!=0);}
-extern "C" int net_read(int slot,void *p,unsigned n){return peers[slot].read(host?Packet::move:Packet::table,p,n);}
+extern "C" void net_write(int slot,const void *p,unsigned n,int final){table.peers[slot].write(table.host?Packet::table:Packet::move,p,n,final!=0);}
+extern "C" int net_read(int slot,void *p,unsigned n){return table.peers[slot].read(table.host?Packet::move:Packet::table,p,n);}

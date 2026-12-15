@@ -13,13 +13,13 @@ static int channel(Peer &local) {
     return fds[1];
 }
 static void handshake() {
-    host=true;pin=491307;
-    int owner=channel(peers[0]);
-    peers[0].role=2;
+    table.host=true;table.pin=491307;
+    int owner=channel(table.peers[0]);
+    table.peers[0].role=2;
     for(int fault=0;fault<5;fault++){
-        int peer=channel(peers[1]);
+        int peer=channel(table.peers[1]);
         Header h{htonl(magic),htons(4),Packet::hello,version};
-        auto value=htonl(pin);
+        auto value=htonl(table.pin);
         if(fault==0)h.version--;
         if(fault==1)h.kind=Packet::move;
         if(fault==2)h.bytes=htons(7);
@@ -42,7 +42,7 @@ static void handshake() {
 
 static void stream() {
     Peer sender{},reader{};
-    reader.fd=channel(sender);
+    reader.fd=channel(sender); sender.role=2;
     int capacity=2048;
     assert(!setsockopt(sender.fd,SOL_SOCKET,SO_SNDBUF,&capacity,sizeof(capacity)));
     std::array<uint8_t,1664> data{},received{};
