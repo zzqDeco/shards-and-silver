@@ -2,6 +2,7 @@ const lan = @import("online.zig");
 const d = @import("draw.zig");
 const r = @import("rules.zig");
 const m = @import("models.zig");
+const gesture = @import("controls.zig");
 const fl = d.fl;
 const fill = d.fill;
 const line = d.line;
@@ -222,6 +223,34 @@ fn controls(g: *const r.Game, in: d.Input) void {
     }
 }
 
+fn cancelTarget(g: *const r.Game, in: d.Input) void {
+    const p = gesture.cancelZone(g);
+    const w = gesture.cancelWidth;
+    const h = gesture.cancelHeight;
+    const locked = g.controls.cancelled;
+    const hot = g.controls.precision and r.inside(in, p.x, p.y, w, h);
+    const edge: u32 = if (locked) paper else if (hot) honey else 0xe87e59;
+    const face: u32 = if (locked) 0xa52b30 else if (hot) 0x732e30 else 0x301b25;
+
+    cut(p.x, p.y + 3, w + 4, h + 4, ink, 184);
+    cut(p.x, p.y, w, h, edge, 255);
+    cut(p.x, p.y, w - 6, h - 6, face, 255);
+    fill(p.x - w / 2 + 12, p.y - h / 2 + 5, w - 24, 3, edge, 98);
+    for (r.sides) |s| diamond(p.x + s * (w / 2 - 13), p.y, 1.4, edge);
+
+    // A fingertip can cover the middle of the target after the pull locks.
+    const lift = locked and in.touch != 0;
+    const x = if (lift) p.x else if (locked) p.x - 61 else p.x - 37;
+    const step: f32 = if (lift) 6 else 4;
+    for (0..7) |i| {
+        const t = fl(i) - 3;
+        for (r.sides) |s| fill(x + t * step - step, p.y + s * t * step - step, 2 * step, 2 * step, edge, 255);
+    }
+    const y = if (lift) p.y - h / 2 - 34 else p.y;
+    if (lift) plaque(p.x, y, 154, 48, edge);
+    text(if (lift) p.x else p.x + 19, y, if (locked) 25 else 28, paper, if (locked) "松手取消" else "取消");
+}
+
 fn friends(in: d.Input) void {
     typeShadow(640, 70, 31, paper, "好友同桌");
     filigree(640, 103, 224);
@@ -392,19 +421,19 @@ fn guide(g: *const r.Game, touch: bool) void {
     text(640, 111, 33, honey, "弹射规则");
     filigree(640, 153, 330);
     const actions = [_][]const u8{
-        if (touch) "按住自己的家徽，向目标的反方向回拉，松手弹出。" else "在自己的家徽上按住左键，反向拖动后松手弹出。",
-        "按下的位置就是击点。偏心会旋转，拖回起点松手可取消。",
-        if (touch) "拖动空处观察，点右上「俯视」看全桌，再点「桌边」返回。" else "单击家徽进入精调。左右键调方向，上下键或滚轮调力度。",
-        if (touch) "离屏幕边缘太近时，可以切换到俯视再出手。" else "空格或回车发射，右键或 Esc 取消。空处拖动观察，V 切换俯视。",
+        if (touch) "按住家徽反向回拉，松手弹出。拉得越远，力度越大。" else "左键按住家徽反向回拉，松手弹出。偏心击打会旋转。",
+        if (touch) "按下的位置就是击点。按在中心两侧会产生不同方向的旋转。" else "拖入「取消」或拖回起点松手。右键或 Esc 也能取消。",
+        if (touch) "拖回起点松手可取消。滑进「取消」后，移开也不会弹出。" else "单击家徽精调。左右键调向，上下键或滚轮调力，空格或回车弹出。",
+        if (touch) "拖动空处观察。点「俯视」看全桌，点「桌边」返回。" else "精调时点「取消」或空处退出。拖动空处观察，V 切换俯视。",
     };
     for (actions, 0..) |msg, i| text(640, 200 + fl(i) * 40, 21, if (i == 0) honey else paper, msg);
     fill(330, 363, 620, 2, bronze, 227);
     const rules = [_][]const u8{
-        if (g.role == 0 and !g.friends) "你执苍鹿，与两名电脑骑士轮流出手。" else "房主执苍鹿，好友执赤隼，电脑执暮鸦。",
-        "三轮轮换先手。每轮每人最多三弹，从上次停下的位置继续。",
-        "碎剑可反弹。家徽出界本轮退场，掉下桌的银币无人得。",
-        "币上数字为面值，彩边预示归属。轮末停稳后才计分。",
-        "银币归桌面距离最近的家徽，等距无主。三轮总分最高者胜。",
+        if (g.role == 0 and !g.friends) "你执苍鹿，对阵两名电脑骑士。三轮总分最高者胜。" else "房主执苍鹿，好友执赤隼，电脑执暮鸦。三轮总分最高者胜。",
+        "轮换先手，每人每轮最多三弹。用完仍在场，出界才退场。",
+        "从上次落点继续，可借碎剑反弹。银币掉下桌无人得。",
+        "数字是面值，彩边预示归属。轮末银币归最近的家徽，等距无主。",
+        "停稳后只剩一枚家徽，立即结算，桌上银币全归它。",
     };
     for (rules, 0..) |msg, i| text(640, 402 + fl(i) * 39, 21, paper, msg);
     text(640, 619, 20, honey, "轻点任意位置继续");
@@ -429,7 +458,11 @@ pub fn draw(g: *const r.Game, in: d.Input) void {
         .walk => {},
         .wait => matching(g),
         .arrive => arrived(g),
-        .aim, .rolling => scoreboard(g),
+        .aim => {
+            scoreboard(g);
+            if (g.player == g.localPlayer() and (g.drag or g.controls.precision)) cancelTarget(g, in);
+        },
+        .rolling => scoreboard(g),
         .settle => if (g.time < 1.5) scoreboard(g) else results(g, in),
         .finish => results(g, in),
     }

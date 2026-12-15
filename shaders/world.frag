@@ -48,12 +48,12 @@ float haze(vec3 light,vec3 view,float dist,float radius){
 }
 const vec3 firePoint=vec3(5.32,-.84,-12.74);
 const vec3 backLights[3]=vec3[](vec3(-16.,2.75,-10.4),vec3(-9.,2.75,-10.4),vec3(-2.,2.75,-10.4));
-const vec3 barLights[3]=vec3[](vec3(10.8,2.6,-8.5),vec3(10.8,2.6,-2.5),vec3(10.8,2.6,4.1));
+const vec3 barLights[3]=vec3[](vec3(12.6,2.6,-9.5),vec3(12.6,2.6,-3.1),vec3(12.6,2.6,1.8));
 const vec3 panes[]=vec3[](
-    vec3(-23.7,2.,-6.),vec3(-23.7,2.,2.),vec3(-23.7,2.,10.),
-    vec3(15.,2.,-11.6),vec3(15.,2.,11.2),
-    vec3(-21.,2.,-14.7),vec3(-9.71,2.,-14.7),vec3(9.7,2.,-14.7),
-    vec3(-16.,2.,13.2),vec3(7.5,2.,13.2));
+    vec3(-29.16,2.,-6.),vec3(-29.16,2.,2.),vec3(-29.16,2.,10.),
+    vec3(17.62,2.,-13.1),vec3(17.62,2.,14.75),
+    vec3(-26.65,2.,-14.14),vec3(-21.,2.,-14.14),vec3(-9.71,2.,-14.14),vec3(9.7,2.,-14.14),
+    vec3(-20.25,2.,17.07),vec3(8.75,2.,17.07));
 float moonlight() {
     float fill=0.;
     for(int i=0;i<panes.length();i++) {
@@ -141,13 +141,13 @@ void main(){
     if(mat!=LIT){
         vec3 base=surface(pos,tint.rgb,span);
         float fire=lantern(firePoint-pos)*(4.8+.16*sin(t*6.)+.09*sin(t*11.));
-        float bar=lamp(vec3(9.6,1.03,6.8)-pos,1.05);
+        float bar=lamp(vec3(11.4,1.03,8.3)-pos,1.05);
         for(int i=0;i<3;i++){
             bar+=lantern(backLights[i]-pos)+lantern(barLights[i]-pos);
         }
         float table=lamp(c.key.xyz-pos,1.76)*c.key.w+lamp(c.fill.xyz-pos,1.72)*c.fill.w;
         table*=1.+.028*sin(t*6.2)+.019*sin(t*13.3);
-        float crown=lamp(vec3(0.,4.88,0.)-pos,3.)+lamp(vec3(-13.8,3.62,-2.313)-pos,2.4);
+        float crown=lamp(vec3(0.,4.88,0.)-pos,3.)+lamp(vec3(-17.25,3.62,-2.313)-pos,2.4);
         float shadow=shade(pos);
         float sky=max(0.,dot(n,normalize(sunlight)));
         float rim=max(0.,dot(n,vec3(.48,.49,-.73)));
@@ -159,7 +159,7 @@ void main(){
         vec3 light=ambient+moon+(hearth+sky*vec3(.44,.42,.5)+candle)*(1.-.78*shadow);
         // Diffuse light bounced up from the waxed bar reaches under the
         // keeper's brim, even where it cuts off the overhead lanterns.
-        vec3 bounce=vec3(7.46,.84,6.82)-pos;
+        vec3 bounce=vec3(9.26,.84,8.32)-pos;
         light+=vec3(.79,.52,.29)*max(n.z,0.)/(1.+2.*dot(bounce,bounce));
         light*=1.-vec3(.58,.50,.35)*rafters;
         light=mix(light,floor(light*8.+.5)/8.,.52);
@@ -185,7 +185,7 @@ void main(){
         aura+=haze(backLights[i],view,dist,1.28)+haze(barLights[i],view,dist,1.29);
     }
     aura+=1.43*haze(firePoint,view,dist,2.45);
-    aura+=.35*haze(vec3(9.6,1.03,6.8),view,dist,.45);
+    aura+=.35*haze(vec3(11.4,1.03,8.3),view,dist,.45);
     rgb+=vec3(.57,.214,.026)*aura*(1.-rgb);
     outColor=vec4(rgb,tint.a);
 }

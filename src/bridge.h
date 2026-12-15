@@ -23,11 +23,14 @@ struct Input {
     int touch;
     float wheel,turn,lift;
     int tour;
+    int cancelHit;
+    float maxTravel2;
 };
 struct Pose { float x,y,z,qx,qy,qz,qw,speed,vx,vy,vz; };
 struct Hit { float x,y,z,speed; int a,b; float nx,ny,nz; };
 extern "C" {
 void game_update(const Input*,Frame*);
+bool cancel_hit(float startX,float x0,float y0,float x1,float y1);
 int game_test();
 void physics_init();
 void physics_close();

@@ -1,4 +1,4 @@
-// Protocol 5 uses fixed-width scalars on the two little-endian Apple targets.
+// Protocol 6 uses fixed-width scalars on the two little-endian Apple targets.
 // Send the physical gesture in table space. Each device owns its own camera.
 const d = @import("draw.zig");
 const r = @import("rules.zig");
@@ -22,24 +22,25 @@ var launchSpin: f32 = 0;
 const Move = extern struct {
     serial: u32,
     round: u32,
-    dx: f32,
-    dz: f32,
-    ox: f32,
-    oz: f32,
-    power: f32,
-    release: u32,
+    dx: f32 = 0,
+    dz: f32 = 0,
+    ox: f32 = 0,
+    oz: f32 = 0,
+    power: f32 = 0,
+    release: u32 = 0,
 
     fn capture(g: *const r.Game, release: bool) Move {
-        return .{
-            .serial = @intCast(g.totalShots),
-            .round = @intCast(g.round),
-            .dx = g.aim[0],
-            .dz = g.aim[2],
-            .ox = g.strike[0],
-            .oz = g.strike[2],
-            .power = g.power,
-            .release = @intFromBool(release),
-        };
+        var m = Move{ .serial = @intCast(g.totalShots), .round = @intCast(g.round) };
+        // A cancelled pull can still own a finger until lift. Tell the host
+        // to clear its preview immediately, without discarding local contact.
+        if (g.role == 2 and (g.phase != .aim or g.player != 1 or g.power == 0)) return m;
+        m.dx = g.aim[0];
+        m.dz = g.aim[2];
+        m.ox = g.strike[0];
+        m.oz = g.strike[2];
+        m.power = g.power;
+        m.release = @intFromBool(release);
+        return m;
     }
     fn valid(m: Move) bool {
         const length2 = m.dx * m.dx + m.dz * m.dz;
@@ -103,13 +104,12 @@ const Snapshot = extern struct {
 };
 fn stop(g: *r.Game, m: Mode) void {
     net_close();
+    pending = null;
+    launchSpin = 0;
     mode = m;
     age = 0;
     quiet = 0;
-    g.role = 0;
-    g.friends = true;
-    g.help = false;
-    g.enter(.choose);
+    g.* = .{ .phase = .choose, .friends = true, .clock = g.clock, .muted = g.muted, .nextTable = g.nextTable, .seed = g.seed };
 }
 fn share(g: *const r.Game) void {
     var packet: Snapshot = undefined;
@@ -150,7 +150,8 @@ fn sync(g: *r.Game, p: *const Snapshot) void {
         g.round = m.round;
         g.layout();
     }
-    if (g.phase != state or g.totalShots != m.serial) {
+    const changed = g.phase != state or g.totalShots != m.serial;
+    if (changed) {
         g.enter(state);
         pending = null;
         if (state == .rolling) {
@@ -195,6 +196,26 @@ fn sync(g: *r.Game, p: *const Snapshot) void {
     }
     const pawn = p.poses[p.player];
     g.velocity = d.v(pawn.vx, pawn.vy, pawn.vz);
+    if (r.tracing and changed and state == .settle) {
+        // Recompute from the received positions, independently of the host's awards.
+        _ = printf(
+            "LAN guest round %d shots=%d/%d/%d awards=%d,%d,%d totals=%d/%d/%d nearest=%d,%d,%d alive=%u\n",
+            @as(c_int, @intCast(g.round + 1)),
+            @as(c_int, g.shots[0]),
+            @as(c_int, g.shots[1]),
+            @as(c_int, g.shots[2]),
+            g.awarded[0],
+            g.awarded[1],
+            g.awarded[2],
+            @as(c_int, g.scores[0]),
+            @as(c_int, g.scores[1]),
+            @as(c_int, g.scores[2]),
+            g.nearest(0),
+            g.nearest(1),
+            g.nearest(2),
+            p.alive & 7,
+        );
+    }
 }
 fn guest(g: *r.Game, in: d.Input) void {
     g.contactCount = 0;
@@ -239,12 +260,16 @@ fn host(g: *r.Game, in: d.Input) void {
     for (0..8) |_| {
         if (net_read(&action, @sizeOf(Move)) == 0) break;
         quiet = 0;
-        if (g.phase != .aim or g.player != 1 or action.serial != g.totalShots or action.round != g.round or g.help) continue;
+        if (g.phase != .aim or g.player != 1 or action.serial != g.totalShots or action.round != g.round) continue;
         if (!action.valid()) {
             _ = printf("LAN rejected invalid shot\n");
             stop(g, .failed);
             return;
         }
+        // A paused host still consumes preview cancellations. Releases are
+        // retried by the guest until physics resumes and the serial advances.
+        if (g.help and action.release == 1) continue;
+        if (r.tracing and g.power > 0 and action.power == 0) _ = printf("LAN guest cleared serial=%d strike=%.4f,%.4f\n", action.serial, @as(f64, action.ox), @as(f64, action.oz));
         action.apply(g);
         if (action.release == 1) {
             g.fire(g.aim * d.s(r.launchSpeed(g.power)));
@@ -287,8 +312,8 @@ pub fn update(g: *r.Game, in: d.Input) void {
         r.update(g, in);
         return;
     }
-    const escape = in.keys & 1 != 0 and !g.help and !g.drag and !g.controls.precision;
-    if ((press and r.inside(in, 76, 54, 100, 56) and !g.help) or escape) {
+    const leave = if (in.keys & 1 != 0) !controls.cancellable(g, in) else press and r.inside(in, 76, 54, 100, 56);
+    if (!g.help and leave) {
         stop(g, .solo);
         return;
     }
@@ -341,8 +366,6 @@ pub fn update(g: *r.Game, in: d.Input) void {
         g.role = if (mode == .host) 1 else 2;
         g.enter(.choose);
         quiet = 0;
-        pending = null;
-        launchSpin = 0;
         r.sound(5, 0.5);
     }
     quiet += in.dt;
@@ -350,5 +373,7 @@ pub fn update(g: *r.Game, in: d.Input) void {
         stop(g, .failed);
         return;
     }
+    const choosing = g.phase == .choose;
     if (mode == .guest) guest(g, in) else host(g, in);
+    if (r.tracing and choosing and g.phase == .walk) _ = printf("LAN table=%u bodies=%u\n", @as(u32, @intCast(g.table)), @as(u32, @intCast(g.n)));
 }

@@ -12,7 +12,7 @@ const s = d.s;
 const fl = d.fl;
 const mix = d.mix;
 const ease = d.ease;
-const counter = d.tr(6.48, 0.765, 6.82).yaw(-0.28);
+const counter = (T{ .p = v(6.48, 0.765, 6.82) + r.counterShift }).yaw(-0.28);
 
 fn palm(p: V, right: V) T {
     return .{ .p = p, .x = right, .z = d.cross(d.Y, right) };
@@ -26,7 +26,7 @@ fn pay(time: f32) void {
     // own period, bounces on the oak and skitters into the keeper's hand.
     const lift = ease((time - 0.10) / 0.41);
     const sweep = ease((time - 0.66) / 0.42);
-    const launch = v(6.85, 1.055, 7.84);
+    const launch = v(6.85, 1.055, 7.84) + r.counterShift;
     const wrist = mix(mix(near(-0.77, -1.44, 1.24), launch, lift), near(-1, -1.53, 1.12), sweep);
     const toss = palm(wrist, d.X).yaw(0.5).roll(d.pi + 0.19 * sweep).pitch(0.19 * lift);
     if (sweep < 1) hand(toss, near(-1, -1.13, 0.32), -1, 0.42 * (1 - lift) + 0.12 * sweep, 0);
@@ -39,8 +39,8 @@ fn pay(time: f32) void {
         const release = 0.51 + 0.023 * k;
         const t = d.clamp((time - release) / (land - release));
         const slide = d.clamp((time - land) / 0.22);
-        const end = v(7.54 + 0.119 * j, 0.30, 6.564 + 0.113 * l);
-        const pick = v(7.48, 0.379 + 0.02 * k, 5.901);
+        const end = v(7.54 + 0.119 * j, 0.30, 6.564 + 0.113 * l) + r.counterShift;
+        const pick = v(7.48, 0.379 + 0.02 * k, 5.901) + r.counterShift;
         const start = toss.at(v(j * 0.064, -0.125 - 0.023 * k, 0.076 + l * 0.07));
         var p = mix(start, end + v(-0.043, 0, 0.16), t);
         const bounce = @abs(@sin(slide * d.tau)) * (1 - slide);
@@ -50,14 +50,14 @@ fn pay(time: f32) void {
         d.cyl(coin, 0.102, 0.034, 12, 0xcb7e23, .brass);
         d.cyl(coin, 0.082, 0.038, 12, 0xffce57, .brass);
         d.box(coin.move(0, 0.022, 0).yaw(0.785 + k), 0.07, 0.008, 0.07, 0xba6033, .brass);
-        if (p[2] < 7.36) d.shadow(d.tr(p[0], 0.283, p[2]), 0.124, 0.109, 88);
+        if (p[2] < 7.36 + r.counterShift[2]) d.shadow(d.tr(p[0], 0.283, p[2]), 0.124, 0.109, 88);
     }
 }
 
 fn rest(g: *const r.Game, side: f32) T {
     const sign: f32 = if (g.localPlayer() == 0) 1 else -1;
     const x = if (side < 0) @as(f32, -1.86) else if (g.localPlayer() == 0) (if (g.table == 0) @as(f32, 0.72) else 1.12) else 0.28;
-    const pivot = r.origin(g) + v(sign * x, 0.122, sign * 3.64);
+    const pivot = r.origin(g) + v(sign * x, 0.122, sign * (r.halfL + 0.02));
     return palm(pivot, d.X * s(sign)).yaw(-side * 0.46);
 }
 fn elbow(side: f32) V {
@@ -79,7 +79,7 @@ fn drink(g: *const r.Game) void {
     const i = g.localPlayer();
     const anchor = r.cupAnchor(g.table, i);
     const sway = 0.029 * @sin(g.clock * 4.1);
-    const carry = near(1.01 + sway, -0.735 + sway * 0.81, 2.34);
+    const carry = near(1.01 + sway, -0.62 + sway * 0.81, 2.34);
     const yaw = std.math.atan2(-d.right[2], d.right[0]) - 0.24;
     const cupYaw = yaw + (@mod(r.cupAngle(g.table, i) - yaw + d.pi, d.tau) - d.pi) * place;
     var mug = (T{ .p = mix(mix(counter.p, carry, lift), r.origin(g) + anchor.p, place) }).yaw(-0.28 * (1 - lift) + cupYaw * lift);
@@ -105,20 +105,12 @@ fn drink(g: *const r.Game) void {
     }
 }
 
-var previous: f32 = 0;
-var lean: f32 = 0;
-var contact: V = d.zero;
-var tension: f32 = 0;
-fn takeAim(g: *const r.Game, dt: f32) void {
+fn takeAim(g: *const r.Game) void {
     const active = g.player == g.localPlayer();
-    const aiming = active and g.phase == .aim and (g.drag or g.controls.precision);
     const release = active and g.phase == .rolling and g.time < 0.156;
-    if (aiming) {
-        contact = r.origin(g) + g.bodies[g.player].pos() + g.strike + v(0, 0.113, 0);
-        tension = g.power;
-    }
-    if (!release) lean = d.clamp(lean + (if (aiming) dt else -dt) / 0.24);
-    const reach = ease(lean);
+    const gesture = @import("camera.zig").gesture;
+    const contact = gesture.contact + v(0, 0.013, 0);
+    const reach = ease(gesture.reach);
     const direction = d.cross(d.Y, d.right);
     const flick = if (release) ease(g.time / 0.156) else @as(f32, 0);
     // Only brace against our edge when the chair is within reach.
@@ -135,9 +127,9 @@ fn takeAim(g: *const r.Game, dt: f32) void {
         if (reach > 0) {
             const across = d.cross(direction, d.Y);
             const anchor = contact + direction * s(0.31 * flick) + v(0, 0.11 * @sin(flick * d.pi), 0);
-            const angle = if (side > 0) -0.66 - 0.28 * tension + 0.24 * flick else @as(f32, 0.29);
+            const angle = if (side > 0) -0.66 - 0.28 * gesture.tension + 0.24 * flick else @as(f32, 0.29);
             const tip = palm(anchor, across).yaw(angle);
-            const target = if (side > 0) tip.move(0.127, 0.093, -0.508).p else contact - across * s(1.01) - direction * s(0.47) - v(0, 0.096, 0);
+            const target = if (side > 0) tip.move(0.127, 0.093, -0.508).p else (contact - across * s(1.01) - direction * s(0.47)) * v(1, 0, 1) + v(0, 0.116, 0);
             const turn = std.math.atan2(d.dot(tip.x, resting.z), d.dot(tip.x, resting.x));
             wrist = resting.yaw(-turn * reach);
             wrist.p = mix(resting.p, target, reach) + v(0, 0.29 * @sin(reach * d.pi), 0);
@@ -149,19 +141,14 @@ fn takeAim(g: *const r.Game, dt: f32) void {
 }
 
 pub fn draw(g: *const r.Game) void {
-    const dt = g.clock - previous;
-    previous = g.clock;
     switch (g.phase) {
-        .welcome => {
-            lean = 0;
-            m.mug(counter);
-        },
+        .welcome => m.mug(counter),
         .buy => {
             pay(g.time);
             drink(g);
         },
         .choose, .walk, .wait => drink(g),
-        .arrive, .aim, .rolling => takeAim(g, dt),
-        .settle, .finish => lean = 0,
+        .arrive, .aim, .rolling => takeAim(g),
+        .settle, .finish => {},
     }
 }

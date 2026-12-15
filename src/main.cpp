@@ -27,8 +27,18 @@ void adjust(SDL_Window *win){
     left=(w-1280*scale)/2;top=(h-720*scale)/2;
 }
 void point(Input& in,float x,float y,int state){
+    const float previousX=in.x,previousY=in.y;
     in.x=(x-left)/scale;in.y=(y-top)/scale;
-    if(state==1){in.down=1;in.pressed=1;in.pressX=in.x;in.pressY=in.y;}
+    if(state==1){
+        in.down=in.pressed=1;
+        in.pressX=in.x;in.pressY=in.y;
+        in.cancelHit=0;in.maxTravel2=0;
+    }else if(in.down){
+        // SDL may deliver a complete excursion and return between two draws.
+        const float dx=in.x-in.pressX,dy=in.y-in.pressY;
+        in.maxTravel2=std::max(in.maxTravel2,dx*dx+dy*dy);
+        in.cancelHit|=cancel_hit(in.pressX,previousX,previousY,in.x,in.y);
+    }
     if(state==2){in.down=0;in.released=1;}
 }
 #include "tour.inl"
@@ -91,10 +101,12 @@ int main(int argc,char **argv) {
     SDL_SetHint(SDL_HINT_ORIENTATIONS,"LandscapeLeft LandscapeRight");
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS,"0");
     SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS,"0");
+    const bool background=tour&&windowed&&!switchTest;
+    if(background)SDL_SetHint(SDL_HINT_MAC_BACKGROUND_APP,"1");
     if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS)||SDL_Vulkan_LoadLibrary(nullptr)) {
         fprintf(stderr,"SDL Vulkan error: %s\n",SDL_GetError());return 2;
     }
-    Uint32 flags=SDL_WINDOW_VULKAN|SDL_WINDOW_SHOWN|SDL_WINDOW_ALLOW_HIGHDPI;
+    Uint32 flags=SDL_WINDOW_VULKAN|SDL_WINDOW_ALLOW_HIGHDPI|(background?SDL_WINDOW_HIDDEN:SDL_WINDOW_SHOWN);
     if(!windowed)flags|=SDL_WINDOW_FULLSCREEN_DESKTOP;
     SDL_Window *win=SDL_CreateWindow("Shards & Silver",SDL_WINDOWPOS_CENTERED_DISPLAY(0),SDL_WINDOWPOS_CENTERED_DISPLAY(0),1280,720,flags);
     if(!win){fprintf(stderr,"window: %s\n",SDL_GetError());return 3;}
@@ -112,6 +124,8 @@ int main(int argc,char **argv) {
     input.touch=TARGET_OS_IPHONE || asTouch;
     Recording recording(runner.dir);
     SDL_FingerID finger=-1;
+    SDL_Event e;
+    bool deferredPress=false;
     int old=-1;
     while(!quit && !frame.quit) {
         input.pressed=input.released=input.keys=0;
@@ -128,9 +142,12 @@ int main(int argc,char **argv) {
             break;
 #endif
         }
-        SDL_Event e;
         bool snap=false;
-        while(SDL_PollEvent(&e)){
+        while(deferredPress||SDL_PollEvent(&e)){
+            // Finish the current release with its own press coordinates first.
+            deferredPress=input.released&&(e.type==SDL_FINGERDOWN||
+                (e.type==SDL_MOUSEBUTTONDOWN&&e.button.button==SDL_BUTTON_LEFT));
+            if(deferredPress)break;
             switch(e.type){
                 case SDL_QUIT:case SDL_APP_TERMINATING:quit=true;break;
                 case SDL_APP_WILLENTERBACKGROUND:hidden=true;input.cancel=1;input.down=0;finger=-1;break;
@@ -173,7 +190,7 @@ int main(int argc,char **argv) {
                 case SDL_MOUSEBUTTONDOWN:case SDL_MOUSEBUTTONUP:
                     if(tour&&e.button.which!=replayMouse)break;
                     if(e.button.which==SDL_TOUCH_MOUSEID||finger!=-1)break;
-                    if(e.button.button==SDL_BUTTON_RIGHT)input.cancel=1;
+                    if(e.button.button==SDL_BUTTON_RIGHT&&e.type==SDL_MOUSEBUTTONDOWN)input.cancel=1;
                     if(e.button.button==SDL_BUTTON_LEFT)point(input,e.button.x,e.button.y,e.type==SDL_MOUSEBUTTONDOWN?1:2);
                     break;
                 case SDL_FINGERDOWN:case SDL_FINGERMOTION:case SDL_FINGERUP:

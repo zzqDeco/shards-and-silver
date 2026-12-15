@@ -2,6 +2,8 @@
 const d = @import("draw.zig");
 const r = @import("rules.zig");
 const h = @import("hud.zig");
+const controls = @import("controls.zig");
+const path = @import("path.zig");
 const fl = d.fl;
 const v = d.v;
 const s = d.s;
@@ -136,57 +138,51 @@ fn burst(t: d.T, b: Burst, seed: usize) void {
     }
 }
 
-// Clip the painted guide at the first object covering its centre line. This
-// is a direction aid. Deflection and rotation are resolved only by Jolt.
-fn covered(g: *const r.Game, p: d.V) bool {
-    for (g.bodies[0..g.n], 0..) |b, i| {
-        if (!b.alive or i == g.player) continue;
-        const a = d.rigid(b.pose);
-        const q = p - a.p;
-        if (@abs(d.dot(q, a.y)) > b.dim[1] * 0.5) continue;
-        const x = d.dot(q, a.x);
-        const z = d.dot(q, a.z);
-        switch (b.kind) {
-            .crest, .cup, .coin => if (x * x + z * z <= b.dim[0] * b.dim[0]) return true,
-            .shard, .log => if (@abs(x) <= b.dim[0] * 0.5 and @abs(z) <= b.dim[2] * 0.5) return true,
-        }
-    }
-    return false;
-}
-
 fn aiming(g: *const r.Game, t: d.T) void {
     edge = null;
+    if (g.controls.cancelled) return;
     const pawn = g.bodies[g.player];
     const color = r.colors[g.player];
     const at = t.move(pawn.pose.x, 0.034, pawn.pose.z);
     const cycle = g.clock * 1.35;
-    d.arc(at, 0.473, 0.024, 48, color, .ink, 214, 0);
+    d.arc(at, r.radius + 0.068, 0.024, 48, color, .ink, 214, 0);
     const active = g.drag or g.controls.precision or g.power > 0;
     for (0..4) |i| {
         const k = fl(i) * d.pi * 0.5;
-        const tab = at.yaw(k + cycle * 0.15).move(0, 0, 0.527 + 0.016 * @sin(cycle * 2)).yaw(d.pi / 4);
+        const tab = at.yaw(k + cycle * 0.15).move(0, 0, r.radius + 0.122 + 0.016 * @sin(cycle * 2)).yaw(d.pi / 4);
         d.box(tab, 0.076, 0.014, 0.076, if (active) white else color, .ink);
     }
     if (!active or g.power <= 0.03) return;
     const right = d.cross(d.Y, g.aim);
-    const maxLen = 0.96 + 5.9 * g.power;
-    var dist: f32 = 0.62;
-    while (dist < maxLen) : (dist += 0.18) {
-        const p = at.p + g.aim * s(dist);
-        const local = p - t.p;
-        if (@abs(local[0]) > r.halfW - 0.13 or @abs(local[2]) > r.halfL - 0.13) {
-            // Project at crest height. At table level the crest itself would
-            // hide a painted arrow on the last few inches of the board.
-            edge = d.project(p + v(0, 0.18, 0));
-            return;
+    // Clip the painted line to the first footprint a sliding crest reaches.
+    // The tip projects a little beyond the centre toward the contact patch.
+    const reach = 0.96 + r.halfW * g.power;
+    const start = pawn.pos();
+    const end = start + g.aim * s(reach);
+    var stop = reach;
+    for (g.bodies[0..g.n], 0..) |b, i| {
+        if (i == g.player or !b.alive) continue;
+        if (path.first(b, start, end, r.radius)) |hit| stop = @min(stop, reach * hit + r.radius * 0.65);
+    }
+    for ([_]f32{ g.aim[0], g.aim[2] }, [_]f32{ start[0], start[2] }, [_]f32{ r.halfW, r.halfL }) |dir, origin, size| {
+        if (dir == 0) continue;
+        const limit = ((if (dir > 0) size else -size) - origin) / dir;
+        if (limit <= stop) {
+            stop = limit;
+            // At a low angle the crest hides a painted arrow on the rim.
+            edge = d.project(at.p + g.aim * s(stop) + v(0, 0.18, 0));
         }
-        if (covered(g, local + g.aim * s(0.2))) break;
+    }
+    var dist: f32 = r.radius + 0.16;
+    while (dist < stop - 0.18) : (dist += 0.18) {
+        const p = at.p + g.aim * s(dist);
         const dash = d.T{ .p = p, .x = right, .z = g.aim };
         const k = if (@mod(dist - g.clock * 0.68, 1) < 0.22) @as(f32, 1.48) else 1;
         d.box(dash, 0.043 * k, 0.011, 0.083 * k, white, .ink);
     }
     // Broad, split arrowhead, projected in the same plane as the rigid body.
-    const head = d.T{ .p = at.p + g.aim * s(dist), .x = right, .z = g.aim };
+    if (edge != null) return;
+    const head = d.T{ .p = at.p + g.aim * s(stop), .x = right, .z = g.aim };
     for (r.sides) |side| {
         const wing = head.move(side * 0.107, 0.009, -0.132).yaw(-side * 0.66);
         d.box(wing, 0.105, 0.018, 0.377, ink, .ink);
@@ -213,7 +209,7 @@ pub fn world(g: *const r.Game, t: d.T) void {
     for (g.bodies[0..3], 0..) |body, i| {
         if (!body.alive or pulse[i] == 0) continue;
         const rim = t.move(body.pose.x, 0.036, body.pose.z);
-        d.arc(rim, 0.55 - pulse[i] * 0.09, 0.054 * pulse[i], 36, r.colors[i], .ink, @intFromFloat(pulse[i] * 255), 6);
+        d.arc(rim, r.radius + 0.145 - pulse[i] * 0.09, 0.054 * pulse[i], 36, r.colors[i], .ink, @intFromFloat(pulse[i] * 255), 6);
     }
     const pawn = g.bodies[g.player];
     const speed = d.clamp(pawn.pose.speed * 0.4);
@@ -259,7 +255,7 @@ fn obstruction(g: *const r.Game, idx: usize) ?f32 {
         const t = d.rigid(b.pose);
         if (@abs(d.dot(delta, right)) > halfExtent(b, t, right)) continue;
         const height = halfExtent(b, t, up);
-        if (@abs(d.dot(delta, up)) <= height) hidden = true;
+        if (path.blocks(b, eye, g.bodies[idx].pos(), 0)) hidden = true;
         const top = r.origin(g) + b.pos() + up * s(height);
         roof = @min(roof, d.project(top).y);
     }
@@ -284,6 +280,14 @@ fn ghostCoin(center: d.Point, rx: f32, ry: f32) void {
         if (i % 4 != 0) d.line(x, y, x2, y2, 2.4, silver, 245);
         a = b;
     }
+}
+
+fn aboveCancel(g: *const r.Game, x: f32, y: f32, halfWidth: f32) f32 {
+    if (!(g.drag or g.controls.precision) or g.player != g.localPlayer()) return y;
+    const pad = controls.cancelZone(g);
+    if (@abs(x - pad.x) < controls.cancelWidth / 2 + halfWidth and @abs(y - pad.y) < controls.cancelHeight / 2 + 24)
+        return pad.y - controls.cancelHeight / 2 - 24;
+    return y;
 }
 
 // A pin lives above the physical coin, clear of its engraved face. Colour
@@ -322,6 +326,7 @@ fn coins(g: *const r.Game) void {
             y = @round(@max(106, @min(roof - 27, tip.y - 72) - rise));
         }
         x = @round(@min(1220, @max(60, x)));
+        y = aboveCancel(g, x, y, 20);
         // With three coins there are at most two occupied rows to skip.
         const gap: f32 = if (settling) 95 else 37;
         const stride: f32 = if (y > 186) -39 else 39;
@@ -357,10 +362,11 @@ fn coins(g: *const r.Game) void {
     }
 }
 
-fn reticle(p: d.Point) void {
+fn reticle(p: d.Point, compact: bool) void {
     h.diamond(p.x, p.y, 3.22, ink);
     h.diamond(p.x, p.y, 2.13, gold);
     h.diamond(p.x, p.y, 1.07, white);
+    if (compact) return;
     for (r.sides) |sign| {
         d.fill(p.x + sign * 13 - 4, p.y - 2, 8, 5, ink, 255);
         d.fill(p.x - 2, p.y + sign * 13 - 4, 5, 8, ink, 255);
@@ -370,37 +376,45 @@ fn reticle(p: d.Point) void {
 }
 
 fn rubber(g: *const r.Game, input: d.Input, color: u32) void {
-    const a = g.start;
-    const b = d.Point{ .x = input.x, .y = input.y };
-    // This virtual band stays in screen space as the eye lowers. The origin
-    // remains the cancel zone even when the projected physical pin moves.
-    const axis = d.norm(v(b.y - a.y, 0, a.x - b.x));
-    const spread = 6 - 4 * g.power;
-    for (r.sides) |side| {
-        const offset = axis * s(side * spread);
-        const x = a.x + offset[0];
-        const y = a.y + offset[2];
-        d.line(x, y, b.x, b.y, 4.5, ink, 170);
-        d.line(x, y, b.x, b.y, 2, color, 218);
+    // The ring is the exact input dead zone. Neither endpoint follows the
+    // camera or the avatar's hand while the view drops toward the table.
+    const a = v(g.start.x, g.start.y, 0);
+    const b = v(input.x, input.y, 0);
+    const tone: u32 = if (g.power == 0) white else if (g.power >= 0.9) gold else color;
+    for (0..8) |i| {
+        const angle = fl(i) * d.pi / 4;
+        const arc = d.circle(angle - 0.30) * s(controls.returnRadius);
+        const end = d.circle(angle + 0.30) * s(controls.returnRadius);
+        d.line(a[0] + arc[0], a[1] + arc[2], a[0] + end[0], a[1] + end[2], 5, ink, 216);
+        d.line(a[0] + arc[0], a[1] + arc[2], a[0] + end[0], a[1] + end[2], 2.5, tone, 245);
     }
-    for (0..4) |i| {
-        const n = d.circle(fl(i) * d.pi * 0.5);
-        h.diamond(a.x + n[0] * 10, a.y + n[2] * 10, 2.31, ink);
-        h.diamond(a.x + n[0] * 10, a.y + n[2] * 10, 1.55, white);
+    h.diamond(a[0], a[1], 2, ink);
+    h.diamond(a[0], a[1], 1.15, white);
+    if (g.power == 0) return;
+    const pull = d.norm(b - a);
+    const side = v(pull[1], -pull[0], 0);
+    const spread = 7 - 4 * g.power;
+    for (r.sides) |sign| {
+        const p = a + pull * s(controls.returnRadius - 1) + side * s(sign * spread);
+        d.line(p[0], p[1], input.x, input.y, 5, ink, 193);
+        d.line(p[0], p[1], input.x, input.y, 2.5, tone, 245);
     }
-    h.diamond(b.x, b.y, 3, ink);
-    h.diamond(b.x, b.y, 2, gold);
+    h.diamond(input.x, input.y, 3.2, ink);
+    h.diamond(input.x, input.y, 2, gold);
 }
 
 fn aimCue(g: *const r.Game, input: d.Input) void {
     const body = g.bodies[g.player];
-    const center = r.origin(g) + body.pos() + v(0, 0.105, 0);
-    const hit = center + g.strike;
+    const base = r.origin(g) + body.pos();
+    const center = base + v(0, 0.1, 0);
+    const local = g.player == g.localPlayer();
+    const color = r.colors[g.player];
+    const dragging = g.drag and local;
+    if (dragging) rubber(g, input, color);
+    const hit = if (dragging or g.controls.precision) base + g.controls.contact else center + g.strike;
     if (!d.visible(hit)) return;
     const pos = d.project(center);
     const pin = d.project(hit);
-    const color = r.colors[g.player];
-    const local = g.player == g.localPlayer();
     const radius = r.radius * d.focal * 360 / d.dot(center - d.eye, d.front);
     if (!(g.drag or g.controls.precision or g.power > 0.02)) {
         if (local) {
@@ -412,7 +426,6 @@ fn aimCue(g: *const r.Game, input: d.Input) void {
         }
         return;
     }
-    if (g.drag and local) rubber(g, input, color);
     if (edge) |tip| {
         const forward = d.norm(v(tip.x - pos.x, tip.y - pos.y, 0));
         const right = v(-forward[1], forward[0], 0);
@@ -422,13 +435,18 @@ fn aimCue(g: *const r.Game, input: d.Input) void {
             d.line(tip.x, tip.y, tip.x + wing[0], tip.y + wing[1], 6, 0xff573d, 255);
         }
     }
-    reticle(pin);
-    if (!local) return;
+    reticle(pin, dragging and @abs(pin.x - g.start.x) < 36 and @abs(pin.y - g.start.y) < 36);
+    if (!local or g.power == 0) return;
 
     // Keep the readout beside the crest, away from both the touch and the aim.
     const side: f32 = if (pos.x < 260 or (pos.x < 1020 and g.drag and g.start.x < 640)) 1 else -1;
     const x = @round(pos.x + side * (@min(radius, 124) + 85));
-    const y = @round(@max(112, @min(652, pos.y - 22 - 0.16 * radius)));
+    var y = pos.y - 22 - 0.16 * radius;
+    if (dragging) {
+        y = @min(y, g.start.y - 52);
+        if (@abs(input.x - x) < 98 and @abs(input.y - y) < 55) y = input.y - 58;
+    }
+    y = @round(@max(112, @min(652, aboveCancel(g, x, y, 72))));
     h.cut(x, y + 3, 129, 37, ink, 192);
     h.cut(x, y, 126, 33, 0x4d382b, 230);
     h.cut(x, y, 123, 30, ink, 240);
@@ -442,7 +460,7 @@ fn aimCue(g: *const r.Game, input: d.Input) void {
 }
 
 pub fn overlay(g: *const r.Game, input: d.Input) void {
-    if (g.help) return;
+    if (g.help or g.controls.cancelled) return;
     if (g.phase == .settle and g.time < 1.5) {
         coins(g);
         return;
