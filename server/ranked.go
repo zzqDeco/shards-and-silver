@@ -141,9 +141,23 @@ func (l *league) resume(p *player, layout byte, id uint64) bool {
 
 func (t *contest) notify(paused byte) {
 	for _, p := range t.peers {
-		if p != nil && len(p.out) < cap(p.out) {
-			p.out <- []byte{'P', paused}
+		if p != nil {
+			p.control([]byte{'P', paused})
 		}
+	}
+}
+
+// The league lock serializes producers. Only the socket writer can take
+// packets out, so a receipt and its final snapshot can be admitted together.
+func (p *player) control(packets ...[]byte) {
+	if cap(p.out)-len(p.out) < len(packets) {
+		// A blocked control stream uses the same seat-specific reconnect
+		// path as a write timeout. Never stop the referee for one writer.
+		p.stop()
+		return
+	}
+	for _, packet := range packets {
+		p.out <- packet
 	}
 }
 
@@ -199,23 +213,26 @@ func (t *contest) expired(grace time.Duration) bool {
 	return !t.missingSince.IsZero() && time.Since(t.missingSince) >= grace
 }
 
-func (t *contest) sendFrame(i int) bool {
+func (t *contest) sendFrame(i int) {
 	p := t.peers[i]
 	if p == nil {
-		return true
+		return
 	}
-	if len(p.out)+2 > cap(p.out) {
-		return false
-	}
-	if !t.finished.IsZero() {
-		msg := le.AppendUint32([]byte{'T'}, t.receipt.Before[i].LP)
-		msg = le.AppendUint32(msg, t.receipt.After[i].LP)
-		p.out <- le.AppendUint32(msg, t.receipt.After[i].Played)
+	// Snapshots are self-contained. Skip this tick for a lagging seat,
+	// reserving room for pause, resume, a receipt and the final snapshot.
+	const controlSlots = 4
+	if t.finished.IsZero() && cap(p.out)-len(p.out) <= controlSlots {
+		return
 	}
 	frame := slices.Clone(t.frame)
 	le.PutUint32(frame[roleOffset:], uint32(i+1))
+	if !t.finished.IsZero() {
+		msg := le.AppendUint32([]byte{'T'}, t.receipt.Before[i].LP)
+		msg = le.AppendUint32(msg, t.receipt.After[i].LP)
+		p.control(le.AppendUint32(msg, t.receipt.After[i].Played), frame)
+		return
+	}
 	p.out <- frame
-	return true
 }
 
 func (l *league) run(t *contest) {
@@ -230,8 +247,8 @@ func (l *league) run(t *contest) {
 		defer l.mu.Unlock()
 		for _, p := range t.peers {
 			if p != nil {
-				if t.finished.IsZero() && len(p.out) < cap(p.out) {
-					p.out <- []byte{'D'}
+				if t.finished.IsZero() {
+					p.control([]byte{'D'})
 				}
 				close(p.out)
 			}
@@ -329,10 +346,7 @@ func (l *league) run(t *contest) {
 			t.finished = time.Now()
 		}
 		for i := range t.peers {
-			if !t.sendFrame(i) {
-				l.mu.Unlock()
-				return
-			}
+			t.sendFrame(i)
 		}
 		l.mu.Unlock()
 	}

@@ -106,7 +106,7 @@ func tableRoutes(parent context.Context, f *floor, l *league) http.Handler {
 			c.Close(websocket.StatusPolicyViolation, "wrong table path")
 			return
 		}
-		p := &player{out: make(chan []byte, 32)}
+		p := &player{out: make(chan []byte, 32), stop: stop}
 		forward := f.forward
 		if b[1] == 'S' {
 			if !f.join(p, b[3]) {

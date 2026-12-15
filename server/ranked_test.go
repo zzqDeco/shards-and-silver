@@ -356,6 +356,116 @@ func TestAbandonedMatch(t *testing.T) {
 	}
 }
 
+// Hold the third writer at the actual outbound queue. Kernel socket buffers
+// vary by platform and would make a fixed sleep an unreliable regression test.
+func TestRankedSlowSeat(t *testing.T) {
+	s := withWorker(t)
+	c := [2]*websocket.Conn{}
+	for i := range c {
+		c[i] = s.open(i, 'R', 0, 51)
+		s.until(c[i], 'W')
+	}
+	slow := &player{account: "2", offer: 51, out: make(chan []byte, 32)}
+	if !s.l.queue(slow, 0) {
+		t.Fatal("third seat refused")
+	}
+	welcome := s.until(c[0], 'S')
+	id := le.Uint64(welcome[2:])
+	s.until(c[1], 'S')
+	if b := <-slow.out; len(b) != 10 || b[1] != 3 || le.Uint64(b[2:]) != id {
+		t.Fatal("lost seating")
+	}
+	ready := make([]byte, moveBytes)
+	ready[8] = 4
+	for i, p := range c {
+		ready[0] = byte(i + 1)
+		s.send(p, ready)
+	}
+	ready[0] = 3
+	if !s.l.move(slow, ready) {
+		t.Fatal("ready refused")
+	}
+	for tick := range 4 * cap(slow.out) {
+		for i, p := range c {
+			b := s.read(p)
+			if len(b) != snapshotBytes || b[roleOffset] != byte(i+1) || b[28] != 4 {
+				t.Fatalf("seat %d lost live play on tick %d (packet %d)", i+1, tick, b[0])
+			}
+		}
+		if tick >= 64 && tick%8 == 0 {
+			if b := <-slow.out; len(b) != snapshotBytes || b[roleOffset] != 3 {
+				t.Fatal("slow reader lost its seat")
+			}
+		}
+	}
+	s.l.leave(slow)
+	for _, p := range c {
+		if s.until(p, 'P')[1] != 1 {
+			t.Fatal("disconnect did not pause")
+		}
+	}
+	back := s.open(2, 'U', 0, id)
+	if b := s.until(back, 'S'); b[1] != 3 || le.Uint64(b[2:]) != id {
+		t.Fatal("resumed a different seat or table")
+	}
+	for _, p := range []*websocket.Conn{c[0], c[1], back} {
+		if s.until(p, 'P')[1] != 0 || len(s.read(p)) != snapshotBytes {
+			t.Fatal("did not resume physics")
+		}
+	}
+	if s.a.admissions != 1 {
+		t.Fatal("charged again")
+	}
+}
+
+func TestRankedBacklogKeepsControlOrder(t *testing.T) {
+	p := &player{out: make(chan []byte, 32)}
+	game := contest{frame: make([]byte, snapshotBytes)}
+	game.peers[0] = p
+	for range 100 {
+		game.sendFrame(0)
+	}
+	game.notify(1)
+	game.notify(0)
+	game.finished = time.Now()
+	game.receipt.After[0].Played = 1
+	game.frame[28] = 7
+	game.sendFrame(0)
+	close(p.out)
+	var control [][]byte
+	for b := range p.out {
+		if len(b) != snapshotBytes || b[28] == 7 {
+			control = append(control, b)
+		}
+	}
+	if len(control) != 4 || !bytes.Equal(control[0], []byte{'P', 1}) || !bytes.Equal(control[1], []byte{'P', 0}) ||
+		len(control[2]) != 13 || control[2][0] != 'T' || le.Uint32(control[2][9:]) != 1 ||
+		len(control[3]) != snapshotBytes || control[3][28] != 7 {
+		t.Fatal("backlog swallowed pause, resume, receipt or final frame")
+	}
+}
+
+func TestRankedControlOverflowIsLocal(t *testing.T) {
+	stopped := false
+	slow := &player{out: make(chan []byte, 32), stop: func() { stopped = true }}
+	fast := &player{out: make(chan []byte, 32)}
+	game := contest{frame: make([]byte, snapshotBytes), finished: time.Now()}
+	game.peers[0], game.peers[1] = slow, fast
+	game.frame[28] = 7
+	// A burst of pause/resume notices left one slot, too few for the pair.
+	for i := range cap(slow.out) - 1 {
+		slow.control([]byte{'P', byte(i % 2)})
+	}
+	game.sendFrame(0)
+	game.sendFrame(1)
+	if !stopped || len(slow.out) != cap(slow.out)-1 {
+		t.Fatal("blocked seat received a partial result")
+	}
+	if len(fast.out) != 2 || (<-fast.out)[0] != 'T' || (<-fast.out)[28] != 7 {
+		t.Fatal("blocked seat interrupted its neighbor")
+	}
+}
+
 func TestMacReplay(t *testing.T) {
 	name := os.Getenv("SHARDS_RANKED_CAPTURE")
 	if name == "" {

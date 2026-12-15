@@ -23,6 +23,7 @@ type player struct {
 	account string
 	offer   uint64
 	out     chan []byte
+	stop    func()
 	seat    int // 0 while queued, 1 for the host, 2 and 3 for guests
 	credit  float64
 	updated time.Time

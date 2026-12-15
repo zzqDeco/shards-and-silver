@@ -33,6 +33,10 @@ The following parameters are specific to this game. The design draws on [Glicko]
 * Afterwards the change is 48 × (actual − expected) plus a catch-up term, rounded once at the end. The term is (target − LP) / 25 capped at ±10. Target is 1.5 × (pre-game MMR − 1100), floored at zero. A solo first gains 6–40, second moves within ±12, last loses 6–40. Tied first gains 0–24, tied last loses 0–24. LP never goes negative. A three-way tie is recorded with no rating or placement change.
 * A disconnect pauses play for up to 60 seconds from the first missing seat. Only the original verified account can reclaim its missing seat in that match and layout. Expired or interrupted games award nothing. The last result can be retrieved while the table is retained. Repeating a match ID with the same result returns the original receipt. Conflicting results fail. A service restart preserves settled standings and receipts. It ends live matches.
 
+### Slow connections
+
+Each ranked seat has a 32-packet queue. The referee skips ordinary snapshots for that seat when four slots remain, leaving room for pause, resume, the receipt and the final board. Each snapshot contains the full board. Other seats continue receiving updates. If a write times out or control packets cannot fit, the affected connection closes and the usual 60-second reconnection window applies to the unfinished game. Rejoining uses the original entry hold. Queue pressure alone never cancels a match.
+
 ## Reproduce in isolation
 
 Use a cached Go 1.24+ toolchain and game dependencies. These checks spawn temporary loopback services, a native Apple transport probe and independent game workers. They never need real player credentials.
