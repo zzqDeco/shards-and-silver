@@ -1,0 +1,128 @@
+package main
+
+import (
+	"encoding/binary"
+	"log"
+	"slices"
+	"sync"
+	"time"
+)
+
+// Protocol 10 relays the same little-endian packets used at the LAN table.
+// Only the first seat simulates physics. The broker owns membership and routes.
+const (
+	moveBytes     = 44
+	snapshotBytes = 1544
+	roleOffset    = 20        // Snapshot.gesture.role
+	frameBudget   = 120 << 10 // payload bytes per second in each direction per table
+)
+
+type player struct {
+	out     chan []byte
+	seat    int // 0 while queued, 1 for the host, 2 and 3 for guests
+	credit  float64
+	updated time.Time
+}
+
+type floor struct {
+	mu      sync.Mutex
+	lines   [2][]*player
+	table   [3]*player
+	started time.Time
+	bytes   int64
+}
+
+// No network I/O under mu. All sends and closes of out are serialized here.
+func (f *floor) join(p *player, layout byte) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.table[0] != nil {
+		return false
+	}
+	line := &f.lines[layout]
+	*line = append(*line, p)
+	if len(*line) < 3 {
+		announce(*line)
+		return true
+	}
+	f.started = time.Now()
+	f.bytes = 0
+	for i, seat := range *line {
+		f.table[i] = seat
+		seat.seat = i + 1
+		seat.out <- []byte{'S', byte(i + 1)}
+	}
+	*line = nil
+	return true
+}
+
+func announce(line []*player) {
+	for _, p := range line {
+		// Reserve one slot for the seating message even under frequent joins.
+		if len(p.out)+1 < cap(p.out) {
+			p.out <- []byte{'W', byte(len(line))}
+		}
+	}
+}
+
+func (f *floor) leave(p *player) {
+	f.mu.Lock()
+	if p.seat == 0 {
+		for i, line := range f.lines {
+			if j := slices.Index(line, p); j >= 0 {
+				f.lines[i] = slices.Delete(line, j, j+1)
+				announce(f.lines[i])
+				close(p.out)
+				break
+			}
+		}
+	} else if f.table[p.seat-1] == p {
+		for i, seat := range f.table {
+			close(seat.out)
+			f.table[i] = nil
+		}
+		elapsed, n := time.Since(f.started), f.bytes
+		f.mu.Unlock()
+		log.Printf("table closed, %d bytes forwarded in %.2fs (%.1f kbit/s payload)", n, elapsed.Seconds(), float64(n)*0.008/elapsed.Seconds())
+		return
+	}
+	f.mu.Unlock()
+}
+
+func (p *player) spend(n int, now time.Time) bool {
+	rate := float64(frameBudget / 16)
+	if p.seat == 1 {
+		rate *= 14
+	}
+	p.credit = min(rate/2, p.credit+now.Sub(p.updated).Seconds()*rate)
+	p.updated = now
+	p.credit -= float64(n)
+	return p.credit >= 0
+}
+
+func (f *floor) forward(p *player, b []byte) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if p.seat == 0 || f.table[p.seat-1] != p || !p.spend(len(b), time.Now()) {
+		return false
+	}
+	to := 1
+	if p.seat == 1 {
+		if len(b) != snapshotBytes {
+			return false
+		}
+		to = int(binary.LittleEndian.Uint32(b[roleOffset:]))
+		if to != 2 && to != 3 {
+			return false
+		}
+	} else if len(b) != moveBytes || binary.LittleEndian.Uint32(b) != uint32(p.seat) {
+		return false
+	}
+	select {
+	case f.table[to-1].out <- b:
+		f.bytes += int64(len(b))
+		return true
+	default:
+		return false // Slow consumers end the match, never grow a backlog.
+	}
+}
