@@ -22,7 +22,7 @@ pub fn main() void {
     vector("sunlight", l.sun);
     vector("shadowCenter", l.shadowCenter);
     vector("shadowExtent", l.shadowExtent);
-    vector("firePoint", l.hearth.move(0, 1.62, 1.58).p);
+    vector("firePoint", l.firePoint);
     vector("wheelPoint", l.wheel.move(0, 0.537, 0).p);
     vector("barBounce", l.bar.move(0, 0.48, 0).p);
     lights("porch", &l.porch, 0);

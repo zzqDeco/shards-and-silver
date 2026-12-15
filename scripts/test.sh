@@ -12,7 +12,8 @@ for name in logic bounce; do
   clang++ -O2 -std=c++17 -DSHARDS_PROBES -Isrc "tests/$name.cpp" "${objects[@]}" -o "build/test-$name"
   "build/test-$name"
 done
-clang++ -O2 -std=c++17 -DSHARDS_TEST -I.deps tests/audio.mm -framework Foundation -framework CoreAudio -framework AudioToolbox -o build/test-audio
+scripts/zig.sh build-obj src/listener.zig -target aarch64-macos.14.0 -O ReleaseFast -lc -femit-bin=build/listener.o
+clang++ -O2 -std=c++17 -DSHARDS_TEST -I.deps tests/audio.mm build/listener.o -framework Foundation -framework CoreAudio -framework AudioToolbox -o build/test-audio
 build/test-audio
 clang++ -O2 -std=c++17 tests/transport.cpp -o build/test-transport
 build/test-transport

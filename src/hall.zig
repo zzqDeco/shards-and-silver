@@ -445,7 +445,7 @@ fn taproom(time: f32) void {
     for (sides) |s| rect(runner, 0, 0.009, s * 0.778, 9.47, 0.008, 0.051, brass, .cloth);
 
     tallSeat(r.barSeat);
-    for ([_]f32{ -18.43, -15.76, -12.83, -10.14, -7.19, -4.58, -1.82 }, 0..) |x, i| {
+    for (layout.stools, 0..) |x, i| {
         const chair = counter.move(x, floor, 2.1);
         tallSeat(chair);
         const mark = counter.move(x, 0.285, 0.26);
@@ -519,11 +519,12 @@ fn backRoom(time: f32) void {
     rect(runner, 0, -1.341, 0.808, 2.43, 0.069, 0.016, brass, .cloth);
     for (0..13) |i| rect(runner, (fl(i) - 6) * 0.186, -1.53, 0.79, 0.112, 0.109, 0.064, 0xb96f48, .cloth);
     for (0..2) |i| {
-        const x = -8.27 + 2.592 * fl(i);
-        tallSeat(tr(x, floor, -10.901));
+        const chair = layout.rearGuests.move(2.592 * fl(i), 0, 0);
+        const x = chair.p[0];
+        tallSeat(chair);
         bottle(tr(x + 0.531, -0.317, -13.14), i * 8);
         m.candle(tr(x, -0.286, -13.14), time, x);
-        people.patron(tr(x, floor + 0.32, -10.901).yaw(if (i == 0) pi - 0.454 else pi + 0.26), i, time);
+        people.patron(chair.move(0, 0.32, 0).yaw(if (i == 0) pi - 0.454 else pi + 0.26), i, time);
     }
     // A copper chafing pot on an articulated hook above the service bench.
     const hook = tr(-4.137, 2.072, -12.36);
@@ -607,7 +608,7 @@ fn gallery(time: f32) void {
     cask(tr(-5.916, floor, 16.672), time, false);
     cask(tr(-3.904, floor, 16.723), time, true);
     rug(tr(1.51, floor + 0.012, 12.931), 8.113);
-    if (inView(-8.78, 13.98, 3.46, 3.38)) snug(tr(-8.78, -0.318, 13.98).yaw(-0.845), time);
+    if (inView(-8.78, 13.98, 3.46, 3.38)) snug(layout.snug, time);
 }
 
 fn farWall(g: *const r.Game) void {

@@ -22,7 +22,7 @@ targets:
     platform: iOS
     sources:
       - path: src
-        excludes: ["*.zig", "*.inl"]
+        excludes: ["*.zig", "*.inl", "sound"]
       - path: LICENSE
         buildPhase: resources
       - path: ThirdPartyNotices.txt

@@ -159,7 +159,7 @@ def encode(seat):
     frames = len((seat / "timeline.csv").read_text().splitlines()) - 1
     movie = seat / "gameplay.mp4"
     sp.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-framerate", "30", "-i", sequence / "%05d.ppm",
-            "-f", "f32le", "-ar", "48000", "-ac", "1", "-i", seat / "mix.f32",
+            "-f", "f32le", "-ar", "48000", "-ac", "2", "-i", seat / "mix.f32",
             "-pix_fmt", "yuv420p", "-preset", "veryfast", "-crf", "18", "-c:v", "libx264", "-c:a", "aac",
             "-movflags", "+faststart", movie], check=True)
     count = sp.check_output(["ffprobe", "-v", "error", "-count_frames", "-select_streams", "v:0",

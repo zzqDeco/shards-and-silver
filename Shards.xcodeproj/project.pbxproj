@@ -29,12 +29,12 @@
 		50C0196DE8CFE4E7E69B53CE /* lan.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = lan.cpp; sourceTree = "<group>"; };
 		52AFDB585E24DE02F301C7F0 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		52FAA4FC4A200A3493FF2F69 /* vk.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = vk.cpp; sourceTree = "<group>"; };
+		682485E74CBFE2FDDE355D44 /* ambience.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ambience.h; sourceTree = "<group>"; };
 		6F1085702AEFFDA44BE2F6BE /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		7ACF96FBBE6C1C87DAFA7275 /* Shards.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Shards.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		7C441A4D675CFA05131B6D46 /* main.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = main.cpp; sourceTree = "<group>"; };
 		80649BAAA199718F42ED0405 /* bridge.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = bridge.h; sourceTree = "<group>"; };
 		82C111E5A883D1E0C85822E7 /* font.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = font.cpp; sourceTree = "<group>"; };
-		93FFD4900DB8BB7095DE56E9 /* font.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = font.h; sourceTree = "<group>"; };
 		97FADA334F278E15798A822C /* vk.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = vk.h; sourceTree = "<group>"; };
 		B62E5900696B5019BFBB7E00 /* audio.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = audio.mm; sourceTree = "<group>"; };
 		D33DB17C7ACF520172F9AB88 /* physics.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = physics.cpp; sourceTree = "<group>"; };
@@ -54,10 +54,10 @@
 		B890691162AC1DC826D59A2F /* src */ = {
 			isa = PBXGroup;
 			children = (
+				682485E74CBFE2FDDE355D44 /* ambience.h */,
 				B62E5900696B5019BFBB7E00 /* audio.mm */,
 				80649BAAA199718F42ED0405 /* bridge.h */,
 				82C111E5A883D1E0C85822E7 /* font.cpp */,
-				93FFD4900DB8BB7095DE56E9 /* font.h */,
 				50C0196DE8CFE4E7E69B53CE /* lan.cpp */,
 				0B5C3F1EB3950967C8F12C94 /* language.mm */,
 				7C441A4D675CFA05131B6D46 /* main.cpp */,

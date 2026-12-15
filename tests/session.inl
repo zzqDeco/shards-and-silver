@@ -421,7 +421,7 @@ struct Session {
         auto name=snapshot(f);
         auto still=name?dir+name+".ppm":"";
         if(film && (host || first)){
-            float samples[1600];
+            float samples[3200];
             sound_offline(samples,1600);
             audio.write(reinterpret_cast<const char*>(samples),sizeof(samples));
             timeline<<frames<<','<<frames/30.f<<','<<f.state<<','<<f.player<<','<<f.round+1<<','<<f.shots<<','

@@ -3,7 +3,6 @@ const r = @import("rules.zig");
 pub var warmup = @import("warmup.zig").Range{};
 const effects = @import("effects.zig");
 pub var game = r.Game{};
-extern fn sound_room(openness: f32, seated: c_int) void;
 extern fn language_chinese() c_int;
 extern fn save_language(chinese: c_int) void;
 
@@ -17,11 +16,15 @@ export fn game_update(input: *const d.Input, frame: *d.Frame) void {
     effects.step(visible, input.dt);
     @import("camera.zig").update(visible, frame, input.dt);
     @import("world.zig").draw(visible, input.dt);
-    const seated = switch (visible.phase) {
-        .wait, .arrive, .setting, .aim, .rolling, .settle, .finish => true,
-        else => false,
+    const focus: f32 = switch (visible.phase) {
+        .aim => if (visible.drag or visible.controls.precision) 1 else 0.88,
+        .rolling => 1,
+        .wait, .arrive, .setting, .settle, .finish => 0.62,
+        .welcome => if (visible.inn.mode == .talking or visible.inn.mode == .gift) 0.52 else 0,
+        else => 0,
     };
-    sound_room(if (game.phase == .opening) d.ease((game.time - 1.22) / 1.16) else 1, @intFromBool(seated));
+    const door = if (game.phase == .opening) d.ease((game.time - 1.22) / 1.16) else 1;
+    @import("listener.zig").sound_listener(&frame.camera, door, focus);
     @import("hud.zig").draw(visible, input.*);
     effects.overlay(visible, input.*);
 }
