@@ -9,6 +9,7 @@ base="$app/Contents"
 mkdir -p "$base"/{MacOS,Frameworks,Resources}
 cp macos/Info.plist "$base/"
 cp macos/Crest.icns "$base/Resources/"
+cp -R ios/{en,zh-Hans}.lproj "$base/Resources/"
 cp build/macosx/Shards "$base/MacOS/"
 cp LICENSE ThirdPartyNotices.txt "$base/Resources/"
 if [[ $(cat build/macosx/driver.txt) == kosmic ]]; then

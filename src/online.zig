@@ -1,3 +1,4 @@
+const Notice = @import("i18n.zig").Notice;
 const ui = @import("ui.zig");
 // Protocol 9. Each client animates its own walk and setup. Only the host
 // advances physics. Seat zero is the host; each TCP stream owns one seat.
@@ -21,7 +22,7 @@ pub const Mode = enum(u8) { solo = 0, entering = 2, joining = 3, host = 4, guest
 pub const State = struct {
     mode: Mode = .solo,
     digits: [9]u8 = @splat(' '),
-    errorHint: []const u8 = "",
+    errorHint: ?Notice = null,
     connected: usize = 0,
     ready: usize = 0,
     canStartDuo: bool = false,
@@ -41,16 +42,13 @@ pub const State = struct {
     sentPhase: r.State = .opening,
     sentLinks: u32 = 0,
 };
-const disconnected = "连接中断，对局已结束";
-const rejected = "连接失败，请检查桌号、版本和局域网";
-
-fn departure(g: *const r.Game, seat: u32) []const u8 {
-    if (g.phase == .finish) return "";
+fn departure(g: *const r.Game, seat: u32) ?Notice {
+    if (g.phase == .finish) return null;
     return switch (seat) {
-        0 => "房主已离桌",
-        1 => "赤隼已离桌，本局结束",
-        2 => "暮鸦已离桌，本局结束",
-        else => disconnected,
+        0 => .host_left,
+        1 => .hawk_left,
+        2 => .raven_left,
+        else => .disconnected,
     };
 }
 
@@ -59,9 +57,9 @@ fn room(g: *r.Game) void {
     g.net.ready = @popCount(g.net.waiting);
     g.net.canStartDuo = !g.net.locked and g.net.links == 3 and g.net.waiting == 3;
 }
-fn leave(g: *r.Game, hint: []const u8) void {
+fn leave(g: *r.Game, hint: ?Notice) void {
     if (g.net.mode == .host) net_drain() else net_close();
-    g.net = .{ .errorHint = hint, .mode = if (hint.len == 0) .solo else .failed };
+    g.net = .{ .errorHint = hint, .mode = if (hint == null) .solo else .failed };
     if (g.phase != .returning) g.enter(if (g.phase == .choose) .welcome else .returning);
 }
 
@@ -312,29 +310,29 @@ fn localInput(g: *r.Game, in: d.Input) void {
 }
 fn guest(g: *r.Game, in: d.Input) void {
     const status = net_status(0);
-    if (status < 0) return leave(g, if (g.net.mode == .joining) rejected else if (g.phase == .finish) "" else disconnected);
+    if (status < 0) return leave(g, if (g.net.mode == .joining) .rejected else if (g.phase == .finish) null else .disconnected);
     if (status == 0) return;
     g.contactCount = 0;
     var p: Snapshot = undefined;
     while (true) {
         const got = net_read(0, &p, @sizeOf(Snapshot));
-        if (got < 0) return leave(g, if (g.phase == .finish) "" else disconnected);
+        if (got < 0) return leave(g, if (g.phase == .finish) null else .disconnected);
         if (got == 0) break;
         if (p.gesture.phase == @backingInt(r.State.returning)) return leave(g, departure(g, p.player));
-        if (!p.valid()) return leave(g, "酒桌数据不一致，已离桌");
+        if (!p.valid()) return leave(g, .invalid_table);
         const role = p.gesture.role;
         const state: r.State = @fromBackingInt(@intCast(p.gesture.phase));
         g.net.links = p.connected_mask;
         g.net.waiting = p.ready_mask;
         if (g.net.mode == .joining) {
-            if (state != .walk and state != .wait) return leave(g, rejected);
+            if (state != .walk and state != .wait) return leave(g, .rejected);
             g.net.mode = .guest;
             g.role = @intCast(role);
             g.reset(p.gesture.table);
             r.sound(5, 0.5);
             if (r.tracing()) _ = printf("LAN table=%u bodies=%u role=%d\n", p.gesture.table, @as(u32, @intCast(g.n)), role);
         } else if (role != g.role) {
-            if (g.net.locked or g.role != 3 or role != 2) return leave(g, rejected);
+            if (g.net.locked or g.role != 3 or role != 2) return leave(g, .rejected);
             // Same chair in the room. Keep the walk and handoff on their
             // current frame while rotating the board to the new seat.
             g.role = 2;
@@ -344,30 +342,30 @@ fn guest(g: *r.Game, in: d.Input) void {
             }
             if (r.tracing()) _ = printf("LAN reseated role=2 placed=%u\n", g.placed);
         }
-        if (g.net.locked and p.players != g.players) return leave(g, rejected);
+        if (g.net.locked and p.players != g.players) return leave(g, .rejected);
         if (p.gesture.table != g.table) {
             // A replay switches layout. The same setup announcement repeats
             // until each peer finishes its animation, but restart runs once.
-            if (!g.net.live or state != .setting) return leave(g, rejected);
+            if (!g.net.live or state != .setting) return leave(g, .rejected);
             g.net.live = false;
             g.net.pending = null;
             g.restart();
             p.place(g);
         }
         if (state == .walk or state == .wait) {
-            if (g.net.locked) return leave(g, rejected);
+            if (g.net.locked) return leave(g, .rejected);
             continue;
         }
         if (state == .arrive or state == .setting) {
             if (!g.net.locked) {
-                if (g.phase != .wait) return leave(g, rejected);
+                if (g.phase != .wait) return leave(g, .rejected);
                 g.net.locked = true;
                 g.beginMatch(p.players);
                 p.place(g);
             }
             continue;
         }
-        if (!g.net.locked) return leave(g, rejected);
+        if (!g.net.locked) return leave(g, .rejected);
         if (r.tracing() and !g.net.live) {
             var gap: f32 = 0;
             for (g.bodies, p.poses) |b, pose| {
@@ -387,7 +385,7 @@ fn guest(g: *r.Game, in: d.Input) void {
         .walk, .wait, .arrive, .setting => r.update(g, in),
         else => localInput(g, in),
     }
-    if (g.phase == .returning) return leave(g, "");
+    if (g.phase == .returning) return leave(g, null);
     // The same release is retried until the authoritative serial advances.
     const action = g.net.pending orelse Move.capture(g, false);
     g.net.heartbeat -= in.dt;
@@ -440,14 +438,14 @@ fn host(g: *r.Game, in: d.Input) void {
     if (g.phase == .aim and !g.net.live) localInput(g, in) else r.update(g, in);
     if (g.phase == .returning) {
         share(g, 0);
-        return leave(g, "");
+        return leave(g, null);
     }
     if (g.net.live and g.phase == .setting) {
         g.net.live = false;
         g.net.seated = 0;
         g.net.launchSpin = 0;
     }
-    if (!g.net.locked and net_accept() < 0) return leave(g, "无法接待好友，请重新开桌");
+    if (!g.net.locked and net_accept() < 0) return leave(g, .accept_failed);
     for (0..2) |i| {
         const bit = @as(u32, 2) << @intCast(i);
         if (!receive(g, @intCast(i), bit)) {
@@ -503,7 +501,7 @@ fn open(g: *r.Game) void {
         return;
     }
     const code = net_open(1, 0);
-    if (code < 0) return leave(g, "开桌失败，请检查局域网或已有酒桌");
+    if (code < 0) return leave(g, .host_failed);
     var n: u32 = @intCast(code);
     for (0..9) |i| {
         g.net.digits[8 - i] = @intCast(n % 10 + 48);
@@ -528,7 +526,7 @@ fn enterCode(g: *r.Game, in: d.Input) void {
         if (g.net.length != g.net.digits.len) return;
         var code: u32 = 0;
         for (g.net.digits) |ch| code = code * 10 + ch - 48;
-        if (net_open(0, code) < 0) return leave(g, rejected);
+        if (net_open(0, code) < 0) return leave(g, .rejected);
         g.net.mode = .joining;
     } else if (g.net.length < g.net.digits.len) {
         g.net.digits[g.net.length] = if (i == 10) '0' else 49 + i;
@@ -547,7 +545,7 @@ pub fn update(g: *r.Game, in: d.Input) void {
     }
     if (g.phase == .choose) {
         g.clock += in.dt;
-        if (in.keys & 1 != 0 or (in.pressed != 0 and ui.back.hot(in))) return leave(g, "");
+        if (in.keys & 1 != 0 or (in.pressed != 0 and ui.back.hot(in))) return leave(g, null);
         if (g.net.mode == .entering) return enterCode(g, in);
     }
     if (g.net.mode == .host) host(g, in) else guest(g, in);

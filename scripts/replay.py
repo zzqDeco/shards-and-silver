@@ -26,6 +26,8 @@ def play(out, args):
     def start(name, *flags):
         seat = out / name
         seat.mkdir()
+        if args.bilingual:
+            flags += ("-ShardsLanguage", "zh" if name == "red" else "en")
         if args.leave:
             flags += ("--leave",)
         if args.film:
@@ -170,6 +172,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for option in ("second", "duo", "rematch", "leave", "sim", "film"):
         parser.add_argument("--" + option, action="store_true")
+    parser.add_argument("--bilingual", action="store_true",
+                        help="Play with a Chinese Hawk and English Stag and Raven")
     parser.add_argument("--out", type=Path)
     opt = parser.parse_args()
     if opt.leave and not opt.rematch:

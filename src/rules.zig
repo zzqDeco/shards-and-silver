@@ -48,7 +48,7 @@ pub const Body = struct {
 };
 pub const sides = [_]f32{ -1, 1 };
 pub const colors = [_]u32{ 0x29d5bc, 0xff694e, 0x8e92ff };
-pub const names = [_][]const u8{ "苍鹿", "赤隼", "暮鸦" };
+const i18n = @import("i18n.zig");
 // Bar coordinates start on the long worktop opposite the keeper.
 // +X runs towards the front door, +Z faces out into the room.
 pub const bar = room.bar;
@@ -225,6 +225,7 @@ pub const Game = struct {
     power: f32 = 0,
     help: bool = false,
     muted: bool = false,
+    language: ?i18n.Language = null,
     hit: f32 = 0,
     drop: f32 = 0,
     lost: usize = 0,
@@ -250,9 +251,15 @@ pub const Game = struct {
     pub fn returnDuration(g: *const Game) f32 {
         return if (g.turningBack()) g.leftAt + 1.13 else returnSeconds;
     }
+    pub fn locale(g: *const Game) i18n.Language {
+        return g.language orelse .en;
+    }
+    pub fn words(g: *const Game) *const i18n.Copy {
+        return g.locale().copy();
+    }
     pub fn enter(g: *Game, state: State) void {
         if (state == .welcome) {
-            g.* = .{ .net = g.net, .phase = .welcome, .clock = g.clock, .muted = g.muted, .nextTable = g.nextTable };
+            g.* = .{ .net = g.net, .phase = .welcome, .clock = g.clock, .muted = g.muted, .language = g.language, .nextTable = g.nextTable };
             return;
         }
         if (state == .returning) {
@@ -343,7 +350,7 @@ pub const Game = struct {
         g.enter(.setting);
     }
     pub fn reset(g: *Game, table: usize) void {
-        g.* = .{ .net = g.net, .clock = g.clock, .role = g.role, .table = table, .nextTable = 1 - table, .muted = g.muted, .players = g.players };
+        g.* = .{ .net = g.net, .clock = g.clock, .role = g.role, .table = table, .nextTable = 1 - table, .muted = g.muted, .language = g.language, .players = g.players };
         g.prepare();
         g.enter(.walk);
     }
@@ -575,6 +582,11 @@ pub fn update(g: *Game, input: d.Input) void {
     switch (g.phase) {
         .opening, .returning, .setting => unreachable,
         .welcome => {
+            if (press and ui.language.hot(input)) {
+                g.language = g.locale().other();
+                sound(0, 0.48);
+                return;
+            }
             if (press and ui.layout.hot(input)) {
                 g.nextTable = 1 - g.nextTable;
                 sound(0, 0.48);

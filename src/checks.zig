@@ -115,6 +115,9 @@ fn testMenu() !void {
     step(&g, click(ui.host));
     const outside = d.scene.eye;
     try finishPhase(&g, .opening, r.openSeconds, .welcome);
+    if (g.locale() != .en) return error.DefaultLanguage;
+    step(&g, click(ui.language));
+    if (g.phase != .welcome or g.locale() != .zh) return error.LanguageControl;
     const stool = d.scene.eye;
     if (outside[2] - stool[2] < 6) return error.MissingEntranceWalk;
     step(&g, click(ui.help));
@@ -142,6 +145,9 @@ fn testMenu() !void {
     g.reset(g.nextTable);
     rest(&g, 146);
     try returnToInn(&g);
+    if (g.locale() != .zh) return error.LanguageReset;
+    step(&g, click(ui.language));
+    if (g.locale() != .en or g.phase != .welcome) return error.LanguageControl;
     g.role = 1;
     g.reset(0);
     rest(&g, 8);

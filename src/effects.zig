@@ -543,10 +543,10 @@ pub fn overlay(g: *const r.Game, input: d.Input) void {
         h.cut(640, y, 203, 35, ink, 206);
         if (lost.kind == .crest) {
             h.icon(569, y, lost.local, 1.8, r.colors[lost.local]);
-            h.text(660, y, 20, white, "家徽出界");
+            h.text(660, y, 20, white, g.words().lost_crest);
         } else {
             h.num(568, y, 22, gold, r.coinValues[lost.local]);
-            h.text(661, y, 20, white, "银币落桌");
+            h.text(661, y, 20, white, g.words().lost_coin);
         }
     }
 }

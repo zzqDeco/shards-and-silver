@@ -7,12 +7,12 @@
   <key>CFBundleIdentifier</key><string>games.emberhall.shardsandsilver.macdemo</string>
   <key>CFBundleExecutable</key><string>Shards</string>
   <key>CFBundleIconFile</key><string>Crest.icns</string>
-  <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleVersion</key><string>1</string>
   <key>CFBundleShortVersionString</key><string>0.1.0</string>
   <key>LSMinimumSystemVersion</key><string>26.0</string>
   <key>NSHighResolutionCapable</key><true/>
-  <key>NSLocalNetworkUsageDescription</key><string>与同一局域网的好友一起在酒馆对局。</string>
+  <key>NSLocalNetworkUsageDescription</key><string>Connect to friends at the same game table on your local network.</string>
 </dict>
 </plist>

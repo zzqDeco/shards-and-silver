@@ -19,6 +19,9 @@
 #if __APPLE__
 #include <TargetConditionals.h>
 #endif
+#if TARGET_OS_IPHONE
+bool attachGameWindow(SDL_Window *);
+#endif
 extern "C" void net_close();
 namespace {
 struct Viewport {
@@ -80,13 +83,21 @@ int main(int argc,char **argv) try {
     SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS,"0");
     if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS)||SDL_Vulkan_LoadLibrary(nullptr))
         throw std::runtime_error(SDL_GetError());
-    Uint32 flags=SDL_WINDOW_VULKAN|SDL_WINDOW_ALLOW_HIGHDPI|(background?SDL_WINDOW_HIDDEN:SDL_WINDOW_SHOWN);
+    Uint32 flags=SDL_WINDOW_VULKAN|SDL_WINDOW_ALLOW_HIGHDPI|((background||TARGET_OS_IPHONE)?SDL_WINDOW_HIDDEN:SDL_WINDOW_SHOWN);
     if(!windowed)flags|=SDL_WINDOW_FULLSCREEN_DESKTOP;
     SDL_Window *win=SDL_CreateWindow("Shards & Silver",SDL_WINDOWPOS_CENTERED_DISPLAY(0),SDL_WINDOWPOS_CENTERED_DISPLAY(0),1280,720,flags);
     if(!win)throw std::runtime_error(SDL_GetError());
+#if TARGET_OS_IPHONE
+    if(!attachGameWindow(win))throw std::runtime_error(SDL_GetError());
+#endif
+    vk_start(win);
+#if TARGET_OS_IPHONE
+    // SDL replaces its initial view when creating the Vulkan surface.
+    SDL_ShowWindow(win);
+#endif
     adjust(win);
     printf("window=%dx%d fullscreen=%d\n",view.w,view.h,!windowed);
-    vk_start(win);physics_init();
+    physics_init();
     stm_setup();
     Input input{};
     std::vector<PointerSample> samples;
