@@ -42,7 +42,7 @@ pub const State = struct {
     tail: [18]d.V = undefined,
     length: usize = 0,
     notch: usize = 0,
-    pulse: [r.cupStart]f32 = @splat(0),
+    pulse: [r.tokenCount]f32 = @splat(0),
     release: d.V = undefined,
     edge: ?d.Point = null,
 };
@@ -371,7 +371,7 @@ fn coins(g: *const r.Game) void {
     var pins: [r.coinValues.len]Pin = undefined;
     var n: usize = 0;
     for (r.coinValues, 0..) |_, i| {
-        const index = r.coinStart + i;
+        const index = r.coinIndex(i);
         const body = g.bodies[index];
         if (!body.alive) continue;
         const p = body.pos();
@@ -414,7 +414,7 @@ fn coins(g: *const r.Game) void {
         const value = r.coinValues[pin.coin];
         const awarded = pin.rise > 0;
         const w: f32 = if (awarded) 84 else if (value == 3) 35 else 29;
-        const bump = g.effects.pulse[r.coinStart + pin.coin] * 6;
+        const bump = g.effects.pulse[r.coinIndex(pin.coin)] * 6;
         h.cut(x, y + 2, w + 4 + bump, 34 + bump, ink, 211);
         h.cut(x, y, w + bump, 30 + bump, pin.color, 255);
         h.cut(x, y, w - 5, 25, ink, 250);
@@ -537,14 +537,14 @@ pub fn overlay(g: *const r.Game, input: d.Input) void {
     coins(g);
     if (g.phase == .aim) aimCue(g, input);
     if (g.drop > 0) {
-        const crest = g.lost < r.coinStart;
+        const lost = g.bodies[g.lost];
         const y = 676 - 11 * d.ease(1 - g.drop);
         h.cut(640, y, 203, 35, ink, 206);
-        if (crest) {
-            h.icon(569, y, g.lost, 1.8, r.colors[g.lost]);
+        if (lost.kind == .crest) {
+            h.icon(569, y, lost.local, 1.8, r.colors[lost.local]);
             h.text(660, y, 20, white, "家徽出界");
         } else {
-            h.num(568, y, 22, gold, r.coinValues[g.lost - r.coinStart]);
+            h.num(568, y, 22, gold, r.coinValues[lost.local]);
             h.text(661, y, 20, white, "银币落桌");
         }
     }

@@ -65,7 +65,7 @@ fn carry(g: *const r.Game, i: usize, time: f32) T {
     const rise = ease((time + 1.69) / 0.615);
     const push = ease((time + 1.205) / 0.91);
     const seat = r.seats[i] * v(1, 0, 1);
-    const direction = d.norm((g.bodies[r.shardStart + i].pos() - seat) * v(1, 0, 1));
+    const direction = d.norm((g.bodies[r.propIndex(i)].pos() - seat) * v(1, 0, 1));
     const forward = d.norm(d.mix(start.z, direction, 0.64));
     var lift = start.p + start.x * s(0.081 * @sin(d.pi * rise)) + d.Y * s(1.534 * rise);
     // The long ornament clears the sallet on its way past the far seat.
@@ -76,7 +76,7 @@ fn carry(g: *const r.Game, i: usize, time: f32) T {
     const arc = 0.145 + 0.063 * fl(i);
     var contact = d.mix(lift, extension, push) + d.Y * s(arc * @sin(d.pi * push));
     const lower = ease((time + 0.341) / 0.341);
-    const end = d.rigid(g.bodies[r.shardStart + i].pose);
+    const end = d.rigid(g.bodies[r.propIndex(i)].pose);
     const place = relic.anchor(end, r.shardWidths[i]);
     const across = ease((time + 0.583) / 0.513);
     contact += (place - contact) * v(across, lower, across);
@@ -101,7 +101,7 @@ pub fn hand(g: *const r.Game, id: usize) ?Hand {
     };
     for (r.coinValues, 0..) |_, i| {
         if (i % g.players != id) continue;
-        const time = g.time - land(g, r.coinStart + i) + coinFlight;
+        const time = g.time - land(g, r.coinIndex(i)) + coinFlight;
         if (time < -0.198 or time >= 0.211) continue;
         return .{
             .wrist = flick(g, i, time),

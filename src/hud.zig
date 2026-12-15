@@ -390,7 +390,7 @@ fn results(g: *const r.Game, in: d.Input) void {
             cut(455, y - 1, diameter, diameter, 0xe5e7e7, 255);
             cut(455, y - 1, diameter - 6, diameter - 6, 0xa3bfd4, 255);
             num(455, y - 1, 23, ink, amount);
-            if (win < 0) text(683, y, 22, faded, if (g.bodies[r.coinStart + i].alive) "银币无主" else "银币出界") else {
+            if (win < 0) text(683, y, 22, faded, if (g.bodies[r.coinIndex(i)].alive) "银币无主" else "银币出界") else {
                 const id: usize = @intCast(win);
                 icon(556, y, id, 3, r.colors[id]);
                 text(657, y, 23, paper, playerLabel(g, id));

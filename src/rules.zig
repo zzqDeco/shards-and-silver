@@ -87,7 +87,8 @@ pub fn tracing() bool {
 pub const coinValues = [_]u8{ 1, 1, 3, 1 };
 pub const coinRadii = [_]f32{ 0.283, 0.283, 0.435, 0.283 };
 pub const coinStart = 3;
-pub const cupStart = coinStart + coinValues.len;
+pub const tokenCount = coinStart + coinValues.len;
+const cupStart = tokenCount;
 pub const shardStart = cupStart + 3;
 pub const shardWidths = [_]f32{ shapes.shortWidth, shapes.longWidth, shapes.shortWidth };
 pub const logStart = shardStart + shardWidths.len;
@@ -106,6 +107,9 @@ pub fn coinIndex(i: usize) usize {
 }
 pub fn propIndex(i: usize) usize {
     return shardStart + i;
+}
+pub fn timberIndex(i: usize) usize {
+    return logStart + i;
 }
 pub fn cupIndex(i: usize) usize {
     return cupStart + i;
@@ -373,9 +377,18 @@ pub const Game = struct {
     pub fn coins(g: *const Game) []const Body {
         return g.bodies[coinStart..cupStart];
     }
+    pub fn editCoins(g: *Game) []Body {
+        return g.bodies[coinStart..cupStart];
+    }
+    pub fn props(g: *const Game) []const Body {
+        return g.bodies[shardStart..logStart];
+    }
+    pub fn timbers(g: *const Game) []const Body {
+        return g.bodies[logStart..];
+    }
     pub fn nearest(g: *const Game, coin: usize) i32 {
-        if (!g.bodies[coinStart + coin].alive) return -1;
-        const p = g.bodies[coinStart + coin].pos();
+        if (!g.coins()[coin].alive) return -1;
+        const p = g.coins()[coin].pos();
         var best: f32 = 1.0e8;
         var result: i32 = -1;
         for (g.bodies[0..g.players], 0..) |b, i| {
@@ -390,7 +403,7 @@ pub const Game = struct {
         return result;
     }
     pub fn anyCoin(g: *const Game) bool {
-        for (g.bodies[coinStart..cupStart]) |b| if (b.alive) return true;
+        for (g.coins()) |b| if (b.alive) return true;
         return false;
     }
     pub fn advance(g: *Game) void {
@@ -528,9 +541,9 @@ pub fn update(g: *Game, input: d.Input) void {
         for (g.bodies[0..g.n], 0..) |b, i| {
             if (!b.alive or b.kind == .cup or !crossed(g, dt, @import("staging.zig").land(g, i))) continue;
             switch (b.kind) {
-                .shard => if (i == shardStart) sound(11, 0.85),
+                .shard => if (b.local == 0) sound(11, 0.85),
                 .coin => sound(2, 0.46),
-                .log => if (i == logStart or i == logStart + 5 or i == g.n - 1) sound(3, 0.31),
+                .log => if (b.local == 0 or b.local == 5 or b.local == maps[g.table].timbers.len - 1) sound(3, 0.31),
                 .crest => sound(9, 0.40),
                 .cup => unreachable,
             }

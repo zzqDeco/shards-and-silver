@@ -157,7 +157,7 @@ pub fn setting(g: *const r.Game, initial: View) View {
     const grip = View.toward(hip, hook, 1.44);
     const seat = tray(g);
     const eye = seat.eye - forward * s(0.53) + d.Y * s(1.48);
-    const focus = d.mix(d.zero, g.bodies[r.shardStart + i].pos(), 0.24);
+    const focus = d.mix(d.zero, g.bodies[r.propIndex(i)].pos(), 0.24);
     const place = View.toward(eye, focus, 1.33);
     const wide = View.toward(seat.eye + d.Y * s(2.18), d.Y * s(0.17) - forward * s(0.65), 1.27);
     return initial.blend(grip, span(g.time, 0, 0.56))

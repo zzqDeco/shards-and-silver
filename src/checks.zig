@@ -374,7 +374,7 @@ fn setup(g: *r.Game, role: u8, table: usize, players: usize) !void {
         if (!g.seated(i) or !g.bodies[i].alive or !g.bodies[r.cupIndex(i)].alive) return error.MissingSeat;
         if (g.scores[i] != 0 or g.shots[i] != 0 or g.gains[i] != 0) return error.StaleMatch;
     }
-    for (g.awarded, g.bodies[r.coinStart..r.cupStart], r.maps[table].coins[0]) |owner, coin, at| {
+    for (g.awarded, g.coins(), r.maps[table].coins[0]) |owner, coin, at| {
         const offset = (coin.pos() - at) * d.v(1, 0, 1);
         if (owner != -1 or !coin.alive or d.dot(offset, offset) > 0.0004) return error.StaleCoinLayout;
     }
@@ -392,11 +392,11 @@ fn setup(g: *r.Game, role: u8, table: usize, players: usize) !void {
         if (staging.land(g, r.propIndex(i)) != r.propTime) return error.StaggeredProps;
     }
     if (players == 2 and staging.pose(g, r.propIndex(2), g.time) != null) return error.GhostProp;
-    for (r.logStart..r.bodyCount) |i| {
-        if (staging.pose(g, i, g.time) != null) return error.PrematureTimber;
+    for (g.timbers()) |wood| {
+        if (staging.pose(g, r.timberIndex(wood.local), g.time) != null) return error.PrematureTimber;
     }
     rest(g, 2);
-    for (g.bodies[r.shardStart..][0..players]) |prop| {
+    for (g.props()[0..players]) |prop| {
         if (!d.visible(prop.pos())) return error.MissedPropPlacement;
     }
 
@@ -767,7 +767,7 @@ fn testScoring() !void {
         crest.pose.x = x;
         crest.pose.z = 0;
     }
-    for (g.bodies[r.coinStart..r.cupStart], [_]f32{ -4, 0, 4, -3 }) |*coin, x| {
+    for (g.editCoins(), [_]f32{ -4, 0, 4, -3 }) |*coin, x| {
         coin.pose.x = x;
         coin.pose.z = 1;
     }
@@ -786,7 +786,7 @@ fn testScoring() !void {
     g.bodies[1].pose.x = 1;
     g.bodies[0].pose.z = 0;
     g.bodies[1].pose.z = 0;
-    for (g.bodies[r.coinStart..r.cupStart], 0..) |*coin, i| {
+    for (g.editCoins(), 0..) |*coin, i| {
         coin.pose.x = if (i == 2) 1 else -1;
         coin.pose.z = d.fl(i + 1);
     }
@@ -878,7 +878,7 @@ fn testLastCrest() !void {
     step(&g, click(ui.next));
     if (g.phase != .aim or g.round != 1 or g.player != 1 or g.scores[0] != 6) return error.SurvivorRound;
     for (g.gains, g.bodies[0..3]) |gain, crest| if (gain != 0 or !crest.alive) return error.StaleCrest;
-    for (g.awarded, g.bodies[r.coinStart..r.cupStart]) |owner, coin| if (owner != -1 or !coin.alive) return error.StaleAwards;
+    for (g.awarded, g.coins()) |owner, coin| if (owner != -1 or !coin.alive) return error.StaleAwards;
 
     // The first player used all three shots but still contests coin 1.
     g = .{ .players = 2 };
@@ -924,7 +924,7 @@ fn stress() !void {
         const offset = (d.rand(index * 17) - 0.5) * 0.8;
         const direction = d.norm((target - origin + d.v(offset, 0, 0)) * d.v(1, 0, 1));
         var before: [r.coinValues.len]d.V = undefined;
-        for (&before, g.bodies[r.coinStart..r.cupStart]) |*p, coin| p.* = coin.pos();
+        for (&before, g.coins()) |*p, coin| p.* = coin.pos();
         const power = if (trial == 1) 1 else 0.6 + 0.4 * d.rand(index + 14);
         g.fire(direction * d.s(r.launchSpeed(power)));
         var n: usize = 0;
@@ -936,7 +936,7 @@ fn stress() !void {
             return error.NeverSlept;
         }
         maxSteps = @max(n, maxSteps);
-        for (g.bodies[r.shardStart..r.logStart], map.shards) |b, fixed| {
+        for (g.props(), map.shards) |b, fixed| {
             if (b.kind != .shard or !b.alive or @abs(b.pose.x - fixed[0]) + @abs(b.pose.z - fixed[2]) > 1e-5) return error.MovedFixture;
         }
         var logs: u64 = 0;
@@ -957,7 +957,7 @@ fn stress() !void {
         };
         falls[g.table] += @intFromBool(knocked);
         banks[g.table] += @intFromBool(touchedShard);
-        for (before, g.bodies[r.coinStart..r.cupStart]) |p, coin| {
+        for (before, g.coins()) |p, coin| {
             const mask = body_contacts(coin.id);
             const delta = coin.pos() - p;
             // Count coins moved by timber alone.

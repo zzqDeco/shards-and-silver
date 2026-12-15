@@ -27,15 +27,15 @@ fn atRest(table: usize, players: usize) !void {
             if (b.alive != (players == 3) or (body_added(b.id) != 0) != b.alive) return error.WrongSeatOccupancy;
         }
         // The third bumper stays on the board even with only two players.
-        for (g.bodies[r.shardStart..r.logStart], map.shards, r.shardWidths) |b, p, width| {
+        for (g.props(), map.shards, r.shardWidths) |b, p, width| {
             if (b.kind != .shard or b.dim[0] != width or body_added(b.id) == 0) return error.MissingBumper;
             if (distance(b.pos(), d.v(p[0], 0.095, p[2])) > 0.001) return error.MisplacedBumper;
         }
         // The host starts at the authored pose, with no warm-up simulation.
-        for (g.bodies[r.logStart..], map.timbers) |b, wood| {
+        for (g.timbers(), map.timbers) |b, wood| {
             if (!b.alive or distance(b.pos(), wood.p) != 0 or d.rigid(b.pose).y[1] < 0.999) return error.BridgeUnstable;
         }
-        const coins = g.bodies[r.coinStart..r.cupStart];
+        const coins = g.coins();
         for (coins, layout, [_]u8{ 1, 1, 3, 1 }, 0..) |b, p, value, i| {
             if (b.kind != .coin or r.coinValues[i] != value) return error.CoinValue;
             const radius: f32 = if (value == 3) 0.435 else 0.283;
@@ -98,7 +98,7 @@ fn coinTransfer(table: usize, index: usize, offset: f32) !f32 {
     const along = @sqrt(d.dot(delta, delta) - offset * offset);
     const ray = delta * d.s(along) + d.v(-delta[2], 0, delta[0]) * d.s(offset);
     var g = shoot(table, ray, 0.73);
-    const coin = &g.bodies[r.coinStart + index];
+    const coin = &g.bodies[r.coinIndex(index)];
     const pawn = &g.bodies[0];
     const start = coin.pos();
     while (g.phase == .rolling) {
@@ -138,8 +138,8 @@ fn carom() !void {
     g.layout();
     g.enter(.aim);
     const pawn = g.bodies[g.player];
-    const front = g.bodies[r.coinStart + 3];
-    const back = g.bodies[r.coinStart + 1];
+    const front = g.bodies[r.coinIndex(3)];
+    const back = g.bodies[r.coinIndex(1)];
     const ray = (back.pos() - pawn.pos()) * d.v(1, 0, 1);
     g.fire(d.norm(ray) * d.s(r.launchSpeed(0.72)));
     while (g.phase == .rolling) try step(&g);
@@ -154,7 +154,7 @@ fn bank(table: usize, seat: usize) !void {
     var g = r.Game{ .table = table, .round = seat };
     g.layout();
     g.enter(.aim);
-    const prop = &g.bodies[r.shardStart + seat];
+    const prop = &g.bodies[r.propIndex(seat)];
     const start = prop.pos();
     const pawn = g.bodies[g.player];
     const direction = d.norm((start - pawn.pos()) * d.v(1, 0, 1));
@@ -181,7 +181,7 @@ fn bank(table: usize, seat: usize) !void {
 
 fn through(table: usize, span: usize, slope: f32) !void {
     var g = shoot(table, d.v(slope, 0, -1), 0.65);
-    const beam = g.bodies[r.logStart + span];
+    const beam = g.bodies[r.timberIndex(span)];
     const frame = d.rigid(beam.pose);
     const depth = beam.dim[2] / 2 + r.radius;
     if (d.dot(g.bodies[0].pos() - frame.p, frame.z) <= depth) return error.StartInsideGate;
@@ -210,10 +210,10 @@ fn through(table: usize, span: usize, slope: f32) !void {
 
 fn collapse(table: usize, slope: f32) !void {
     var g = shoot(table, d.v(slope, 0, -1), 1);
-    const support = g.bodies[r.logStart + 1];
-    const target = r.coinStart + 1;
+    const support = g.bodies[r.timberIndex(1)];
+    const target = r.coinIndex(1);
     const coin = g.bodies[target];
-    const beam = &g.bodies[r.logStart + 2];
+    const beam = &g.bodies[r.timberIndex(2)];
     const height = beam.pose.y;
     var fall: f32 = 0;
     var closest = distance(coin.pos(), g.bodies[0].pos());
@@ -247,8 +247,8 @@ fn collapse(table: usize, slope: f32) !void {
 
 fn outside(table: usize, slope: f32, power: f32) !void {
     var g = shoot(table, d.v(slope, 0, -1), power);
-    const coin = g.bodies[r.coinStart];
-    const beam = g.bodies[r.logStart + (if (table == 0) @as(usize, 2) else 4)];
+    const coin = g.coins()[0];
+    const beam = g.bodies[r.timberIndex((if (table == 0) @as(usize, 2) else 4))];
     const side: f32 = if (table == 0) -1 else 1;
     const end = d.rigid(beam.pose).move(side * beam.dim[0] / 2, 0, 0);
     var tick: usize = 0;
@@ -262,7 +262,7 @@ fn outside(table: usize, slope: f32, power: f32) !void {
             hit = tick;
         }
     }
-    const moved = distance(coin.pos(), g.bodies[r.coinStart].pos());
+    const moved = distance(coin.pos(), g.coins()[0].pos());
     if (hit == 0 or moved < 0.4 or g.nearest(0) != 0) return error.OuterCoinNotWon;
     _ = printf("PASS layout %zu: outside, slope %.2f power %.2f, hit tick %zu, first silver moved %.3f, player nearest\n", table, @as(f64, slope), @as(f64, power), hit, @as(f64, moved));
 }

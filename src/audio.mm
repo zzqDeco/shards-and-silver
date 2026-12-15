@@ -12,11 +12,7 @@ struct Voice {float freq, amp, decay, noise, bend, delay, t;};
 struct Event {int id; float amp;};
 constexpr float tau=6.2831853f;
 
-float random01() {
-    static uint32_t rng=70013;
-    rng=rng*1664525u+1013904223u;
-    return float(rng>>8)/16777216.f;
-}
+float random01();
 float noise() { return random01()*2-1; }
 
 // A damped resonator. Only syllable onsets and friction grains retune it.
@@ -136,8 +132,13 @@ struct Mixer {
     std::atomic<float> sampleRate{48000}, openness{0};
     Voice notes[32];
     unsigned nextVoice=0;
+    uint32_t rng=70013;
 } mixer;
 
+float random01() {
+    mixer.rng=mixer.rng*1664525u+1013904223u;
+    return float(mixer.rng>>8)/16777216.f;
+}
 
 void note(float hz,float gain,float decay,float noise,float slide=0,float delay=0) {
     mixer.notes[mixer.nextVoice++%32]={hz,gain,decay,noise,slide,delay,0};

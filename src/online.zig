@@ -159,7 +159,7 @@ const Snapshot = extern struct {
                 @abs(a.vx) < 100 and @abs(a.vy) < 100 and @abs(a.vz) < 100 and a.speed >= 0 and a.speed < 100)) return false;
         }
         if (state == .arrive or state == .setting) return true;
-        if (p.player >= p.players or p.placed != p.ready_mask or p.lost >= r.cupStart or p.count > p.contacts.len) return false;
+        if (p.player >= p.players or p.placed != p.ready_mask or p.lost >= r.tokenCount or p.count > p.contacts.len) return false;
         if (state == .rolling and p.gesture.serial == 0) return false;
         if (!(p.time >= 0 and p.time < 1e7 and
             @abs(p.hit) <= 1 and @abs(p.drop) < 2 and @abs(p.spin) < 1000)) return false;
