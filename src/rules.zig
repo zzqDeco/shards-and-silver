@@ -21,12 +21,12 @@ extern fn printf([*:0]const u8, ...) c_int;
 pub const State = enum(c_int) { welcome, choose, walk, arrive, aim, rolling, settle, finish, buy, wait, opening, returning, setting };
 pub const stepsPerSecond = 120;
 pub const openSeconds = 5.0;
-pub const walkSeconds = 3.35;
+pub const walkSeconds = 1.94;
 pub const placeTime = walkSeconds - 0.32;
 pub const returnSeconds = 5.55;
 pub const arriveSeconds = 2.38;
-pub const setSeconds = 4.35;
-pub const propTime = 2.25;
+pub const setSeconds = 2.54;
+pub const propTime = 1.25;
 pub const sceneScale = room.scale;
 pub fn arriveTime(g: *const Game, seat: usize) f32 {
     return 1.67 + 0.32 * fl(arrivalIndex(g, seat));
@@ -61,6 +61,7 @@ pub const halfL = room.halfL;
 pub const seats = [_]V{ v(0, room.floor, halfL + 1.32), v(0, room.floor, -halfL - 1.37), v(halfW + 1.12, room.floor, 0) };
 // Physics, input rays and HUD stay in table space. Rotate the room around the local chair.
 pub fn stageYaw(g: *const Game) f32 {
+    if (g.inn.mode == .online) return @import("inn.zig").onlineYaw;
     return switch (g.localPlayer()) {
         0 => 0,
         1 => d.pi,
@@ -69,13 +70,14 @@ pub fn stageYaw(g: *const Game) f32 {
     };
 }
 pub fn stage(g: *const Game) d.T {
+    if (g.inn.mode == .online) return @import("inn.zig").onlineTable;
     const edge: f32 = if (g.localPlayer() == 2) halfW else halfL;
     return room.tableEdge.move(0, 0, -edge * sceneScale).yaw(stageYaw(g)).scale(sceneScale);
 }
 pub fn boardPoint(g: *const Game, p: V) V {
     const t = stage(g);
     const a = p - t.p;
-    return v(d.dot(a, t.x), d.dot(a, t.y), d.dot(a, t.z)) * s(1 / (sceneScale * sceneScale));
+    return v(d.dot(a, t.x), d.dot(a, t.y), d.dot(a, t.z)) * s(1 / (d.dot(t.x, t.x)));
 }
 pub fn launchSpeed(power: f32) f32 {
     // Leave short and medium strokes alone. Only the last quarter
@@ -202,6 +204,9 @@ pub fn spawn(table: usize, i: usize) V {
 pub const Game = struct {
     camera: @import("camera.zig").State = .{},
     effects: @import("effects.zig").State = .{},
+    inn: @import("inn.zig").State = .{},
+    training: bool = false,
+    practiceSeat: usize = 0,
     windup: @import("knights.zig").Windup = .{},
     net: @import("online.zig").State = .{},
     role: u8 = 0, // 0 at the bar, otherwise seat + 1
@@ -243,7 +248,7 @@ pub const Game = struct {
     nextTable: usize = 0,
     totalShots: usize = 0,
     pub fn localPlayer(g: *const Game) usize {
-        return if (g.role == 0) 0 else g.role - 1;
+        return if (g.training) g.practiceSeat else if (g.role == 0) 0 else g.role - 1;
     }
     pub fn turningBack(g: *const Game) bool {
         return g.leftFrom == .walk and g.leftAt < placeTime;
@@ -259,7 +264,7 @@ pub const Game = struct {
     }
     pub fn enter(g: *Game, state: State) void {
         if (state == .welcome) {
-            g.* = .{ .net = g.net, .phase = .welcome, .clock = g.clock, .muted = g.muted, .language = g.language, .nextTable = g.nextTable };
+            g.* = .{ .inn = if (g.phase == .returning) .atBar() else if (g.phase == .opening) .{} else g.inn, .net = g.net, .phase = .welcome, .clock = g.clock, .muted = g.muted, .language = g.language, .nextTable = g.nextTable };
             return;
         }
         if (state == .returning) {
@@ -302,7 +307,7 @@ pub const Game = struct {
         g.hit = 0;
         g.contactCount = 0;
         g.shots = .{ 0, 0, 0 };
-        g.player = g.round % g.players;
+        g.player = if (g.training) g.localPlayer() else g.round % g.players;
         g.gains = .{ 0, 0, 0 };
         g.awarded = @splat(-1);
         if (g.role < 2) _ = body_add(0, 0, -0.20, 0, halfW * 2, 0.40, halfL * 2, 0, 0, 0.34, 0.02);
@@ -321,8 +326,9 @@ pub const Game = struct {
     }
     // Preserve network body indices while removing both shapes of the empty seat.
     fn leaveEmpty(g: *Game) void {
-        if (g.players == 2) {
-            for ([_]usize{ 2, cupIndex(2) }) |i| {
+        for (0..3) |id| {
+            if (if (g.training) id == g.localPlayer() else id < g.players) continue;
+            for ([_]usize{ id, cupIndex(id) }) |i| {
                 const body = &g.bodies[i];
                 if (g.role < 2) body_drop(body.id);
                 body.alive = false;
@@ -330,15 +336,18 @@ pub const Game = struct {
         }
     }
     pub fn beginMatch(g: *Game, count: usize) void {
+        // The lobby never borrows a body from a local warm-up.
         g.players = count;
+        g.prepare();
         g.leaveEmpty();
+        g.putDown(g.localPlayer());
         g.enter(.arrive);
         sound(5, 0.42);
     }
     pub fn layout(g: *Game) void {
         g.prepare();
         g.leaveEmpty();
-        for (0..g.players) |i| g.putDown(i);
+        if (g.training) g.putDown(g.localPlayer()) else for (0..g.players) |i| g.putDown(i);
     }
     pub fn restart(g: *Game) void {
         g.table = 1 - g.table;
@@ -350,7 +359,7 @@ pub const Game = struct {
         g.enter(.setting);
     }
     pub fn reset(g: *Game, table: usize) void {
-        g.* = .{ .net = g.net, .clock = g.clock, .role = g.role, .table = table, .nextTable = 1 - table, .muted = g.muted, .language = g.language, .players = g.players };
+        g.* = .{ .inn = g.inn, .net = g.net, .clock = g.clock, .role = g.role, .table = table, .nextTable = 1 - table, .muted = g.muted, .language = g.language, .players = g.players };
         g.prepare();
         g.enter(.walk);
     }
@@ -417,6 +426,11 @@ pub const Game = struct {
         return false;
     }
     pub fn advance(g: *Game) void {
+        if (g.training) {
+            if (!g.bodies[g.player].alive or !g.anyCoin()) g.layout();
+            g.enter(.aim);
+            return;
+        }
         // Spent crests still contest silver. Count those on the table, not turns.
         var survivors: usize = 0;
         for (g.bodies[0..g.players]) |b| survivors += @intFromBool(b.alive);
@@ -457,8 +471,10 @@ pub const Game = struct {
     }
     pub fn fire(g: *Game, velocity: V) void {
         const b = g.bodies[g.player];
-        g.shots[g.player] += 1;
-        g.totalShots += 1;
+        if (!g.training) {
+            g.shots[g.player] += 1;
+            g.totalShots += 1;
+        }
         body_launch(b.id, velocity[0], velocity[2], g.strike[0], g.strike[2]);
         g.shotVelocity = velocity;
         g.velocity = velocity;
@@ -536,7 +552,7 @@ pub fn update(g: *Game, input: d.Input) void {
             if (crossed(g, dt, 1.18)) sound(12, 0.6);
             if (crossed(g, dt, 1.32)) sound(13, 0.52);
             if (crossed(g, dt, 2.38) or crossed(g, dt, 4.95)) sound(14, 0.44);
-            if (crossed(g, dt, 4.03)) sound(15, 0.54);
+
             if (g.time >= openSeconds) g.enter(.welcome);
         } else {
             const duration = g.returnDuration();
@@ -569,7 +585,7 @@ pub fn update(g: *Game, input: d.Input) void {
     const cancelled = inputDriver.cancelRequested(g, input);
     if (!cancelled and (input.keys & 1 != 0 or (g.phase != .welcome and menu and press and ui.back.hot(input)))) {
         if (g.phase == .welcome) {
-            d.scene.out.quit = 1;
+            if (!g.inn.back()) d.scene.out.quit = 1;
             return;
         }
         g.enter(if (g.phase == .buy or g.phase == .choose) .welcome else .returning);
@@ -587,16 +603,7 @@ pub fn update(g: *Game, input: d.Input) void {
                 sound(0, 0.48);
                 return;
             }
-            if (press and ui.layout.hot(input)) {
-                g.nextTable = 1 - g.nextTable;
-                sound(0, 0.48);
-                return;
-            }
-            g.joining = press and ui.join.hot(input);
-            if (g.joining or confirm or (press and ui.host.hot(input))) {
-                g.enter(.buy);
-                sound(0, 0.54);
-            }
+            @import("inn.zig").tick(g, input);
         },
         .buy => {
             for ([_]f32{ 0.79, 0.89, 0.96, 1.04, 1.53 }) |t| if (crossed(g, dt, t)) sound(7, 0.54);

@@ -155,6 +155,7 @@ int main(int argc,char **argv) try {
                     switch(e.key.keysym.sym){
                         case SDLK_ESCAPE:input.keys|=1;break;
                         case SDLK_RETURN:case SDLK_SPACE:input.keys|=2;break;
+                        case SDLK_e:input.keys|=16;break;
                         case SDLK_m:input.keys|=4;break;
                         case SDLK_h:case SDLK_SLASH:input.keys|=8;break;
                         case SDLK_F12:snap=true;break;
@@ -196,6 +197,8 @@ int main(int argc,char **argv) try {
         if(quit)break;
         if(hidden){SDL_Delay(70);continue;}
         const auto* keys=SDL_GetKeyboardState(nullptr);
+        if(SDL_GetWindowFlags(win)&SDL_WINDOW_INPUT_FOCUS)
+            input.keys|=keys[SDL_SCANCODE_W]<<6|keys[SDL_SCANCODE_A]<<7|keys[SDL_SCANCODE_S]<<8|keys[SDL_SCANCODE_D]<<9;
         input.turn=keys[SDL_SCANCODE_RIGHT]-keys[SDL_SCANCODE_LEFT];
         input.lift=keys[SDL_SCANCODE_UP]-keys[SDL_SCANCODE_DOWN];
         input.dt=std::min(.067f,float(stm_sec(stm_laptime(&last))));

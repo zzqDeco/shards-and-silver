@@ -9,6 +9,10 @@ export fn enable_replay() void {
 }
 export fn observe(frame: *Probe, camera: *const d.Camera) void {
     const game = &core.game;
+    frame.inn = @backingInt(game.inn.mode);
+    frame.rooms = @intCast(game.net.foundCount);
+    frame.retry = @intFromBool(game.net.errorHint != null);
+    frame.range = if (core.warmup.active) @backingInt(core.warmup.board.phase) else -1;
     frame.capture = @backingInt(game.net.mode);
     frame.state = @backingInt(game.phase);
     frame.round = @intCast(game.round);
@@ -25,8 +29,9 @@ export fn observe(frame: *Probe, camera: *const d.Camera) void {
     frame.live = @intFromBool(game.net.live);
     frame.placed = @intCast(game.placed);
     frame.canShoot = @intFromBool(game.net.live and game.phase == .aim and game.player == game.localPlayer() and !game.help);
-    if (game.phase == .aim or game.phase == .rolling) {
-        const body = d.rigid(game.bodies[game.player].pose);
+    const view = if (core.warmup.active) &core.warmup.board else game;
+    if (view.phase == .aim or view.phase == .rolling) {
+        const body = d.rigid(view.bodies[view.player].pose);
         const target = body.at(d.v(0, 0.1, 0));
         const point = d.project(target);
         frame.pawnX = point.x;

@@ -13,6 +13,7 @@
   <key>CFBundleShortVersionString</key><string>0.1.0</string>
   <key>LSMinimumSystemVersion</key><string>26.0</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSBonjourServices</key><array><string>_shardstable._tcp</string></array>
   <key>NSLocalNetworkUsageDescription</key><string>Connect to friends at the same game table on your local network.</string>
 </dict>
 </plist>

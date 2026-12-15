@@ -40,7 +40,8 @@ struct Session {
     bool touch=TARGET_OS_IPHONE,replay=true,host=false,second=false,duo=false,film=false;
     bool rematch=false,restarted=false,left=false,back=false,first=true,exitGuest=false;
     int age=0,frames=0,previous=-1,oldShot=-1,aimAge=0,keypad=0;
-    int fps=15;
+    int fps=15,practiceAge=0,retryAge=0;
+    bool discover=false,tour=false;
     float x=0,y=0,dx=0,dy=0;
     std::string dir;
     std::ofstream timeline,audio;
@@ -49,6 +50,8 @@ struct Session {
             std::string arg=argv[i];
             if(arg=="--desk"){replay=false;dir=argv[++i];}
             else if(arg=="--out")dir=argv[++i];
+            else if(arg=="--tour"){tour=true;film=true;host=true;}
+            else if(arg=="--discover")discover=true;
             else if(arg=="--host")host=true;
             else if(arg=="--film")film=true;
             else if(arg=="--second")second=true;
@@ -188,6 +191,50 @@ struct Session {
         }
         if(aimAge>start+duration+at(5))throw std::runtime_error("Release not accepted");
     }
+    // A short single-client walk for stereo and camera review. Like the
+    // multiplayer replay it only submits SDL events to the running game.
+    bool visit(const ObservedFrame &f){
+        auto swipe=[&](float start,float duration,float from,float to){
+            int firstFrame=at(start),lastFrame=at(start+duration);
+            if(age==firstFrame)push(from,344,1);
+            if(age>firstFrame && age<lastFrame) {
+                float u=float(age-firstFrame)/(lastFrame-firstFrame);
+                push(from+(to-from)*u*u*(3-2*u),344,0);
+            }
+            if(age==lastFrame)push(to,344,2);
+        };
+        if(f.state==Bar){
+            if(back)return age>at(.85f);
+            if(age==at(.7f))click(395,632);
+            if(age==at(3.1f)||age==at(4.32f))click(ui::chat);
+            if(age==at(5.81f))click(ui::stand);
+            swipe(6.61f,1.01f,567,833);
+            if(age==at(7.80f))push(140,565,1);
+            if(age==at(7.90f))push(136,487,0);
+            if(age==at(10.78f))push(136,487,2);
+            swipe(10.92f,1.0f,613,771);
+            swipe(12.48f,2.81f,1040,242);
+            if(age==at(15.68f))click(640,632);
+            if(age==at(21.7f)){
+                if(f.inn!=6)throw std::runtime_error("Route to online table blocked");
+                click(ui::join);
+            }
+        }
+        if(f.state==Wait && f.range<0)throw std::runtime_error("Local table exposed the LAN lobby");
+        if(f.state==Wait && f.range==Aim){
+            practiceAge++;
+            if(practiceAge==at(.78f)){x=f.pawnX;y=f.pawnY;push(x,y,1);}
+            if(practiceAge>at(.78f)&&practiceAge<at(1.75f)){
+                float k=float(practiceAge-at(.78f))/at(.97f);
+                push(x+30*k,y+176*k,0);
+            }
+            if(practiceAge==at(1.75f))push(x+30,y+176,2);
+            if(practiceAge==at(2.84f))click(ui::back);
+        }
+        if(f.state==Return)back=true;
+        if(frames>at(48))throw std::runtime_error("Tour stalled");
+        return false;
+    }
     bool before(const ObservedFrame &f){
         if(!replay)return desk();
         if(!frames)return false;
@@ -198,6 +245,7 @@ struct Session {
             printf("Phase=%d seat=%d round=%d turn=%d shots=%d placed=%d\n",f.state,f.local,f.round+1,f.player,f.shots,f.placed);
         }
         age++;
+        if(tour)return visit(f);
         switch(f.state){
         case Bar:
             if(back){
@@ -205,17 +253,37 @@ struct Session {
                     printf("Journey complete frames=%d restarted=%d\n",frames,restarted);
                     return true;
                 }
-            }else if(host&&second&&age==at(.54f))click(ui::layout);
-            else if(age==at(1.2f))click(host?ui::host:ui::join);
+            }else if(age==at(1.f))click(395,632);
+            else if(age==at(3.4f))click(ui::chat);
+            else if(age==at(4.1f))click(ui::chat);
+            else if(age==at(4.8f))click(ui::stand);
+            else if(age==at(5.8f))click(885,632);
+            else if(age==at(8.1f)&&host&&second)click(ui::layout);
+            else if(age==at(8.8f)&&!discover)click(host?ui::host:ui::join);
+            else if(discover&&age>=at(8.8f)&&f.rooms>0)click(505,324);
+            if(age==at(9.5f))printf("Floor mode=%d rooms=%d\n",f.inn,f.rooms);
+            if(age>at(14))throw std::runtime_error("Table or discovery missing");
             break;
         case Code:
-            if(!host && f.capture==2 && age>3 && keypad<10){
-                const int keys[]={10,10,0,0,1,2,3,4,5,11};
-                int i=keys[keypad++];
-                click(ui::keys[i]);
+            if(!host && f.capture==2 && age>3){
+                const int keys[]={10,10,0,0,2,2,3,4,5,11,0,1,11};
+                if(keypad==10 && f.retry){
+                    if(++retryAge<at(.5f))break;
+                    printf("Retry after rejection on same keypad\n");
+                    click(640,208); // Replace only the middle digit.
+                    keypad++;
+                    break;
+                }
+                if(keypad<13)click(ui::keys[keys[keypad++]]);
             }
             break;
         case Wait:
+            if(host&&f.range==Aim && practiceAge<3){
+                if(!practiceAge){x=f.pawnX;y=f.pawnY;push(x,y,1);}
+                if(practiceAge==1)push(x+22,y+92,0);
+                if(practiceAge==2)push(x+22,y+92,2);
+                practiceAge++;
+            }
             if(host&&duo&&f.duo)click(ui::duo);
             if(!film)SDL_Delay(20);
             break;
@@ -263,7 +331,20 @@ struct Session {
             if(age==at(4.05f))return "04-stools";
             if(age==at(4.53f))return "04-seat";
             break;
-        case Bar: if(age==at(.75f))return back?"23-bar":"05-bar";break;
+        case Bar:
+            if(age==at(.75f))return back?"23-bar":"05-bar";
+            if(age==at(3.1f))return "05-seat";
+            if(age==at(3.8f))return "05-talk";
+            if(age==at(4.5f))return "05-gift";
+            if(age==at(8.6f))return "05-lan";
+            break;
+        case Code: if(f.retry&&retryAge==1)return "05-retry";break;
+        case Wait:
+            if(age==at(.92f))return "09-page";
+            if(age==at(1.46f))return "09-lay";
+            if(age==at(2.35f))return "09-ready";
+            if(age==at(3.21f))return "09-practice";
+            break;
         case Pay:
             if(age==at(1.04f))return "06-coin";
             if(age==at(2.25f))return "06-grip";

@@ -474,7 +474,6 @@ pub fn actors(g: *r.Game, dt: f32) void {
             staging.wear(id, base, 1 - sit);
         }
         motion.gesture = switch (g.phase) {
-            .setting => staging.hand(g, id),
             .returning => player.nudge(g, id),
             else => null,
         };
@@ -597,14 +596,65 @@ fn palmOpen(t: T, side: f32, curl: f32) void {
     }
 }
 
-pub fn keeper(base: T, time: f32, buy: f32) void {
+// The page steps up to the unoccupied corner. His left palm supports the
+// tray while the right hand sweeps the table, then he withdraws below the rim.
+pub fn server(g: *const r.Game) void {
+    const t = g.time;
+    const pose = staging.service(g, t);
+    const lean = pose.lean;
+    if (lean == 0) return;
+    const sweep = pose.sweep;
+    const reach = @sin(sweep * d.pi);
+    const dir = pose.root.z[2];
+    const root = pose.root;
+    const torso = root.move(0, 2.75, 0.19 * lean).pitch(0.14 * lean);
+    const livery = 0x23635b;
+    tube(oval(torso, 0.73), 0.71, 0.6, 1.71, 12, livery, .cloth);
+    cyl(oval(torso.move(0, -0.44, 0), 0.77), 0.754, 0.21, 12, umber, .leather);
+    rect(torso, 0, 0.03, 0.48, 0.84, 1.39, 0.07, linen, .cloth);
+    for (r.sides) |side| {
+        const strap = torso.move(0.37 * side, 0.62, 0.43).roll(-side * 0.21);
+        box(strap, 0.13, 0.51, 0.09, umber, .leather);
+        cyl(strap.move(0, -0.13, 0.06).pitch(1.57), 0.055, 0.07, 8, gold, .brass);
+    }
+    cyl(torso.move(0, 0.97, 0), 0.274, 0.47, 10, face, .flat);
+    tube(torso.move(0, 0.82, 0), 0.47, 0.34, 0.18, 10, 0xbd473a, .cloth);
+    const head = torso.move(0, 1.48, 0.08).yaw((0.38 + 0.48 * (sweep - 0.5)) * dir).pitch(-0.18 + 0.20 * reach);
+    cyl(head, 0.478, 0.87, 12, face, .flat);
+    cyl(head.move(0, 0.37, 0), 0.53, 0.21, 12, umber, .cloth);
+    for (r.sides) |side| {
+        const eye = head.move(side * 0.191, 0, 0.432);
+        box(eye, 0.077, 0.123, 0.068, black, .flat);
+        box(eye.move(0, 0.14, 0).roll(side * 0.11), 0.21, 0.055, 0.058, umber, .flat);
+        box(head.move(0.457 * side, 0.04, 0.05), 0.108, 0.27, 0.23, face, .flat);
+    }
+    rect(head, 0, -0.083, 0.49, 0.12, 0.14, 0.118, 0xd88057, .flat);
+    rect(head, 0, -0.244, 0.476, 0.19, 0.05, 0.043, umber, .flat);
+    const cap = head.move(0, 0.49, 0).roll(0.19);
+    tube(cap, 0.565, 0.47, 0.263, 12, livery, .cloth);
+    cyl(cap.move(0, -0.1, 0), 0.578, 0.09, 12, gold, .cloth);
+    cyl(cap.move(0.12, 0.18, 0), 0.477, 0.141, 10, livery, .cloth);
+    const wrist = v(-0.65, 3.012, 1.34 + lean * 0.25);
+    sleeve(root, v(-0.55, 3.32, 0.13), v(-0.96, 2.6, 0.71), wrist);
+    palmOpen(root.move(wrist[0], wrist[1], wrist[2]), -1, 0.31);
+    const tray = pose.tray;
+    cyl(tray, 0.95, 0.105, 20, umber, .wood);
+    cyl(tray.move(0, 0.069, 0), 0.96, 0.064, 20, gold, .brass);
+    cyl(tray.move(0, 0.107, 0), 0.88, 0.025, 20, 0x713033, .cloth);
+    for (0..4) |j| if (t < staging.land(g, r.coinIndex(j)) - staging.flight) m.coin(staging.trayCoin(tray, j), j);
+    const hand = v(0.13 + 1.24 * sweep, 3.52 + 0.29 * reach, 1.26 + 0.89 * reach);
+    sleeve(root, v(0.57, 3.32, 0.17), v(1.06 + 0.28 * sweep, 2.94 + 0.32 * reach, 0.74 + 0.34 * reach), hand);
+    palmOpen(root.move(hand[0], hand[1], hand[2]).roll(-reach * 0.34), 1, 0.41 * (1 - sweep));
+}
+
+pub fn keeper(base: T, time: f32, buy: f32, reply: f32) void {
     const reach = d.ease((buy - 0.95) / 0.3);
     const gather = d.ease((buy - 1.25) / 0.53);
     const tuck = d.ease((buy - 1.78) / 0.42);
     const paid = d.ease((buy - 2.41) / 0.28);
     const pocket = tuck - paid;
     const collect = reach - gather;
-    const nod = @sin(d.pi * gather);
+    const nod = @sin(d.pi * gather) + @sin(reply * d.pi) * @sin(reply * d.tau);
     const bounce = 0.025 * @sin(time * 2.184);
     const offer = d.ease((buy - 1.68) / 0.62) - d.ease((buy - 2.47) / 0.57);
     const torso = base.move(0, 1.923 + bounce, -0.226).pitch(0.045 + collect * 0.064 + 0.062 * offer);
@@ -631,7 +681,7 @@ pub fn keeper(base: T, time: f32, buy: f32) void {
 
     // Take the bowl opposite the handle. The player's fingers close on
     // that handle before the keeper opens his palm and waves them on.
-    const salute = 1 - d.ease((buy - 0.21) / 0.482) + d.ease((buy - 2.77) / 0.63);
+    const salute = d.ease((time - 3.21) / 0.53) * (1 - d.ease((time - 4.62) / 0.74));
     const wave = @sin(4.45 * time) * 0.13 * salute;
     const hold = d.ease((buy - 1.02) / 0.61) - d.ease((buy - 2.35) / 0.35);
     const mug = player.handoff(buy);
@@ -647,7 +697,7 @@ pub fn keeper(base: T, time: f32, buy: f32) void {
     // Follow the coins back to the lip, then turn the wrist across the apron.
     // Draw the elbow behind the cuff, leaving the fingers above the oak.
     const grip = v(0.2, 2.945, 1.368);
-    const idle = v(0.862, 2.934, 0.855);
+    const idle = v(0.862 + 0.24 * @sin(time * 1.4), 2.934 + 0.025 * @cos(time * 2.8) + 0.46 * @sin(reply * d.pi), 0.855 + 0.10 * @cos(time * 1.4));
     const take = d.mix(idle, grip, reach) + v(0, 0.173 * @sin(reach * d.pi), 0);
     const sweep = d.mix(take, v(0.13, 3.022, 0.701), gather);
     const stow = d.mix(sweep, v(0.58, 2.977, 0.692), tuck) + v(0, 0.104, 0.09) * s(@sin(d.pi * tuck));

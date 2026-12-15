@@ -64,6 +64,7 @@ pub const State = struct {
     rig: Rig = initial,
     previousView: journey.View = undefined,
     setupStart: journey.View = undefined,
+    fromRange: ?journey.View = null,
     previousTurn: Rig = initial,
     exchange: f32 = 0,
     lean: struct { active: bool = false, start: Rig = initial, elapsed: f32 = 0, duration: f32 = 0, spin: f32 = 0 } = .{},

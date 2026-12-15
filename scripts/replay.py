@@ -56,7 +56,7 @@ def play(out, args):
         start("red", "--touch")
         if not args.duo:
             wait_for("red", b"LAN table=", 70)
-            start("blue", "--touch")
+            start("blue", "--touch", "--discover")
         if phone:
             for marker, key in [(b"10-both.ppm", "arrival"), (b"11-seat.ppm", "turn")]:
                 wait_for(phone, marker, 150)
@@ -102,6 +102,10 @@ def verify(seats, args):
     n = len(logs)
     tolerance = 1e-5
     mask = (1 << n) - 1
+    assert "launch player=0 serial=0" in host, "host did not practice before admission"
+    assert "Retry after rejection on same keypad" in logs[1]
+    if n==3:
+        assert "LAN discovered table 001123456" in logs[2]
     assert f"LAN begin players={n} table={int(args.second)}" in host
     assert host.count(f"LAN all seated mask={mask} placed={mask}") == 1 + int(args.rematch)
     rounds = re.findall(r"^round [123] shots=.*", host, re.M)
@@ -175,6 +179,7 @@ if __name__ == "__main__":
     parser.add_argument("--bilingual", action="store_true",
                         help="Play with a Chinese Hawk and English Stag and Raven")
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--tour", choices=("en","zh"), help="Record the walk, hearth turn and local practice in stereo")
     opt = parser.parse_args()
     if opt.leave and not opt.rematch:
         parser.error("--leave exercises guest departure after --rematch")
@@ -183,6 +188,11 @@ if __name__ == "__main__":
     folder = opt.out or ROOT / "captures/v5" / time.strftime("%Y%m%d-%H%M%S")
     folder.mkdir(parents=True)
     print(folder, flush=True)
+    if opt.tour:
+        sp.run([MAC, "--out", folder, "--tour", "--touch", "-ShardsLanguage", opt.tour], check=True)
+        encode(folder)
+        print(folder / "gameplay.mp4", flush=True)
+        raise SystemExit
     seats = play(folder, opt)
     result = verify(seats, opt)
     print(result, flush=True)

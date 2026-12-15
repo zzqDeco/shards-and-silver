@@ -121,8 +121,12 @@ fn elbow(side: f32) V {
 
 // The hall is life size. The table is rendered at sceneScale. The camera,
 // cup and hands cross that boundary together, with no jump in screen size.
+fn inverseScale(g: *const r.Game) f32 {
+    const x = r.stage(g).x;
+    return 1 / @sqrt(d.dot(x, x));
+}
 fn barToBoard(g: *const r.Game, a: T) T {
-    const frame = (T{}).yaw(-r.stageYaw(g)).scale(1.0 / r.sceneScale);
+    const frame = (T{}).yaw(-r.stageYaw(g)).scale(inverseScale(g));
     return .{ .p = r.boardPoint(g, a.p), .x = frame.dir(a.x), .y = frame.dir(a.y), .z = frame.dir(a.z) };
 }
 
@@ -169,7 +173,7 @@ fn brace(g: *const r.Game, reach: f32) void {
 fn seatDrink(g: *const r.Game, time: f32) void {
     const i = g.localPlayer();
     const since = time - r.placeTime;
-    const size = 1 + (1.0 / r.sceneScale - 1) * ease(1 - time / 2.18);
+    const size = 1 + (inverseScale(g) - 1) * ease(1 - time / r.placeTime);
     const mug = moveMug(carrying(g, size), r.cupAnchor(g.table, i), ease(1 + since / 0.77), 0.172);
     if (since < 0) m.mug(mug);
     grip(mug, rest(g, 1), elbow(1), -journey.inward(i) * s(1.54), since / (r.walkSeconds - r.placeTime));
@@ -263,45 +267,13 @@ fn returnDrink(g: *const r.Game) void {
     const partial = g.turningBack();
     if (partial and g.time <= g.leftAt) return seatDrink(g, g.leftAt - g.time);
     if (!partial and g.time < 2.08) return collect(g);
-    const size = 1.0 / r.sceneScale;
+    const size = inverseScale(g);
     const left = g.returnDuration() - g.time;
     const k = if (partial) size else 1 + (size - 1) * ease((g.time - 2.08) / 1.93);
     const mug = moveMug(carrying(g, k), barToBoard(g, counter), ease((1.13 - left) / 0.57), 0.19);
     m.mug(mug);
     grip(mug, barToBoard(g, barPalm(1)), near(1.37 * size, -1.21 * size, 0.58 * size), d.zero, 1 - left / 0.56);
     barHand(-1, left, barToBoard(g, barPalm(-1)));
-}
-
-fn setTable(g: *const r.Game) void {
-    const i = g.localPlayer();
-    const belt = staging.belt(i);
-    @import("hands.zig").belt(belt);
-    // A rematch begins overhead. Keep both sleeves attached to the seated
-    // shoulders until the lens is back in first person.
-    const overhead = ease((d.scene.eye[1] - 4.8) / 2.3);
-    const shoulders = belt.move(-0.78, 1.12, -1.37);
-    hand(rest(g, -1), mix(elbow(-1), shoulders.move(-0.56, 0, 0).p, overhead), -1, .{});
-    var wrist = rest(g, 1);
-    var forearm = elbow(1);
-    var curl: f32 = 0;
-    if (staging.hand(g, i)) |a| {
-        const k = a.reach;
-        const z = d.norm(mix(wrist.z, a.wrist.z, k));
-        const x = d.norm(d.cross(z, mix(wrist.y, a.wrist.y, k)));
-        // Pass outside the rim on the way down to the belt, then over the
-        // tankard if the returning hand would sweep through its bowl.
-        const arc = @sin(d.pi * k);
-        wrist.p = mix(wrist.p, a.wrist.p, k) - belt.z * s(0.49 * arc);
-        const above = ease(1 - flatDistance2(wrist.p, r.cupAnchor(g.table, i).p) / 2.56);
-        wrist.p += d.Y * s((0.28 + 1.12 * above) * arc);
-        wrist.x = x;
-        wrist.y = d.cross(x, z);
-        wrist.z = z;
-        const extend = ease((wrist.p[1] + 0.29) / 0.73);
-        forearm = mix(forearm, near(1.59 - 0.58 * extend, -0.84 - 0.63 * extend, 0.64 + 0.53 * extend), k);
-        curl = 0.42 * a.grip;
-    }
-    hand(wrist, mix(forearm, shoulders.move(0.56, 0, 0).p, overhead), 1, .{ .curl = curl });
 }
 
 fn takeAim(g: *const r.Game) void {
@@ -341,24 +313,25 @@ fn takeAim(g: *const r.Game) void {
 
 pub fn draw(g: *const r.Game) void {
     switch (g.phase) {
-        .opening => {
-            pushDoor(g);
-            sitAtBar(r.openSeconds - g.time);
+        .opening => pushDoor(g),
+        .welcome, .choose => {
+            if (g.inn.sit > 0) sitAtBar(1 - g.inn.sit) else {
+                m.mug(counter);
+                for (r.sides) |side| {
+                    const sway = side * g.inn.stride * @sin(g.inn.gait);
+                    const wrist = near(side * (0.82 + 0.07 * sway), -0.82 + 0.11 * sway, 1.08 + 0.13 * sway);
+                    hand(palm(wrist, d.scene.right).yaw(-side * 0.28), near(side * 1.2, -1.23, 0.35), side, .{ .curl = 0.46 });
+                }
+            }
         },
-        .welcome => sitAtBar(0),
         .buy => {
             pay(g.time);
             receive(g);
         },
-        .choose => {
-            const mug = carrying(g, 1);
-            m.mug(mug);
-            grip(mug, barPalm(1), near(1.37, -1.21, 0.58), d.zero, 0);
-        },
         .walk => seatDrink(g, g.time),
-        .wait, .arrive => for (r.sides) |side| hand(rest(g, side), elbow(side), side, .{}),
+        .wait, .arrive, .setting => for (r.sides) |side| hand(rest(g, side), elbow(side), side, .{}),
         .aim, .rolling => takeAim(g),
-        .setting => setTable(g),
+
         .settle, .finish => {},
         .returning => returnDrink(g),
     }

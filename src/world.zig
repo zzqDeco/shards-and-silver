@@ -41,24 +41,31 @@ fn room(g: *const r.Game) void {
         else => 3.85,
     };
     hall.room(g);
-    knights.keeper(layout.keeper, g.clock, buy);
+    knights.keeper(layout.keeper, g.clock, buy, if (g.phase == .welcome) g.inn.reply else 0);
     hall.overhead(g.clock);
 }
+
+fn bare(g: *const r.Game, stage: d.T) void {
+    const eye = d.scene.eye;
+    const q = eye - stage.p;
+    const start = d.scene.out.count;
+    d.scene.eye = d.v(d.dot(q, stage.x), d.dot(q, stage.y), d.dot(q, stage.z)) * d.s(1 / d.dot(stage.x, stage.x));
+    @import("table.zig").table(g);
+    d.toRoom(start, stage);
+    d.scene.eye = eye;
+}
+
+const onlineTable = @import("inn.zig").onlineTable;
+const lanTable = layout.tableEdge.move(0, 0, -r.halfL * r.sceneScale).scale(r.sceneScale);
 
 pub fn draw(g: *r.Game, dt: f32) void {
     switch (g.phase) {
         .opening, .welcome, .buy, .choose => {
             room(g);
             player.draw(g);
-            // The open aisle gives a glimpse of the actual table on entry.
-            if (g.phase == .opening and d.scene.eye[2] < 19) {
-                const stage = r.stage(g);
-                const start = d.scene.out.count;
-                const eye = d.scene.eye;
-                d.scene.eye = r.boardPoint(g, eye);
-                @import("table.zig").table(g);
-                d.toRoom(start, stage);
-                d.scene.eye = eye;
+            if (g.phase != .opening or d.scene.eye[2] < 19) {
+                bare(g, lanTable);
+                bare(g, onlineTable);
             }
             return;
         },
@@ -70,12 +77,14 @@ pub fn draw(g: *r.Game, dt: f32) void {
     const stage = r.stage(g);
     const boardCamera = d.enterRoom(stage);
     room(g);
+    bare(g, if (g.inn.mode == .online) lanTable else onlineTable);
     d.exitRoom(stage, boardCamera);
     const start = d.scene.out.count;
     defer d.toRoom(start, stage);
     @import("table.zig").table(g);
     player.draw(g);
-    knights.actors(g, dt);
+    if (!g.training) knights.actors(g, dt);
+    if (g.phase == .setting) knights.server(g);
 
     const returning = g.phase == .returning;
     const phase = if (returning) g.leftFrom else g.phase;

@@ -194,30 +194,97 @@ fn button(in: d.Input, area: ui.Rect, title: []const u8) void {
 }
 
 fn welcome(g: *const r.Game, in: d.Input) void {
-    sign(172.5, 31, "SHARDS", 5, true);
-    sign(172.5, 86, "& SILVER", 3, false);
-    const glint = @round(4 * @max(0, @sin(g.clock * 1.83)));
-    fill(63 - glint, 29, glint * 2 + 6, 2, 0xffffe0, 222);
-    fill(65, 26 - glint, 2, glint * 2 + 8, 0xffffe0, 222);
+    if (g.inn.mode == .floor) {
+        sign(172.5, 31, "SHARDS", 5, true);
+        sign(172.5, 86, "& SILVER", 3, false);
+        const glint = @round(4 * @max(0, @sin(g.clock * 1.83)));
+        fill(63 - glint, 29, glint * 2 + 6, 2, 0xffffe0, 222);
+        fill(65, 26 - glint, 2, glint * 2 + 8, 0xffffe0, 222);
+    }
     const lang = ui.language;
     plaque(lang.x, lang.y, lang.w - 6, lang.h - 11, if (lang.hot(in)) honey else bronze);
     text(lang.x, lang.y - 1, 21, paper, g.locale().other().copy().language);
-    const select = ui.layout.hot(in);
-    plaque(ui.layout.x, ui.layout.y, ui.layout.w - 2, ui.layout.h - 7, if (select) honey else bronze);
-    stamp(ui.layout.x - 54, ui.layout.y, layouts[g.nextTable], 2.5, honey);
-    fitted(ui.layout.x + 17, ui.layout.y - 1, 21, 100, if (select) honey else paper, g.words().layouts[g.nextTable]);
-    for (r.sides) |side| {
-        const x = ui.layout.x + side * 81;
-        for (r.sides) |dy| line(x, ui.layout.y, x - side * 7, ui.layout.y + dy * 7, 3, brass, 255);
+    const w = g.words();
+    const a = g.inn;
+    if (a.mode != .floor) back(in, w.back);
+    if (g.net.errorHint) |hint| {
+        cut(640, 139, 640, 47, ink, 215);
+        fitted(640, 139, 21, 600, 0xffb588, hint.text(g.locale()));
     }
-    button(in, ui.host, g.words().host);
-    const hot = ui.join.hot(in);
-    plaque(ui.join.x, ui.join.y, ui.join.w - 4, ui.join.h - 9, if (hot) honey else bronze);
-    text(ui.join.x, ui.join.y - 1, 23, if (hot) honey else paper, g.words().join);
-    if (g.net.errorHint) |notice| {
-        const hint = notice.text(g.locale());
-        cut(640, 438, textWidth(21, hint) + 56, 54, ink, 235);
-        text(640, 438, 21, 0xffb588, hint);
+    switch (a.mode) {
+        .floor => {
+            const labels = [_][]const u8{ w.bar, w.tableOne, w.tableTwo };
+            if (a.nearby()) |target| if (a.heading == null) {
+                button(in, ui.use, if (target == .counter) w.sit else labels[@backingInt(target)]);
+            };
+            for (labels, 0..) |label, i| {
+                const area = ui.go(i);
+                const gold = area.hot(in) or (a.heading != null and @backingInt(a.heading.?) == i);
+                plaque(area.x, area.y, area.w, area.h - 7, if (gold) honey else bronze);
+                fitted(area.x, area.y, 23, 200, if (gold) honey else paper, label);
+            }
+            const mobile = in.touch != 0;
+            if (mobile or a.gesture == .move) {
+                const x = if (a.gesture == .move) a.x else 139;
+                const y = if (a.gesture == .move) a.y else 569;
+                for (0..24) |i| {
+                    const p = d.circle(fl(i) * d.tau / 24);
+                    const q = d.circle(fl(i + 1) * d.tau / 24);
+                    line(x + p[0] * 67, y + p[2] * 67, x + q[0] * 67, y + q[2] * 67, 3, honey, 153);
+                }
+                diamond(x + a.stick[0] * 57, y + a.stick[2] * 57, 9, honey);
+            }
+            cut(640, 687, 675, 32, ink, 183);
+            fitted(640, 687, 18, 640, faded, if (mobile) w.walkTouch else w.walkKey);
+        },
+        .sitting, .rising => {},
+        .stool, .talking, .gift => {
+            if (a.mode != .stool) {
+                plaque(640, 500, 732, 97, brass);
+                text(640, 480, 19, honey, if (a.mode == .gift) w.daily else w.bar);
+                fitted(640, 518, 22, 683, paper, if (a.mode == .gift) w.giftHint else w.greeting);
+            }
+            button(in, ui.chat, switch (a.mode) {
+                .stool => w.talk,
+                .talking => w.daily,
+                else => w.back,
+            });
+            button(in, ui.stand, w.stand);
+        },
+        .online, .lan => {
+            const lan = a.mode == .lan;
+            folio(365, 756, 462);
+            text(640, 200, 33, honey, if (lan) w.tableTwo else w.tableOne);
+            if (lan) {
+                fitted(640, 265, 22, 437, paper, w.nearby);
+                if (g.net.foundCount > 4) {
+                    const page = ui.page;
+                    plaque(page.x, page.y, page.w, page.h, if (page.hot(in)) honey else brass);
+                    num(page.x - 22, page.y, 19, honey, g.net.offset / 4 + 1);
+                    text(page.x, page.y, 19, faded, "/");
+                    num(page.x + 22, page.y, 19, honey, (g.net.foundCount + 3) / 4);
+                }
+                if (g.net.foundCount == 0) fitted(640, 340, 21, 640, faded, if (g.net.discoveryFailed) w.useCode else w.looking);
+                for (g.net.visibleTables(), 0..) |code, i| {
+                    const area = ui.found(i);
+                    plaque(area.x, area.y, area.w, area.h, if (area.hot(in)) honey else bronze);
+                    var n = code;
+                    for (0..9) |j| {
+                        num(area.x + 80 - fl(j) * 18 - fl(j / 3) * 8, area.y, 22, honey, n % 10);
+                        n /= 10;
+                    }
+                }
+            } else {
+                fitted(640, 286, 23, 654, paper, w.offline);
+                fitted(640, 342, 21, 634, faded, w.noRank);
+            }
+            const select = ui.layout.hot(in);
+            plaque(ui.layout.x, ui.layout.y, ui.layout.w, ui.layout.h - 5, if (select) honey else bronze);
+            stamp(ui.layout.x - 69, ui.layout.y, layouts[g.nextTable], 2.5, honey);
+            fitted(ui.layout.x + 19, ui.layout.y, 21, 142, if (select) honey else paper, w.layouts[g.nextTable]);
+            button(in, ui.host, if (lan) w.host else w.casual);
+            button(in, ui.join, if (lan) w.manual else w.ranked);
+        },
     }
 }
 
@@ -277,7 +344,8 @@ fn keypad(g: *const r.Game, in: d.Input) void {
     folio(360, 622, 566);
     text(640, 136, 29, honey, g.words().keypad);
     for (g.net.digits, 0..) |ch, i| {
-        const x = 446 + fl(i) * 44 + fl(i / 3) * 18;
+        const x = ui.codeSlot(i).x;
+        if (g.net.editing == i) cut(x, 209, 42, 58, 0x834925, 248);
         fill(x - 17, 236, 34, 2, if (ch != ' ') honey else bronze, 255);
         if (ch != ' ') num(x, 208, 32, paper, ch - '0');
     }
@@ -294,7 +362,7 @@ fn keypad(g: *const r.Game, in: d.Input) void {
             else => num(x, y, 27, paper, if (i == 10) 0 else i + 1),
         }
     }
-    text(640, 604, 19, faded, g.words().network);
+    if (g.net.errorHint) |hint| fitted(640, 604, 19, 567, 0xffb588, hint.text(g.locale())) else text(640, 604, 19, faded, g.words().network);
 }
 
 fn playerLabel(g: *const r.Game, id: usize) []const u8 {
@@ -369,41 +437,11 @@ fn scoreboard(g: *const r.Game, in: d.Input) void {
     }
 }
 
-fn waiting(g: *const r.Game, in: d.Input) void {
-    // The two counts differ while a connected player is walking to their seat.
-    plaque(640, 86, 456, 116, brass);
-    text(471, 65, 23, honey, g.words().code);
-    fill(520, 48, 2, 34, bronze, 255);
-    for (g.net.digits, 0..) |ch, i| num(549 + fl(i) * 32 + fl(i / 3) * 16, 65, 34, paper, ch - '0');
-    stamp(454, 114, layouts[g.table], 2, honey);
-    fitted(516, 114, 19, 89, paper, g.words().layouts[g.table]);
-    diamond(569, 114, 1.1, brass);
-    fitted(711, 114, 19, 248, faded, g.words().invite);
-
-    const host = g.role == 1;
-    if (host and g.net.canStartDuo) button(in, ui.duo, g.words().duo);
-    const status: []const u8 = if (g.net.canStartDuo)
-        (if (host) g.words().automatic else g.words().wait_host)
-    else if (g.net.ready < g.net.connected or g.net.ready == 2)
-        g.words().wait_seats
-    else if (g.net.ready == 3)
-        g.words().ready
-    else
-        g.words().wait_guests;
-    const me = g.localPlayer();
-    cut(640, 663, 760, 52, ink, 224);
-    icon(297, 663, me, 2.5, r.colors[me]);
-    fitted(356, 663, 20, 77, paper, g.words().names[me]);
-    diamond(413, 663, 1.1, brass);
-    text(477, 663, 19, paper, g.words().connected);
-    num(536, 663, 21, honey, g.net.connected);
-    text(605, 663, 19, paper, g.words().seated);
-    num(666, 663, 21, honey, g.net.ready);
-    diamond(705, 663, 1.1, brass);
-    fitted(856, 663, 19, 257, honey, status);
-}
-
 fn arrived(g: *const r.Game) void {
+    if (g.time < 1.6) {
+        cut(640, 54, 421, 50, ink, 205);
+        fitted(640, 54, 22, 394, honey, g.words().matched);
+    }
     for (0..g.players) |i| {
         if (i == g.localPlayer()) continue;
         const age = g.time + 1.35 - r.arriveTime(g, i);
@@ -479,9 +517,33 @@ fn guide(g: *const r.Game, touch: bool) void {
     text(640, 619, 20, honey, t.resumeText);
 }
 
+fn practice(g: *const r.Game, in: d.Input) void {
+    const w = g.words();
+    if (g.controls.precision) fineAim(g, in) else {
+        if (g.inn.mode == .online) {
+            plaque(640, 55, 503, 55, brass);
+            text(506, 54, 21, honey, if (g.inn.ranked) w.ranked else w.casual);
+            fitted(722, 54, 21, 255, paper, w.solo);
+        } else {
+            plaque(640, 54, 636, 57, brass);
+            fitted(445, 53, 21, 218, honey, w.warmup);
+            for (g.net.digits, 0..) |ch, i| num(583 + fl(i) * 29 + fl(i / 3) * 12, 53, 28, paper, ch - '0');
+            num(891, 53, 23, honey, g.net.connected);
+            text(916, 53, 21, faded, "/3");
+        }
+        if (!g.drag) {
+            if (g.net.canStartDuo) button(in, ui.duo, w.duo);
+            if (g.phase != .setting) button(in, ui.reset, w.fresh);
+        }
+    }
+    if (g.phase == .aim and (g.drag or g.controls.precision)) cancelTarget(g, in);
+    controls(g, in);
+}
+
 pub fn draw(g: *const r.Game, in: d.Input) void {
     d.ui();
     if (g.help) return guide(g, in.touch != 0);
+    if (g.training) return practice(g, in);
     switch (g.phase) {
         .opening, .buy, .setting, .returning => return,
         .welcome => welcome(g, in),
@@ -496,7 +558,7 @@ pub fn draw(g: *const r.Game, in: d.Input) void {
             return;
         },
         .walk => {},
-        .wait => waiting(g, in),
+        .wait => unreachable, // A waiting lobby displays its own practice board.
         .arrive => arrived(g),
         .aim => if (g.net.live) {
             scoreboard(g, in);

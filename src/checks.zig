@@ -118,29 +118,47 @@ fn testMenu() !void {
     if (g.locale() != .en) return error.DefaultLanguage;
     step(&g, click(ui.language));
     if (g.phase != .welcome or g.locale() != .zh) return error.LanguageControl;
-    const stool = d.scene.eye;
-    if (outside[2] - stool[2] < 6) return error.MissingEntranceWalk;
+    const doorway = d.scene.eye;
+    if (outside[2] - doorway[2] < 6) return error.MissingEntranceWalk;
     step(&g, click(ui.help));
     if (!g.help) return error.MissingHelp;
     step(&g, click(ui.host));
     if (g.help or g.phase != .welcome) return error.StartThroughHelp;
+    var held = idle;
+    held.keys = 64;
+    for (0..20) |_| step(&g, held);
+    if (g.inn.pos[2] > doorway[2] - 1) return error.NoMovement;
+    const yaw = g.inn.yaw;
+    var finger = press(.{ .x = 890, .y = 317 });
+    finger.touch = 1;
+    finger.x = 731;
+    step(&g, finger);
+    step(&g, release(finger));
+    if (@abs(g.inn.yaw - yaw) < 0.55) return error.NoLook;
+    step(&g, click(ui.go(0)));
+    rest(&g, 162);
+    if (g.inn.mode != .stool) return error.NoStool;
+    const stool = d.scene.eye;
+    step(&g, click(ui.chat));
+    if (g.inn.mode != .talking) return error.NoTalk;
+    step(&g, click(ui.chat));
+    if (g.inn.mode != .gift) return error.NoDaily;
+    step(&g, click(ui.stand));
+    rest(&g, 45);
+    if (g.inn.mode != .floor) return error.NoStand;
+    step(&g, click(ui.go(2)));
+    rest(&g, 180);
+    if (g.inn.mode != .lan) return error.NoLocalTable;
     step(&g, click(ui.join));
-    try finishPhase(&g, .buy, 3.85, .choose);
-    if (!g.joining) return error.JoinRoute;
+    if (g.phase != .choose or !g.joining) return error.JoinRoute;
     var back = idle;
     back.keys = 1;
     step(&g, back);
     if (g.phase != .welcome or g.joining) return error.CancelJoin;
     step(&g, click(ui.layout));
     if (g.phase != .welcome or g.nextTable != 1) return error.LayoutButton;
-    var enter = idle;
-    enter.keys = 2;
-    step(&g, enter);
-    if (g.phase != .buy or g.joining or g.nextTable != 1) return error.KeyboardStart;
-    step(&g, back);
-    if (g.phase != .welcome) return error.CancelBuy;
     step(&g, click(ui.host));
-    try finishPhase(&g, .buy, 3.85, .choose);
+    if (g.phase != .choose or g.joining) return error.NoHost;
     g.role = 1;
     g.reset(g.nextTable);
     rest(&g, 146);
@@ -154,7 +172,7 @@ fn testMenu() !void {
     try returnToInn(&g);
     const offset = d.scene.eye - stool;
     if (d.dot(offset, offset) > 0.01) return error.DidNotReturnToBar;
-    _ = printf("PASS opening, help, join, layout button, keyboard start, cancel purchase, turn back immediately and mid-walk\n");
+    _ = printf("PASS walk, look, sit, talk, gift, stand, LAN join, layout, turn back immediately and mid-walk\n");
 }
 
 fn landing(g: *r.Game, i: usize, seconds: f32) !void {
@@ -180,8 +198,13 @@ fn landing(g: *r.Game, i: usize, seconds: f32) !void {
 
 fn start(g: *r.Game, role: u8, table: usize, players: usize) !void {
     if (g.phase == .opening) try finishPhase(g, .opening, r.openSeconds, .welcome);
+    if (g.inn.mode == .stool) {
+        step(g, click(ui.stand));
+        rest(g, 45);
+    }
+    step(g, click(ui.go(2)));
+    rest(g, 180);
     step(g, click(if (role == 1) ui.host else ui.join));
-    try finishPhase(g, .buy, 3.85, .choose);
     rest(g, 60);
     if (g.phase != .choose or g.joining != (role != 1)) return error.RoomNotRequested;
     if (role == 1 and g.nextTable != table) return error.WrongTable;
@@ -391,21 +414,14 @@ fn setup(g: *r.Game, role: u8, table: usize, players: usize) !void {
     confirm.keys = 2;
     step(g, confirm);
     if (g.phase != .setting or g.totalShots != 0) return error.InterruptedSetup;
-    rest(g, @intFromFloat(@round((r.propTime - g.time) / idle.dt) - 1));
-    for (0..players) |i| {
-        const grasp = staging.hand(g, i) orelse return error.MissingGrip;
-        if (grasp.grip < 0.99 or grasp.reach < 0.99) return error.EarlyRelease;
-        if (staging.land(g, r.propIndex(i)) != r.propTime) return error.StaggeredProps;
+    rest(g, 18);
+    for (g.bodies, 0..) |body, i| {
+        if (!body.alive or body.kind == .cup) continue;
+        const placedTime = staging.land(g, i);
+        if (staging.pose(g, i, 0) != null or placedTime >= r.setSeconds) return error.IncorrectTiming;
+        const forming = staging.pose(g, i, placedTime - 0.16) orelse return error.NoTransition;
+        if (d.dot(forming.y, forming.y) >= 1 and forming.p[1] <= body.pos()[1]) return error.NoServerMotion;
     }
-    if (players == 2 and staging.pose(g, r.propIndex(2), g.time) != null) return error.GhostProp;
-    for (g.timbers()) |wood| {
-        if (staging.pose(g, r.timberIndex(wood.local), g.time) != null) return error.PrematureTimber;
-    }
-    rest(g, 2);
-    for (g.props()[0..players]) |prop| {
-        if (!d.visible(prop.pos())) return error.MissedPropPlacement;
-    }
-
     // A touch that starts just before control passes to the player must
     // not be inherited by the first turn.
     const remaining: usize = @intFromFloat(@round((r.setSeconds - g.time) / idle.dt));
@@ -1029,10 +1045,71 @@ fn stress() !void {
     }
 }
 
+fn testTables() !void {
+    const Range = @import("warmup.zig").Range;
+    for (0..2) |table| {
+        var g = r.Game{ .phase = .welcome, .nextTable = table, .language = if (table == 1) .zh else .en };
+        var finger = press(.{ .x = 140, .y = 550 });
+        finger.touch = 1;
+        step(&g, finger);
+        finger.pressed = 0;
+        finger.y = 472;
+        for (0..21) |_| step(&g, finger);
+        step(&g, release(finger));
+        if (g.inn.pos[2] > 12.1) return error.TouchStick;
+        step(&g, click(ui.go(1)));
+        rest(&g, 200);
+        if (g.inn.mode != .online) return error.OnlineDesk;
+        step(&g, click(if (table == 1) ui.join else ui.host));
+        if (g.inn.ranked != (table == 1) or g.phase != .walk or g.net.mode != .solo or g.role != 0) return error.FalseMatch;
+        try finishPhase(&g, .walk, r.walkSeconds, .wait);
+        try returnToInn(&g);
+        for (0..3) |seat| {
+            var lobby = r.Game{ .role = @intCast(1 + seat), .phase = .wait, .table = table, .inn = .{ .mode = .lan } };
+            lobby.prepare();
+            lobby.putDown(seat);
+            var range = Range{};
+            range.start(&lobby);
+            const board = &range.board;
+            if (board.localPlayer() != seat or board.player != seat) return error.WrongPracticeSeat;
+            for (0..3) |i| if (board.bodies[i].alive != (i == seat)) return error.ForeignCrest;
+            rest(board, 170);
+            for (0..5) |_| {
+                if (board.phase != .aim or !board.bodies[seat].alive) return error.PracticeLimit;
+                board.fire(d.norm(board.bodies[seat].pos() * d.v(1, 0, 1)) * d.s(15));
+                rest(board, 520);
+                if (board.shots[seat] != 0 or board.scores[seat] != 0 or board.totalShots != 0 or lobby.phase != .wait) return error.PracticeLeak;
+            }
+            // Interrupt a moving crest. The match cannot borrow the range's bodies.
+            board.fire(d.X * d.s(6));
+            rest(board, 4);
+            if (board.phase != .rolling) return error.NoPracticeShot;
+            lobby.beginMatch(3);
+            if (lobby.totalShots != 0 or lobby.player != 0 or lobby.drag or lobby.power != 0 or lobby.phase != .arrive) return error.LeakedTurn;
+            for (lobby.bodies[0..3], 0..) |b, i| {
+                const offset = b.pos() - r.spawn(table, i);
+                if (!b.alive or d.dot(offset, offset) > 0.0001) return error.DirtyStart;
+                if (seat == 0) {
+                    var actual: d.Pose = undefined;
+                    body_read(b.id, &actual);
+                    const gap = actual.pos() - b.pos();
+                    if (d.dot(gap, gap) > 0.0001) return error.DirtyPhysics;
+                }
+            }
+            for (lobby.coins(), r.maps[table].coins[0]) |coin, mark| {
+                const gap = coin.pos() - mark;
+                if (!coin.alive or d.dot(gap, gap) > 0.0001) return error.DirtySilver;
+            }
+        }
+    }
+    _ = printf("PASS both online practice entries, touch walking, all three practice seats on two layouts, five repeat shots then reset while moving\n");
+}
+
 pub fn run() !void {
     var f: d.Frame = undefined;
     d.scene.out = &f;
     try testMenu();
+    try testTables();
     try testGuests();
     try testMatch(2);
     try testMatch(3);

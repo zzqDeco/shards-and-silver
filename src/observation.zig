@@ -18,4 +18,8 @@ pub const Probe = extern struct {
     duo: c_int,
     live: c_int,
     placed: c_int,
+    inn: c_int,
+    rooms: c_int,
+    retry: c_int,
+    range: c_int,
 };

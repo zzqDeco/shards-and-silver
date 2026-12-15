@@ -25,10 +25,10 @@ pub const less = area(456, 106, 62, 60);
 pub const powerBar = area(640, 106, 296, 62);
 pub const more = area(824, 106, 62, 60);
 pub const flick = area(954, 102, 156, 76);
-pub const layout = area(155, 530, 200, 56);
-pub const host = area(196, 614, 282, 72);
-pub const join = area(442, 614, 170, 62);
-pub const duo = area(640, 594, 280, 64);
+pub const layout = area(640, 441, 238, 54);
+pub const host = area(494, 523, 264, 64);
+pub const join = area(786, 523, 264, 64);
+pub const duo = area(1106, 640, 244, 62);
 pub const next = area(640, 541, 310, 72);
 pub const rematch = area(640, 520, 320, 70);
 pub const leave = area(640, 595, 260, 60);
@@ -41,4 +41,20 @@ pub const cancelRight = area(1125, 542, 200, 88);
 pub const padThreshold = 450;
 pub fn pad(x: f32) Rect {
     return if (x < padThreshold) cancelRight else cancelLeft;
+}
+
+pub const use = area(640, 525, 260, 64);
+pub const stand = area(801, 601, 242, 63);
+pub const chat = area(504, 601, 308, 63);
+pub const reset = area(159, 640, 200, 58);
+pub fn go(i: usize) Rect {
+    return area(395 + 245 * d.fl(i), 632, 225, 60);
+}
+pub fn found(i: usize) Rect {
+    return area(505 + 270 * d.fl(i % 2), 324 + 57 * d.fl(i / 2), 247, 50);
+}
+
+pub const page = area(919, 263, 91, 48);
+pub fn codeSlot(i: usize) Rect {
+    return area(446 + d.fl(i) * 44 + d.fl(i / 3) * 18, 208, 44, 64);
 }

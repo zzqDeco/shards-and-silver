@@ -7,7 +7,7 @@ struct Probe {
     int precision;
     int contact;
     float eyeX,eyeY,eyeZ;
-    int local, duo, live, placed;
+    int local, duo, live, placed, inn, rooms, retry, range;
 };
 struct ObservedFrame : Frame, Probe {};
 extern "C" void enable_replay();

@@ -1,10 +1,11 @@
 const Notice = @import("i18n.zig").Notice;
 const ui = @import("ui.zig");
-// Protocol 9. Each client animates its own walk and setup. Only the host
+// Protocol 10. Each client animates its own walk and setup. Only the host
 // advances physics. Seat zero is the host; each TCP stream owns one seat.
 const d = @import("draw.zig");
 const r = @import("rules.zig");
 const controls = @import("controls.zig");
+extern fn net_browse(codes: [*]u32, capacity: c_int) c_int;
 extern fn net_open(server: c_int, code: u32) c_int;
 extern fn net_accept() c_int;
 extern fn net_status(slot: c_int) c_int;
@@ -22,6 +23,12 @@ pub const Mode = enum(u8) { solo = 0, entering = 2, joining = 3, host = 4, guest
 pub const State = struct {
     mode: Mode = .solo,
     digits: [9]u8 = @splat(' '),
+    discoveryFailed: bool = false,
+    editing: ?usize = null,
+    offset: usize = 0,
+    found: [32]u32 = @splat(0),
+    foundCount: usize = 0,
+    selected: ?u32 = null,
     errorHint: ?Notice = null,
     connected: usize = 0,
     ready: usize = 0,
@@ -41,6 +48,9 @@ pub const State = struct {
     nextPose: f32 = 0,
     sentPhase: r.State = .opening,
     sentLinks: u32 = 0,
+    pub fn visibleTables(self: *const State) []const u32 {
+        return self.found[self.offset..@min(self.offset + 4, self.foundCount)];
+    }
 };
 fn departure(g: *const r.Game, seat: u32) ?Notice {
     if (g.phase == .finish) return null;
@@ -58,6 +68,11 @@ fn room(g: *r.Game) void {
     g.net.canStartDuo = !g.net.locked and g.net.links == 3 and g.net.waiting == 3;
 }
 fn leave(g: *r.Game, hint: ?Notice) void {
+    if (g.phase == .choose and g.joining and hint != null) {
+        net_close();
+        g.net = .{ .mode = .entering, .length = g.net.length, .digits = g.net.digits, .errorHint = hint };
+        return;
+    }
     if (g.net.mode == .host) net_drain() else net_close();
     g.net = .{ .errorHint = hint, .mode = if (hint == null) .solo else .failed };
     if (g.phase != .returning) g.enter(if (g.phase == .choose) .welcome else .returning);
@@ -316,7 +331,7 @@ fn guest(g: *r.Game, in: d.Input) void {
     var p: Snapshot = undefined;
     while (true) {
         const got = net_read(0, &p, @sizeOf(Snapshot));
-        if (got < 0) return leave(g, if (g.phase == .finish) null else .disconnected);
+        if (got < 0) return leave(g, if (g.net.mode == .joining) .rejected else if (g.phase == .finish) null else .disconnected);
         if (got == 0) break;
         if (p.gesture.phase == @backingInt(r.State.returning)) return leave(g, departure(g, p.player));
         if (!p.valid()) return leave(g, .invalid_table);
@@ -493,8 +508,19 @@ pub fn digit(x: f32, y: f32) ?u8 {
     return null;
 }
 fn open(g: *r.Game) void {
+    const selected = g.net.selected;
     g.net = .{};
     if (g.joining) {
+        if (selected) |code| {
+            var n = code;
+            for (0..9) |i| {
+                g.net.digits[8 - i] = @intCast('0' + n % 10);
+                n /= 10;
+            }
+            g.net.length = 9;
+            if (r.tracing()) _ = printf("LAN discovered table %09u\n", code);
+            return dial(g, code);
+        }
         g.net.mode = .entering;
         g.net.length = 0;
         @memset(&g.net.digits, ' ');
@@ -514,10 +540,22 @@ fn open(g: *r.Game) void {
     g.reset(g.nextTable);
     if (r.tracing()) _ = printf("LAN table=%u bodies=%u role=1\n", @as(u32, @intCast(g.table)), @as(u32, @intCast(g.n)));
 }
+fn dial(g: *r.Game, code: u32) void {
+    if (net_open(0, code) < 0) return leave(g, .rejected);
+    g.net.mode = .joining;
+}
 fn enterCode(g: *r.Game, in: d.Input) void {
     if (in.pressed == 0) return;
+    for (0..g.net.length) |slot| {
+        if (ui.codeSlot(slot).hot(in)) {
+            g.net.editing = slot;
+            return;
+        }
+    }
     const i = digit(in.pressX, in.pressY) orelse return;
+    g.net.errorHint = null;
     if (i == 9) {
+        g.net.editing = null;
         if (g.net.length > 0) {
             g.net.length -= 1;
             g.net.digits[g.net.length] = ' ';
@@ -526,17 +564,30 @@ fn enterCode(g: *r.Game, in: d.Input) void {
         if (g.net.length != g.net.digits.len) return;
         var code: u32 = 0;
         for (g.net.digits) |ch| code = code * 10 + ch - 48;
-        if (net_open(0, code) < 0) return leave(g, .rejected);
-        g.net.mode = .joining;
-    } else if (g.net.length < g.net.digits.len) {
-        g.net.digits[g.net.length] = if (i == 10) '0' else 49 + i;
-        g.net.length += 1;
+        dial(g, code);
+    } else {
+        const slot = g.net.editing orelse g.net.length;
+        if (slot >= g.net.digits.len) return;
+        g.net.digits[slot] = if (i == 10) '0' else 49 + i;
+        if (slot == g.net.length) g.net.length += 1;
+        g.net.editing = null;
     }
 }
 pub fn update(g: *r.Game, in: d.Input) void {
     if (g.phase == .opening or g.phase == .welcome or g.phase == .buy or g.phase == .returning) {
+        const browsing = g.phase == .welcome and g.inn.mode == .lan;
         const closing = g.phase == .returning and g.role == 1;
         r.update(g, in);
+        if (g.phase == .welcome and g.inn.mode == .lan) {
+            const n = net_browse(&g.net.found, g.net.found.len);
+            g.net.discoveryFailed = n < 0;
+            g.net.foundCount = @intCast(@max(0, n));
+            if (g.net.offset >= g.net.foundCount) g.net.offset = 0;
+        } else if (browsing) {
+            _ = net_browse(&g.net.found, 0);
+            g.net.foundCount = 0;
+            g.net.offset = 0;
+        }
         if (closing) {
             if (g.phase == .welcome) net_close() else net_drain();
         }
@@ -548,5 +599,6 @@ pub fn update(g: *r.Game, in: d.Input) void {
         if (in.keys & 1 != 0 or (in.pressed != 0 and ui.back.hot(in))) return leave(g, null);
         if (g.net.mode == .entering) return enterCode(g, in);
     }
+    if (g.inn.mode == .online) return r.update(g, in);
     if (g.net.mode == .host) host(g, in) else guest(g, in);
 }

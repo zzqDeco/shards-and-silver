@@ -34,7 +34,7 @@ pub fn chairBack(g: *const r.Game, id: usize) f32 {
         const retrace = g.phase == .returning and g.turningBack();
         if (g.phase == .walk or retrace) {
             const t = if (retrace) g.leftAt - g.time else g.time;
-            return 1.22 * (d.ease((t - 1.94) / 0.42) - d.ease((t - 2.68) / 0.55));
+            return 1.22 * (d.ease((t - 0.56) / 0.37) - d.ease((t - 1.31) / 0.51));
         }
         if (g.phase == .returning and g.seated(id))
             return 1.22 * (d.ease((g.time - 1.25) / 0.37) - d.ease((g.time - 2.16) / 0.41));
