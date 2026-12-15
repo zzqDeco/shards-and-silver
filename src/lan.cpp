@@ -1,5 +1,5 @@
 // One opt-in two-player table. The host is authoritative, the guest sends
-// only its normalized aim and release. No discovery, relay or external service.
+// an aim, contact offset and release. No discovery, relay or external service.
 #include <arpa/inet.h>
 #include <cerrno>
 #include <cstdint>
@@ -16,7 +16,7 @@
 #include <unistd.h>
 namespace {
 constexpr uint16_t port=43672;
-constexpr uint32_t protocol=0x53535603;
+constexpr uint32_t protocol=0x53535605;
 bool testOnly=false;
 int listener=-1,remote=-1;
 uint32_t address,pin,hello[2];
@@ -76,8 +76,9 @@ extern "C" int net_open(int server,uint32_t code){
     if(!configure(fd)){if(fd>=0)close(fd);return -1;}
     if(host){
         listener=fd;addr.sin_addr.s_addr=htonl(address);
-        int on=1;setsockopt(fd,SOL_SOCKET,SO_REUSEADDR,&on,sizeof(on));
-        if(bind(fd,(sockaddr*)&addr,sizeof(addr))!=0||listen(fd,1)!=0){net_close();return -1;}
+        int on=1;
+        if(setsockopt(fd,SOL_SOCKET,SO_REUSEADDR,&on,sizeof(on)) ||
+           bind(fd,(sockaddr*)&addr,sizeof(addr)) || listen(fd,1)){net_close();return -1;}
         pin=testOnly?123456:100000+arc4random_uniform(900000);
         return int((address&255)*1000000+pin);
     }
@@ -95,12 +96,15 @@ extern "C" int net_status(){
     if(host && remote<0){
         sockaddr_in peer{};socklen_t n=sizeof(peer);
         int fd=accept(listener,(sockaddr*)&peer,&n);
-        if(fd<0)return 0;
-        if(!configure(fd) || (ntohl(peer.sin_addr.s_addr)>>8)!=(address>>8)){close(fd);return 0;}
+        if(fd<0)return (errno==EAGAIN || errno==EWOULDBLOCK || errno==EINTR)?0:-1;
+        if((ntohl(peer.sin_addr.s_addr)>>8)!=(address>>8)){close(fd);return 0;}
+        if(!configure(fd)){close(fd);return -1;}
         remote=fd;
     }
     if(connecting){
-        pollfd p{remote,POLLOUT,0};if(poll(&p,1,0)<=0)return 0;
+        pollfd p{remote,POLLOUT,0};
+        const int ready=poll(&p,1,0);
+        if(ready<=0)return (ready==0 || errno==EINTR)?0:-1;
         int err=0;socklen_t len=sizeof(err);
         if(getsockopt(remote,SOL_SOCKET,SO_ERROR,&err,&len)||err)return -1;
         connecting=false;
@@ -121,10 +125,17 @@ extern "C" int net_status(){
     }
     return lost?-1:0;
 }
-extern "C" int net_write(const void *p,unsigned n){
-    if(!linked||remaining||n>sizeof(tx))return 0;
-    memcpy(tx,p,n);remaining=n;offset=0;flush();return lost?0:1;
+extern "C" void net_write(const void *p,unsigned n){
+    // While a previous packet is still being flushed, the next update will
+    // supply fresher poses or repeat the same unacknowledged guest release.
+    if(remaining)return;
+    if(n>sizeof(tx)){
+        fprintf(stderr,"LAN packet exceeds send buffer (%u bytes)\n",n);
+        lost=true;
+        return;
+    }
+    memcpy(tx,p,n);remaining=n;offset=0;flush();
 }
 extern "C" int net_read(void *p,unsigned n){
-    return linked&&readOne(p,n);
+    return readOne(p,n);
 }

@@ -1,4 +1,6 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
+#include "scene.glsl"
 layout(location=0) in vec3 position;
 layout(location=1) in vec3 normal;
 layout(location=2) in vec4 color;
@@ -11,7 +13,7 @@ layout(push_constant) uniform Scene {vec4 eye,right,up,front,key,fill;} c;
 void main(){
     vec3 d=position-c.eye.xyz;
     float z=dot(d,c.front.xyz);
-    gl_Position=vec4(dot(d,c.right.xyz)*c.right.w*.5625,-dot(d,c.up.xyz)*c.right.w,(z-.06)*1.00075,z);
+    gl_Position=vec4(dot(d,c.right.xyz)*c.right.w*.5625,-dot(d,c.up.xyz)*c.right.w,(z-nearPlane)*depthScale,z);
     gl_Position.xy*=vec2(1280./1600.,720./864.);
     pos=position; n=normal; tint=color; mat=material;
 }

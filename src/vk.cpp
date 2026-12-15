@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <vector>
 #include <array>
+#include <fstream>
 #include <stdexcept>
 #include <string>
 
@@ -132,13 +133,11 @@ void makeSwap() {
     printf("surface=SDL_Vulkan_CreateSurface swapchain=%ux%u BGRA8 images=%u FIFO\n",size.width,size.height,n);
 }
 void dropSwap() {
-    vkDeviceWaitIdle(dev);
+    VK(vkDeviceWaitIdle(dev));
     for(auto r:ready) vkDestroySemaphore(dev,r,nullptr);
     vkDestroySwapchainKHR(dev,swap,nullptr);
 }
-#ifndef PROBE
 #include "passes.inl"
-#endif
 }
 void vk_start(SDL_Window *win) {
     window=win;
@@ -207,9 +206,7 @@ void vk_start(SDL_Window *win) {
     VK(vkCreateFence(dev,&fi,nullptr,&fence));
     vertex.make(maxVertices*sizeof(Vertex),VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
     readback.make(W*H*4,VK_BUFFER_USAGE_TRANSFER_DST_BIT);
-#ifndef PROBE
     setupPasses();
-#endif
 }
 Vertex *vk_begin() {
     VK(vkWaitForFences(dev,1,&fence,VK_TRUE,UINT64_MAX));
@@ -237,18 +234,15 @@ Vertex *vk_begin() {
 }
 void vk_frame(const Frame &f,const char* capture) {
     auto image=images[indexNow];
+    // The swapchain is first touched by the transfer. Its layout transition
+    // must wait at the same stage as the image-acquired semaphore.
+    const VkPipelineStageFlags wait=VK_PIPELINE_STAGE_TRANSFER_BIT;
     barrier(image,VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,0,VK_ACCESS_TRANSFER_WRITE_BIT,
-            VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT);
-#ifdef PROBE
-    VkClearColorValue c{{0.17f,0.32f,0.44f,1}};
-    vkCmdClearColorImage(cmd,image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,&c,1,&colorRange);
-#else
+            wait,wait);
     drawPasses(f,image,capture!=nullptr);
-#endif
     barrier(image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,VK_ACCESS_TRANSFER_WRITE_BIT,0,
             VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
     VK(vkEndCommandBuffer(cmd));
-    VkPipelineStageFlags wait=VK_PIPELINE_STAGE_TRANSFER_BIT;
     VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
     si.waitSemaphoreCount=1; si.pWaitSemaphores=&acquired; si.pWaitDstStageMask=&wait;
     si.commandBufferCount=1; si.pCommandBuffers=&cmd;
@@ -263,21 +257,22 @@ void vk_frame(const Frame &f,const char* capture) {
     else {VK(r); if(!presents++) printf("vkQueuePresentKHR=%d vertices=%u\n",r,f.count);}
     if(capture) {
         VK(vkWaitForFences(dev,1,&fence,VK_TRUE,UINT64_MAX));
-        auto file=fopen(capture,"wb");
-        if(!file) throw std::runtime_error("Cannot save readback");
-        fprintf(file,"P6\n%d %d\n255\n",cropW,cropH);
+        std::ofstream file(capture,std::ios::binary);
+        file<<"P6\n"<<cropW<<' '<<cropH<<"\n255\n";
         auto rgba=static_cast<const unsigned char*>(readback.data);
-        std::vector<unsigned char> rgb(cropW*cropH*3);
-        for(int i=0;i<cropW*cropH;i++) memcpy(&rgb[i*3],rgba+4*i,3);
-        fwrite(rgb.data(),1,rgb.size(),file); fclose(file);
+        std::array<char,W*3> row;
+        for(int y=0;y<cropH;y++){
+            for(int x=0;x<cropW;x++,rgba+=4) memcpy(&row[x*3],rgba,3);
+            file.write(row.data(),cropW*3);
+        }
+        file.close();
+        if(!file) throw std::runtime_error(std::string("Cannot save readback ")+capture);
         printf("vkCmdCopyImageToBuffer %s vertices=%u world=%u\n",strrchr(capture,'/')?strrchr(capture,'/')+1:capture,f.count,f.split);
     }
 }
 void vk_stop() {
     dropSwap();
-#ifndef PROBE
     freePasses();
-#endif
     vertex.destroy(); readback.destroy();
     vkDestroyFence(dev,fence,nullptr); vkDestroySemaphore(dev,acquired,nullptr);
     vkDestroyCommandPool(dev,pool,nullptr); vkDestroyDevice(dev,nullptr);

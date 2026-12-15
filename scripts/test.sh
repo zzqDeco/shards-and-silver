@@ -4,7 +4,12 @@ cd "$(dirname "$0")/.."
 scripts/deps.sh macosx
 scripts/libs.sh macosx
 scripts/zig.sh build-obj src/check_main.zig -target aarch64-macos.14.0 -O ReleaseFast -lc -femit-bin=build/logic.o
-clang++ -O2 -std=c++17 -fno-rtti -DNDEBUG -DSHARDS_PROBES -DJPH_OBJECT_LAYER_BITS=16 -DJPH_OBJECT_STREAM -DJPH_USE_CPU_COMPUTE -I.deps/JoltPhysics-5.7.0 -Isrc src/physics.cpp tests/logic.cpp build/logic.o build/macosx/jolt/libJolt.a -o build/test
-build/test
+clang++ -O2 -std=c++17 -fno-rtti -DNDEBUG -DSHARDS_PROBES -DJPH_OBJECT_LAYER_BITS=16 -DJPH_OBJECT_STREAM -DJPH_USE_CPU_COMPUTE -I.deps/JoltPhysics-5.7.0 -Isrc -c src/physics.cpp -o build/test-physics.o
+for name in logic bounce; do
+  objects=(build/test-physics.o build/macosx/jolt/libJolt.a)
+  if [[ $name == logic ]];then objects=(build/logic.o "${objects[@]}");fi
+  clang++ -O2 -std=c++17 -Isrc "tests/$name.cpp" "${objects[@]}" -o "build/test-$name"
+  "build/test-$name"
+done
 clang++ -O2 -std=c++17 -I.deps tests/audio.mm -framework Foundation -framework CoreAudio -framework AudioToolbox -o build/test-audio
 build/test-audio

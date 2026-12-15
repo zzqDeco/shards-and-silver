@@ -19,6 +19,17 @@ pub const Frame = extern struct {
     player: c_int,
     shots: c_int,
     capture: c_int,
+    pawnX: f32,
+    pawnY: f32,
+    pawnR: f32,
+    canShoot: c_int,
+    power: f32,
+    topView: c_int,
+    contact: c_int,
+    eyeX: f32,
+    eyeY: f32,
+    eyeZ: f32,
+    dropped: c_int,
 };
 pub const Input = extern struct {
     dt: f32,
@@ -31,6 +42,25 @@ pub const Input = extern struct {
     cancel: c_int,
     pressX: f32 = 0,
     pressY: f32 = 0,
+    touch: c_int = 0,
+    wheel: f32 = 0,
+    turn: f32 = 0,
+    lift: f32 = 0,
+    tour: c_int = 0,
+};
+pub const Hit = extern struct {
+    x: f32 = 0,
+    y: f32 = 0,
+    z: f32 = 0,
+    speed: f32 = 0,
+    a: c_int = 0,
+    b: c_int = 0,
+    nx: f32 = 0,
+    ny: f32 = 0,
+    nz: f32 = 0,
+    pub fn pos(h: Hit) V {
+        return v(h.x, h.y, h.z);
+    }
 };
 pub const Point = struct { x: f32, y: f32 };
 pub const Pose = extern struct {
@@ -42,6 +72,9 @@ pub const Pose = extern struct {
     qz: f32,
     qw: f32,
     speed: f32,
+    vx: f32 = 0,
+    vy: f32 = 0,
+    vz: f32 = 0,
     pub fn pos(p: Pose) V {
         return v(p.x, p.y, p.z);
     }
@@ -59,7 +92,8 @@ pub fn dot(a: V, b: V) f32 {
     return @reduce(.Add, a * b);
 }
 pub fn norm(a: V) V {
-    return a / s(@max(0.00001, @sqrt(dot(a, a))));
+    const len = @sqrt(dot(a, a));
+    return if (len == 0) zero else a / s(len);
 }
 pub fn cross(a: V, b: V) V {
     return v(a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]);
@@ -134,23 +168,44 @@ pub fn rigid(p: Pose) T {
     return .{ .p = p.pos(), .x = rotate(p, X), .y = rotate(p, Y), .z = rotate(p, Z) };
 }
 pub var out: *Frame = undefined;
-var eye: V = zero;
-var right: V = X;
-var up: V = Y;
-var front: V = Z;
-var focal: f32 = 1;
+pub var eye: V = zero;
+pub var right: V = X;
+pub var up: V = Y;
+pub var front: V = Z;
+pub var focal: f32 = 1;
 fn four(p: V, w: f32) [4]f32 {
     return .{ p[0], p[1], p[2], w };
 }
 pub fn camera(frame: *Frame, from: V, target: V, zoom: f32, time: f32, bar: f32, shade: f32, shift: f32) void {
+    const delta = target - from;
+    const screenRight = if (delta[0] == 0 and delta[2] == 0) X else norm(cross(delta, Y));
+    cameraRoll(frame, from, target, zoom, time, bar, shade, shift, screenRight);
+}
+pub fn cameraRoll(frame: *Frame, from: V, target: V, zoom: f32, time: f32, bar: f32, shade: f32, shift: f32, rightHint: V) void {
     out = frame;
     out.count = 0;
     eye = from;
     front = norm(target - from);
-    right = norm(cross(front, Y));
+    right = rightHint;
     up = cross(right, front);
     focal = zoom;
-    out.camera = .{ .eye = four(eye, time), .right = four(right, zoom), .up = four(up, shade), .front = four(front, 23 - 13 * bar), .key = four(mix(v(shift - 3.75, 2.7, 1.05), v(0.15, 1.42, -9.1), bar), 2.25), .fill = four(mix(v(shift + 4.05, 2.2, -1.75), v(3.8, 2.41, -10.75), bar), 1.72) };
+    out.camera = .{
+        .eye = four(eye, time),
+        .right = four(right, zoom),
+        .up = four(up, shade),
+        .front = four(front, 26),
+        .key = four(mix(v(shift - 3.75, 3.3, 1.05), v(6.7, 3.1, 7.8), bar), 1.8),
+        .fill = four(mix(v(shift + 4.05, 2.85, -1.75), v(9.4, 1.9, 5), bar), 1.4),
+    };
+}
+pub fn ray(p: Point) V {
+    return norm(front * s(focal * 360) + right * s(p.x - 640) + up * s(360 - p.y));
+}
+pub fn visible(p: V) bool {
+    const delta = p - eye;
+    const depth = dot(delta, front);
+    if (depth <= 0.06) return false;
+    return @abs(dot(delta, right)) * focal * 360 < 800 * depth and @abs(dot(delta, up)) * focal * 360 < 432 * depth;
 }
 pub fn project(p: V) Point {
     const delta = p - eye;
@@ -160,7 +215,7 @@ pub fn project(p: V) Point {
 pub fn packedColor(c: u32, alpha: u32) u32 {
     return ((c & 255) << 16) | (c & 0xff00) | ((c >> 16) & 255) | (alpha << 24);
 }
-pub const Mat = enum(u8) { flat, wood, metal, lit, ink, beam, stone };
+pub const Mat = enum(u8) { flat, wood, metal, lit, ink, beam, stone, leather, cloth, wax, silver, ember, oak, brass, foam, plaster, inlay };
 fn put(p: V, n: V, c: u32, k: f32) void {
     if (out.count >= 1200000) @panic("geometry capacity");
     out.vertices[out.count] = .{ .p = p, .n = n, .rgba = c, .kind = k };
@@ -179,6 +234,9 @@ fn quadN(a: V, b: V, c: V, d: V, n: V, color: u32, mat: Mat, alpha: u32) void {
 pub fn quad(a: V, b: V, c: V, d: V, color: u32, mat: Mat) void {
     quadN(a, b, c, d, norm(cross(b - a, d - a)), color, mat, 255);
 }
+// The eye and the fixed light in shaders/scene.glsl share a vertex stream.
+// Include both silhouettes so orbiting the camera never rotates a shadow.
+const daylight = v(-0.56, 1, 0.39);
 pub fn box(t: T, w: f32, h: f32, l: f32, c: u32, m: Mat) void {
     const a = t.x * s(w * 0.5);
     const b = t.y * s(h * 0.5);
@@ -189,9 +247,12 @@ pub fn box(t: T, w: f32, h: f32, l: f32, c: u32, m: Mat) void {
     const ty = norm(t.y);
     const tz = norm(t.z);
     const q = eye - p;
-    if (dot(tx, q) > 0) quadN(p + a - b + d, p + a - b - d, p + a + b - d, p + a + b + d, tx, c, m, 255) else quadN(p - a - b - d, p - a - b + d, p - a + b + d, p - a + b - d, -tx, c, m, 255);
-    if (dot(ty, q) > 0) quadN(p - a + b + d, p + a + b + d, p + a + b - d, p - a + b - d, ty, c, m, 255) else quadN(p - a - b - d, p + a - b - d, p + a - b + d, p - a - b + d, -ty, c, m, 255);
-    if (dot(tz, q) > 0) quadN(p - a - b + d, p + a - b + d, p + a + b + d, p - a + b + d, tz, c, m, 255) else quadN(p + a - b - d, p - a - b - d, p - a + b - d, p + a + b - d, -tz, c, m, 255);
+    if (dot(tx, q) > 0 or dot(tx, daylight) > 0) quadN(p + a - b + d, p + a - b - d, p + a + b - d, p + a + b + d, tx, c, m, 255);
+    if (dot(tx, q) < 0 or dot(tx, daylight) < 0) quadN(p - a - b - d, p - a - b + d, p - a + b + d, p - a + b - d, -tx, c, m, 255);
+    if (dot(ty, q) > 0 or dot(ty, daylight) > 0) quadN(p - a + b + d, p + a + b + d, p + a + b - d, p - a + b - d, ty, c, m, 255);
+    if (dot(ty, q) < 0 or dot(ty, daylight) < 0) quadN(p - a - b - d, p + a - b - d, p + a - b + d, p - a - b + d, -ty, c, m, 255);
+    if (dot(tz, q) > 0 or dot(tz, daylight) > 0) quadN(p - a - b + d, p + a - b + d, p + a + b + d, p - a + b + d, tz, c, m, 255);
+    if (dot(tz, q) < 0 or dot(tz, daylight) < 0) quadN(p + a - b - d, p - a - b - d, p - a + b - d, p + a + b - d, -tz, c, m, 255);
 }
 pub fn rect(t: T, x: f32, y: f32, z: f32, w: f32, h: f32, l: f32, c: u32, m: Mat) void {
     box(t.move(x, y, z), w, h, l, c, m);
@@ -204,19 +265,25 @@ pub fn tube(t: T, rb: f32, rt: f32, h: f32, steps: usize, c: u32, m: Mat) void {
     const top = t.p + t.y * s(h * 0.5);
     var a = t.x;
     const yn = norm(t.y);
-    const above = dot(eye - t.p, yn) > 0;
+    const q = eye - t.p;
+    const above = dot(q, yn) > 0 or dot(daylight, yn) > 0;
+    const below = dot(q, yn) < 0 or dot(daylight, yn) < 0;
     const col = packedColor(c, 255);
     const k = fl(@backingInt(m));
     for (0..steps) |i| {
         const d = t.dir(circle(tau * fl(i + 1) / fl(steps)));
         const normal = norm((a + d) * s(h * 0.5) + t.y * s(rb - rt));
-        if (dot(eye - t.p, normal) > 0) quadN(b + a * s(rb), b + d * s(rb), top + d * s(rt), top + a * s(rt), normal, c, m, 255);
-        const center = if (above) top else b;
-        const radius = s(if (above) rt else rb);
-        const n = if (above) yn else -yn;
-        put(center, n, col, k);
-        put(center + a * radius, n, col, k);
-        put(center + d * radius, n, col, k);
+        if (dot(q, normal) > 0 or dot(daylight, normal) > 0) quadN(b + a * s(rb), b + d * s(rb), top + d * s(rt), top + a * s(rt), normal, c, m, 255);
+        if (above) {
+            put(top, yn, col, k);
+            put(top + a * s(rt), yn, col, k);
+            put(top + d * s(rt), yn, col, k);
+        }
+        if (below) {
+            put(b, -yn, col, k);
+            put(b + a * s(rb), -yn, col, k);
+            put(b + d * s(rb), -yn, col, k);
+        }
         a = d;
     }
 }

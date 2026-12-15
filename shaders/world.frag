@@ -1,59 +1,191 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
+#include "scene.glsl"
 layout(location=0) in vec3 pos;
 layout(location=1) in vec3 n;
 layout(location=2) in vec4 tint;
 layout(location=3) flat in float mat;
 layout(push_constant) uniform Scene {vec4 eye,right,up,front,key,fill;} c;
+layout(binding=2) uniform sampler2D sun;
 layout(location=0) out vec4 outColor;
-float hash(vec3 p){
-    p=fract(p*.1031); p+=dot(p,p.yzx+33.33);
-    return fract((p.x+p.y)*p.z);
+
+float hash(vec2 p) {
+    vec3 k=fract(p.xyx*vec3(.1031,.1030,.0973));
+    k+=dot(k,k.yzx+33.33);
+    return fract((k.x+k.y)*k.z);
 }
-float lamp(vec3 to,float power){
-    float r=dot(to,to);
-    return power*(.37+.63*max(0.,dot(n,normalize(to))))/(1.+.42*r);
+float shade(vec3 p) {
+    vec3 q=lightSpace(p+.023*n);
+    vec2 pixel=1./textureSize(sun,0);
+    vec2 uv=q.xy*.5+.5;
+    float sum=0.;
+    // A shallow penumbra softens single-texel steps without losing the seam
+    // between a stack of blocks and its footprint on the board.
+    for(int i=-1;i<=1;i++)for(int j=-1;j<=1;j++) {
+        float edge=texture(sun,uv+pixel*vec2(i,j)).r;
+        sum+=smoothstep(.001,.009,q.z-edge);
+    }
+    return sum/9.;
+}
+float lamp(vec3 toward,float r) {
+    float d2=dot(toward,toward);
+    return (.32+.68*max(0.,dot(n,toward)*inversesqrt(d2+.001)))/(1.+d2/(r*r));
+}
+float lantern(vec3 toward){
+    // A hooded lamp lights its immediate bay. Don't accumulate distant
+    // lights as a flat orange fill over the whole room.
+    float attenuation=1./(1.+dot(toward,toward)*.091);
+    return lamp(toward,2.55)*attenuation;
+}
+// Distance from a light to the visible segment of the camera ray. Clip it
+// against the surface, so a flame never shines through a nearer crest.
+float haze(vec3 light,vec3 view,float dist,float radius){
+    vec3 delta=light-pos;
+    float along=dot(delta,view);
+    vec3 offset=delta-view*along;
+    float h=radius*radius/(dot(offset,offset)+radius*radius);
+    return h*h*smoothstep(-radius,0.,along)*smoothstep(0.,radius,dist-along);
+}
+const vec3 firePoint=vec3(5.32,-.84,-12.74);
+const vec3 backLights[3]=vec3[](vec3(-16.,2.75,-10.4),vec3(-9.,2.75,-10.4),vec3(-2.,2.75,-10.4));
+const vec3 barLights[3]=vec3[](vec3(10.8,2.6,-8.5),vec3(10.8,2.6,-2.5),vec3(10.8,2.6,4.1));
+const vec3 panes[]=vec3[](
+    vec3(-23.7,2.,-6.),vec3(-23.7,2.,2.),vec3(-23.7,2.,10.),
+    vec3(15.,2.,-11.6),vec3(15.,2.,11.2),
+    vec3(-21.,2.,-14.7),vec3(-9.71,2.,-14.7),vec3(9.7,2.,-14.7),
+    vec3(-16.,2.,13.2),vec3(7.5,2.,13.2));
+float moonlight() {
+    float fill=0.;
+    for(int i=0;i<panes.length();i++) {
+        vec3 ray=panes[i]-pos;
+        float taper=max(0.,1.-dot(ray,ray)/80.);
+        if(taper>0.) fill+=taper*taper*lamp(ray,4.2);
+    }
+    return fill;
+}
+float band(float v,float steps){return floor(v*steps+.5)/steps;}
+
+// Woodcut stripes run along the grain. Fade distant detail by the world
+// footprint of a fragment. Fixed lattice, no time-dependent grit.
+vec3 surface(vec3 p,vec3 base,float span){
+    vec2 uv=abs(n.y)>.5?p.xz:(abs(n.x)>.5?p.zy:p.xy);
+    float detail=1.-smoothstep(.018,.095,span);
+    vec2 cell=floor(uv*38.);
+    float grain=hash(cell)-.5;
+    if(mat==WOOD || mat==BEAM || mat==OAK) {
+        vec2 a=mat==BEAM?uv.yx:uv;
+        if(mat==OAK && abs(n.x)>.6) a=uv.yx;
+        a=floor(a*50.)*.02;
+        float w=a.y*14.+.77*sin(a.x*1.46+a.y*2.63)+.26*sin(a.x*3.8+a.y*5.);
+        float rings=.085*band(sin(w),3.)+.034*band(sin(w*1.98+.38),2.);
+        float pores=hash(floor(a*vec2(3.,56.)))-.5;
+        float scratch=step(.43,pores)*step(.03,grain)*.087;
+        base*=1.+rings*(.45+.55*detail)+detail*(.13*pores+.035*grain+scratch);
+    } else if(mat==STONE || mat==PLASTER) {
+        base*=.96+.17*(hash(floor(uv*6.))-.5)+.12*grain*detail;
+    } else if(mat==CLOTH) {
+        float weave=mod(cell.x+cell.y,2.)-.5;
+        base*=1.+(.08*weave+.05*grain)*detail;
+    } else if(mat==LEATHER || mat==WAX || mat==FOAM) base*=1.+.075*grain*detail;
+    return base;
+}
+vec3 steel(vec3 base, vec3 light, vec3 view, float shadow){
+    vec3 R=reflect(-view,n);
+    float rim=1.-abs(dot(view,n));
+    float reflected=smoothstep(.74,.97,sin(R.y*8.+R.x*3.1));
+    float flash=smoothstep(.84,.985,dot(R,normalize(sunlight)));
+    float fire=smoothstep(.90,.99,dot(R,normalize(c.key.xyz-pos)));
+    bool gold=mat==BRASS || mat==INLAY;
+    vec3 sky=gold ? vec3(.95,.61,.24) : vec3(.47,.70,.98);
+    vec3 hot=vec3(1.,.79,.45);
+    vec3 polished=base*min(light,vec3(1.18,1.1,1.17));
+    float edge=band(.54*rim*rim+.24*reflected,9.);
+    vec3 spec=sky*edge + hot*band(.5*flash+.26*fire,7.);
+    vec3 metal=polished+spec*(.93-.61*shadow);
+    // Roll the brightest bands into a narrow shoulder, preserving engraved edges.
+    vec3 excess=max(metal-.76,0.);
+    return min(metal,.76)+.23*excess/(.23+excess);
+}
+vec3 varnish(vec3 view,float shadow,float span) {
+    vec3 ray=reflect(-view,n);
+    float key=dot(ray,normalize(c.key.xyz-pos));
+    float fire=dot(ray,normalize(firePoint-pos));
+    float light=smoothstep(.81,.995,key)+smoothstep(.95,.998,fire);
+    float rim=1.-abs(dot(view,n));
+    float grain=hash(floor(pos.xz*vec2(3.,46.)))-.5;
+    float ripple=grain*(1.-smoothstep(.025,.08,span));
+    float gloss=band(light*(.34+.57*rim+.45*ripple),7.);
+    return (gloss*vec3(.34,.19,.072)+rim*rim*vec3(.099,.106,.15))*(1.-shadow*.94);
 }
 void main(){
-    vec3 p=floor(pos*23.)/23.;
-    vec3 v=normalize(c.eye.xyz-pos);
+    float span=max(length(dFdx(pos)),length(dFdy(pos)));
+    vec3 V=c.eye.xyz-pos;
+    float dist=length(V);
+    vec3 view=V/dist;
+    vec3 rgb=tint.rgb;
     float t=c.eye.w;
-    vec3 base=tint.rgb;
-    float d=length(c.eye.xyz-pos);
-    float h=hash(floor(p*22.));
-    float noise=(h-.5)*.072;
-    if(mat==1. || mat==5.){
-        vec3 wood=mat==5.?p.yxz:p;
-        float w=abs(n.z)>.7?wood.y:wood.z;
-        float str=sin(wood.x*1.55+sin(wood.x*3.+w)*.24+w*23.+sin(w*5.)*1.7);
-        float fibre=hash(floor(vec3(wood.x*2.,wood.y*25.,wood.z*24.)));
-        base*=.96+.075*floor(str*1.95)+.09*(fibre-.5);
-        if(fibre>.93 && str<-.38)base*=.66;
+    if(mat==INK) {outColor=tint;return;}
+    // Only obstructing game pieces have translucent surfaces. Keep their
+    // footprints and a faint cool edge while leaving the aim line visible.
+    if(tint.a<.2) {
+        float facing=dot(view,n);
+        float rim=1.-facing;
+        float alpha=facing>0.?tint.a*(.27+1.35*rim*rim)*smoothstep(.12,1.45,dist):0.;
+        outColor=vec4(mix(tint.rgb,vec3(.60,.94,.99),.58),alpha);
+        return;
     }
-    if(mat==6.)base*=.88+.18*hash(floor(p*6.));
-    vec3 key=c.key.xyz-p;
-    vec3 fill=c.fill.xyz-p;
-    float a=lamp(key,c.key.w*(1.+.055*sin(t*6.2)+.028*sin(t*13.3)));
-    float b=lamp(fill,c.fill.w*(1.+.05*sin(t*8.9)));
-    float sky=max(0.,dot(n,normalize(vec3(0.48,.79,-.52))));
-    float bounce=max(0.,dot(n,normalize(vec3(-.44,.65,.59))));
-    vec3 light=vec3(.32,.255,.33)+vec3(.48,.46,.53)*sky+vec3(.39,.29,.22)*bounce;
-    light+=a*vec3(1.,.61,.24)+b*vec3(1.,.67,.34);
-    light=floor(light*7.+.5)/7.;
-    vec3 rgb=base*(light+noise)+vec3(.016,.007,.042);
-    if(mat==2.){
-        vec3 refl=reflect(-v,n);
-        float spec=pow(max(0.,dot(refl,normalize(vec3(-.5,.74,.46)))),9.);
-        float rim=pow(1.-abs(dot(n,v)),3.);
-        float band=sin(9.*refl.y+refl.x*4.);
-        rgb=base*(min(light,vec3(1.28,1.2,1.28))+noise)+vec3(.02,.014,.047);
-        rgb+=vec3(.23,.37,.55)*(.44*step(.65,band)+.7*rim+.35*step(.92,band));
-        rgb+=vec3(1.,.8,.43)*(.30*step(.32,spec)+.29*step(.82,spec)+.15*step(.79,dot(refl,normalize(key))));
+    if(mat==EMBER) {
+        outColor=vec4(mix(tint.rgb,vec3(1.,.76,.32),.12),tint.a);
+        return;
     }
-    if(mat==2.) rgb=min(rgb,vec3(.99,.93,.85)+vec3(0.,.04,.15)*step(base.r,base.b));
-    if(mat==3. || mat==4.)rgb=base;
-    if(mat!=4.){
-        float fog=smoothstep(c.front.w,c.front.w+15.,d);
-        rgb=mix(rgb,vec3(.115,.064,.105),.86*fog);
+    if(mat!=LIT){
+        vec3 base=surface(pos,tint.rgb,span);
+        float fire=lantern(firePoint-pos)*(4.8+.16*sin(t*6.)+.09*sin(t*11.));
+        float bar=lamp(vec3(9.6,1.03,6.8)-pos,1.05);
+        for(int i=0;i<3;i++){
+            bar+=lantern(backLights[i]-pos)+lantern(barLights[i]-pos);
+        }
+        float table=lamp(c.key.xyz-pos,1.76)*c.key.w+lamp(c.fill.xyz-pos,1.72)*c.fill.w;
+        table*=1.+.028*sin(t*6.2)+.019*sin(t*13.3);
+        float crown=lamp(vec3(0.,4.88,0.)-pos,3.)+lamp(vec3(-13.8,3.62,-2.313)-pos,2.4);
+        float shadow=shade(pos);
+        float sky=max(0.,dot(n,normalize(sunlight)));
+        float rim=max(0.,dot(n,vec3(.48,.49,-.73)));
+        float rafters=smoothstep(2.8,5.9,pos.y);
+        vec3 ambient=vec3(.178,.195,.34)+rim*vec3(.19,.25,.45);
+        vec3 candle=vec3(1.,.735,.364)*(.54*table+1.58*bar+1.14*crown);
+        vec3 hearth=vec3(1.,.415,.12)*fire;
+        vec3 moon=vec3(.13,.78,1.46)*moonlight();
+        vec3 light=ambient+moon+(hearth+sky*vec3(.44,.42,.5)+candle)*(1.-.78*shadow);
+        // Diffuse light bounced up from the waxed bar reaches under the
+        // keeper's brim, even where it cuts off the overhead lanterns.
+        vec3 bounce=vec3(7.46,.84,6.82)-pos;
+        light+=vec3(.79,.52,.29)*max(n.z,0.)/(1.+2.*dot(bounce,bounce));
+        light*=1.-vec3(.58,.50,.35)*rafters;
+        light=mix(light,floor(light*8.+.5)/8.,.52);
+        rgb=base*light;
+        if(mat==METAL || mat==SILVER || mat==BRASS || mat==INLAY) {
+            rgb=steel(base,light,view,shadow);
+        } else if(mat==OAK) rgb+=varnish(view,shadow,span);
+        else if(mat==LEATHER || mat==WAX){
+            float varnish=dot(reflect(-view,n),normalize(c.key.xyz-pos));
+            rgb+=vec3(.16,.10,.05)*band(smoothstep(.7,.995,varnish),4.)*(1.-shadow);
+        }
+        rgb+=vec3(.015,.013,.026);
+        vec3 excess=max(rgb-.87,0.);
+        rgb=min(rgb,.87)+.13*excess/(.13+excess);
+    } else if(tint.b>tint.r+.12 && tint.b>tint.g) {
+        rgb*=vec3(.94,1.40,1.36);
     }
+    float mist=.16*smoothstep(8.,27.,dist)+.62*smoothstep(c.front.w,46.,dist);
+    vec3 air=vec3(.058,.059,.138);
+    rgb=mix(rgb,air,mist*(mat==LIT?.38:1.));
+    float aura=0.;
+    for(int i=0;i<3;i++){
+        aura+=haze(backLights[i],view,dist,1.28)+haze(barLights[i],view,dist,1.29);
+    }
+    aura+=1.43*haze(firePoint,view,dist,2.45);
+    aura+=.35*haze(vec3(9.6,1.03,6.8),view,dist,.45);
+    rgb+=vec3(.57,.214,.026)*aura*(1.-rgb);
     outColor=vec4(rgb,tint.a);
 }

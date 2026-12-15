@@ -7,6 +7,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <filesystem>
+#include <fstream>
 #include <cmath>
 #include <stdexcept>
 #if __APPLE__
@@ -16,7 +18,7 @@ extern "C" void net_test_loopback();
 extern "C" void net_close();
 namespace {
 int lanTest=0;
-bool tour=false,asTouch=false,windowed=false,switchTest=false;
+bool reverse=false,film=false,second=false,tour=false,asTouch=false,windowed=false,switchTest=false;
 int w,h;
 float scale,left,top;
 void adjust(SDL_Window *win){
@@ -29,88 +31,33 @@ void point(Input& in,float x,float y,int state){
     if(state==1){in.down=1;in.pressed=1;in.pressX=in.x;in.pressY=in.y;}
     if(state==2){in.down=0;in.released=1;}
 }
-void push(float x,float y,int state){
-    SDL_Event e{};
-    if(asTouch){
-        e.type=state==1?SDL_FINGERDOWN:state==2?SDL_FINGERUP:SDL_FINGERMOTION;
-        e.tfinger.x=(left+x*scale)/w;e.tfinger.y=(top+y*scale)/h;
-        e.tfinger.fingerId=17;e.tfinger.touchId=9;
-    }else{
-        e.type=state==1?SDL_MOUSEBUTTONDOWN:state==2?SDL_MOUSEBUTTONUP:SDL_MOUSEMOTION;
-        if(state==0){e.motion.x=int(left+x*scale);e.motion.y=int(top+y*scale);}
-        else {e.button.x=int(left+x*scale);e.button.y=int(top+y*scale);e.button.button=SDL_BUTTON_LEFT;}
-    }
-    SDL_PushEvent(&e);
-}
-void click(float x,float y){push(x,y,1);push(x,y,2);}
-struct Tour {
-    int age=0,previous=-1,frames=0,joined=0;
-    bool replay=false,returning=false;
+#include "tour.inl"
+struct Recording {
     std::string dir;
-    Tour(){
-        if(!tour)return;
-#if TARGET_OS_IPHONE
-        auto path=SDL_GetPrefPath("Ember","Shards");
-        dir=path;SDL_free(path);
-#else
-        dir="captures/";
-#endif
+    std::ofstream timeline,audio;
+    int count=0;
+    explicit Recording(const std::string& root){
+        if(!film)return;
+        dir=root+"sequence/";
+        std::filesystem::create_directories(dir);
+        timeline.exceptions(std::ios::badbit|std::ios::failbit);
+        audio.exceptions(std::ios::badbit|std::ios::failbit);
+        timeline.open(dir+"timeline.csv");
+        audio.open(dir+"mix.f32",std::ios::binary);
+        timeline<<"frame,seconds,state,player,shots,press,release,power,top,impact,eyeX,eyeY,eyeZ,crestX,crestY,vertices\n";
     }
-    bool step(const Frame &f){
-        if(!tour)return false;
-        if(++frames>4000)throw std::runtime_error("Tour stalled");
-        if(previous!=f.state){age=0;previous=f.state;}
-        age++;
-        if(switchTest && (frames==3||frames==93)){
-            SDL_Event key{};key.type=SDL_KEYDOWN;key.key.keysym.sym=SDLK_f;SDL_PushEvent(&key);
-        }
-        switch(f.state){
-            case 0: if(returning)return true;
-                    if(age==10)click(346,488); break;
-            case 1:
-                if(lanTest && f.capture==6)throw std::runtime_error("LAN tour failed");
-                if(lanTest==1){
-                    if(age==4)click(461,606);
-                    if(f.capture==4 && ++joined==6)click(882,391);
-                }else if(lanTest==2){
-                    if(age==4)click(819,606);
-                    if(age>=7&&age<17){
-                        const int sequence[]={10,10,0,0,1,2,3,4,5,11};
-                        int i=sequence[age-7];
-                        click(476+(i%3)*164,320+(i/3)*74);
-                    }
-                }else if(age==16)click(882,391);
-                break;
-            case 2: break;
-            case 3: if(replay && age==6){click(76,54);returning=true;}break;
-            case 4: if(f.player==(lanTest==2?1:0)){
-                        if(age==3)push(660,370,1);
-                        if(age>=4&&age<13)push(660+(f.shots%4-1)*5*(age-3),370+11*(age-3),0);
-                        if(age==13)push(660+(f.shots%4-1)*43,478,2);
-                    }break;
-            case 6: if(age==21)click(640,541);break;
-            case 7: if(lanTest!=0 && age==11)return true; if(age==17){click(640,520);replay=true;}break;
-        }
-        return false;
-    }
-    std::string capture(const Frame &f){
-        if(!tour||previous!=f.state)return "";
-        if(lanTest){
-            if(f.state==7 && age==5)return dir+(lanTest==1?"lan-host.ppm":"lan-guest.ppm");
-            return "";
-        }
-        const char *name=nullptr;
-        if(f.state==0&&age==5)name="01-tavern";
-        if(f.state==1&&age==14)name="02-tables";
-        if(f.state==2&&age==37)name="03-seat";
-        if(f.state==3&&age==49)name="04-knights";
-        if(f.state==4&&f.shots==0&&age==1)name="05-table";
-        if(f.state==4&&f.shots==0&&age==11)name="06-aim";
-        if(f.state==5&&f.shots==1&&age==6)name="07-shot";
-        if(f.state==6&&f.round==0&&age==18)name="08-round";
-        if(f.state==7&&age==12)name="09-finish";
-        if(f.state==3&&replay&&age==3)name="10-replay";
-        return name?dir+name+".ppm":"";
+    void capture(const Frame& frame,const Input& in,const std::string& still){
+        float samples[800]; // 48 kHz, 60 frames/s
+        sound_offline(samples,800);
+        audio.write(reinterpret_cast<const char*>(samples),sizeof(samples));
+        timeline<<count<<','<<count/60.f<<','<<frame.state<<','<<frame.player<<','<<frame.shots<<','
+            <<in.pressed<<','<<in.released<<','<<frame.power<<','<<frame.topView<<','<<frame.contact
+            <<','<<frame.eyeX<<','<<frame.eyeY<<','<<frame.eyeZ<<','<<frame.pawnX<<','<<frame.pawnY<<','<<frame.count<<'\n';
+        char name[32];
+        snprintf(name,sizeof(name),"%05d.ppm",count++);
+        const auto path=dir+name;
+        vk_frame(frame,path.c_str());
+        if(!still.empty())std::filesystem::copy_file(path,still,std::filesystem::copy_options::overwrite_existing);
     }
 };
 }
@@ -121,6 +68,9 @@ int main(int argc,char **argv) {
         if(!strcmp(argv[i],"--lan-host-test"))lanTest=1;
         if(!strcmp(argv[i],"--lan-guest-test"))lanTest=2;
         if(!strcmp(argv[i],"--tour"))tour=true;
+        if(!strcmp(argv[i],"--reverse"))reverse=tour=true;
+        if(!strcmp(argv[i],"--film"))film=tour=true;
+        if(!strcmp(argv[i],"--second"))second=true;
         if(!strcmp(argv[i],"--touch"))asTouch=true;
         if(!strcmp(argv[i],"--switch-test"))switchTest=tour=true;
         if(!strcmp(argv[i],"--window"))windowed=true;
@@ -152,16 +102,22 @@ int main(int argc,char **argv) {
     printf("window=%dx%d fullscreen=%d touch-tour=%d\n",w,h,!!(flags&SDL_WINDOW_FULLSCREEN_DESKTOP),asTouch);
     vk_start(win);physics_init();
     stm_setup();
-    if(silent||tour)sound_mute(1);
-    sound_init();
+    if(!film){
+        if(silent||tour)sound_mute(1);
+        sound_init();
+    }
     uint64_t last=stm_now();
     bool quit=false,hidden=false;
     Input input{};Frame frame{};Tour runner;
+    input.touch=TARGET_OS_IPHONE || asTouch;
+    Recording recording(runner.dir);
     SDL_FingerID finger=-1;
     int old=-1;
     while(!quit && !frame.quit) {
-        input.pressed=input.released=input.cancel=input.keys=0;
+        input.pressed=input.released=input.keys=0;
+        input.wheel=0;
         if(runner.step(frame)){
+            if(reverse){printf("reverse complete frames=%d\n",runner.frames);break;}
             if(lanTest){printf("LAN tour complete frames=%d\n",runner.frames);break;}
             printf("tour complete frames=%d replay=1 returned=1\n",runner.frames);
 #if TARGET_OS_IPHONE
@@ -177,7 +133,7 @@ int main(int argc,char **argv) {
         while(SDL_PollEvent(&e)){
             switch(e.type){
                 case SDL_QUIT:case SDL_APP_TERMINATING:quit=true;break;
-                case SDL_APP_WILLENTERBACKGROUND:hidden=true;break;
+                case SDL_APP_WILLENTERBACKGROUND:hidden=true;input.cancel=1;input.down=0;finger=-1;break;
                 case SDL_APP_DIDENTERFOREGROUND:hidden=false;break;
                 case SDL_WINDOWEVENT:
                     if(e.window.event==SDL_WINDOWEVENT_SIZE_CHANGED || e.window.event==SDL_WINDOWEVENT_DISPLAY_CHANGED)adjust(win);
@@ -191,8 +147,8 @@ int main(int argc,char **argv) {
                     if(e.key.repeat)break;
                     switch(e.key.keysym.sym){
                         case SDLK_ESCAPE:input.keys|=1;break;
-                        case SDLK_RETURN:case SDLK_SPACE:case SDLK_1:input.keys|=2;break;
-                        case SDLK_2:input.keys|=16;break;
+                        case SDLK_RETURN:case SDLK_SPACE:input.keys|=2;break;
+                        case SDLK_v:case SDLK_TAB:input.keys|=32;break;
                         case SDLK_m:input.keys|=4;break;
                         case SDLK_h:case SDLK_SLASH:input.keys|=8;break;
                         case SDLK_F12:snap=true;break;
@@ -200,13 +156,22 @@ int main(int argc,char **argv) {
                         case SDLK_q:quit=true;break;
                         case SDLK_f:case SDLK_F11:
                             windowed=!windowed;
-                            SDL_SetWindowFullscreen(win,windowed?0:SDL_WINDOW_FULLSCREEN_DESKTOP);adjust(win);break;
+                            if(SDL_SetWindowFullscreen(win,windowed?0:SDL_WINDOW_FULLSCREEN_DESKTOP)!=0)throw std::runtime_error(SDL_GetError());
+                            adjust(win);
+                            if(switchTest)printf("after switch window=%dx%d fullscreen=%d\n",w,h,!!(SDL_GetWindowFlags(win)&SDL_WINDOW_FULLSCREEN_DESKTOP));
+                            input.cancel=1;
+                            break;
 #endif
                     }break;
+                case SDL_MOUSEWHEEL:
+                    input.wheel+=e.wheel.preciseY*(e.wheel.direction==SDL_MOUSEWHEEL_FLIPPED?-1.f:1.f);
+                    break;
                 case SDL_MOUSEMOTION:
+                    if(tour&&e.motion.which!=replayMouse)break;
                     if(e.motion.which!=SDL_TOUCH_MOUSEID&&finger==-1&&!input.released)point(input,e.motion.x,e.motion.y,0);
                     break;
                 case SDL_MOUSEBUTTONDOWN:case SDL_MOUSEBUTTONUP:
+                    if(tour&&e.button.which!=replayMouse)break;
                     if(e.button.which==SDL_TOUCH_MOUSEID||finger!=-1)break;
                     if(e.button.button==SDL_BUTTON_RIGHT)input.cancel=1;
                     if(e.button.button==SDL_BUTTON_LEFT)point(input,e.button.x,e.button.y,e.type==SDL_MOUSEBUTTONDOWN?1:2);
@@ -221,10 +186,16 @@ int main(int argc,char **argv) {
         }
         if(quit)break;
         if(hidden){SDL_Delay(70);continue;}
-        input.dt=tour?1.f/15:std::min(.067f,float(stm_sec(stm_laptime(&last))));
+        const auto* keys=SDL_GetKeyboardState(nullptr);
+        if(second&&frame.state==0)input.keys|=64;
+        input.turn=keys[SDL_SCANCODE_RIGHT]-keys[SDL_SCANCODE_LEFT];
+        input.lift=keys[SDL_SCANCODE_UP]-keys[SDL_SCANCODE_DOWN];
+        input.tour=tour;
+        input.dt=tour?1.f/runner.fps:std::min(.067f,float(stm_sec(stm_laptime(&last))));
         frame.vertices=vk_begin();
         game_update(&input,&frame);
-        if(old!=frame.state){
+        input.cancel=0;
+        if(tour&&old!=frame.state){
             printf("scene=%d round=%d player=%d shots=%d\n",frame.state,frame.round+1,frame.player,frame.shots);old=frame.state;
         }
         std::string path=runner.capture(frame);
@@ -233,8 +204,15 @@ int main(int argc,char **argv) {
                 path=std::string(dir)+"snapshot.ppm";SDL_free(dir);
             }
         }
-        vk_frame(frame,path.empty()?nullptr:path.c_str());
+        if(film){
+            recording.capture(frame,input,path);
+            if((reverse && frame.player!=0 && runner.previous==4 && runner.age>runner.at(1.92f)) ||
+               (frame.state==6 && runner.previous==6 && runner.age>runner.at(2.4f))){
+                printf("recorded %d frames @60Hz\n",recording.count);
+                break;
+            }
+        }else vk_frame(frame,path.empty()?nullptr:path.c_str());
     }
-    net_close();sound_close();physics_close();vk_stop();SDL_DestroyWindow(win);SDL_Quit();
+    net_close();if(!film)sound_close();physics_close();vk_stop();SDL_DestroyWindow(win);SDL_Quit();
     return 0;
 }

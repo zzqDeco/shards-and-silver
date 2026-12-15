@@ -3,6 +3,7 @@
 #include <CoreGraphics/CoreGraphics.h>
 #include <cstdint>
 #include <cstdlib>
+#include <cstdio>
 #include <unordered_map>
 
 // One grayscale coverage atlas. Its only consumer is the Vulkan UI pipeline.
@@ -15,12 +16,15 @@ extern "C" int glyph(uint32_t code) {
     auto it=map.find(code);
     if(it!=map.end()) return it->second;
     int id=int(map.size())+1;
-    if(id>=2500) std::abort();
+    if(id>=2500) {
+        std::fputs("Shards UI glyph atlas is full\n",stderr);
+        std::abort();
+    }
     UniChar uni=static_cast<UniChar>(code); CGGlyph g=0;
     CTFontRef font=code<128?latin:face;
     if(!CTFontGetGlyphsForCharacters(font,&uni,&g,1)) {
-        font=face;
-        if(!CTFontGetGlyphsForCharacters(font,&uni,&g,1)) std::abort();
+        std::fprintf(stderr,"Shards UI missing glyph U+%04X\n",code);
+        std::abort();
     }
     const int x=id%50*40,y=id/50*40;
     auto cs=CGColorSpaceCreateDeviceGray();

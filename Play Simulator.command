@@ -21,7 +21,7 @@ app=build/Xcode-iphonesimulator/Build/Products/Release-iphonesimulator/Shards.ap
 if [[ ! -x "$app/Shards" ]]; then scripts/ios.sh sim; fi
 xcrun simctl bootstatus "$device" -b >/dev/null
 xcrun simctl install "$device" "$app"
-xcrun simctl launch "$device" games.emberhall.shardsandsilver.demo "$@" >/dev/null
+xcrun simctl launch --terminate-running-process "$device" games.emberhall.shardsandsilver.demo "$@" >/dev/null
 developer=$(xcode-select -p)
 if [[ -d "$developer/../Applications/DeviceHub.app" ]]; then
   open "$developer/../Applications/DeviceHub.app"

@@ -1,4 +1,4 @@
-// Vulkan 1.1. Geometry at half resolution, separate nearest-neighbour composite and UI.
+// Vulkan 1.1. Fixed light-space depth, shaded world, then contact shading and UI.
 #include "spirv.h"
 struct Texture {
     VkImage image;
@@ -22,7 +22,7 @@ struct Texture {
     void destroy() {
         vkDestroyImageView(dev,view,nullptr); vkDestroyImage(dev,image,nullptr); vkFreeMemory(dev,mem,nullptr);
     }
-} scene,depth,finalImage,font;
+} scene,depth,sunDepth,finalImage,font;
 Buffer atlas;
 VkSampler sampler;
 VkPipelineLayout layout;
@@ -36,40 +36,49 @@ template<size_t N> VkShaderModule module(const uint32_t (&bytes)[N]) {
     VkShaderModule m;
     VK(vkCreateShaderModule(dev,&ci,nullptr,&m)); return m;
 }
+constexpr VkExtent2D shadowSize{1536,1280};
+enum class Stage { Shadow, World, UI };
 struct Pass {
     VkRenderPass render;
     VkFramebuffer fb;
     VkPipeline pipeline;
     VkExtent2D extent;
-    bool world;
-    void init(bool isWorld,VkShaderModule vs,VkShaderModule fs) {
-        world=isWorld;
-        extent=world?VkExtent2D{W/2,H/2}:VkExtent2D{W,H};
+    Stage stage;
+    void init(Stage kind,VkShaderModule vs,VkShaderModule fs) {
+        stage=kind;
+        const bool shadow=stage==Stage::Shadow, world=stage==Stage::World;
+        extent=shadow?shadowSize:VkExtent2D{W,H};
         VkAttachmentDescription a[2]{};
         a[0].format=rgba; a[0].samples=VK_SAMPLE_COUNT_1_BIT;
         a[0].loadOp=VK_ATTACHMENT_LOAD_OP_CLEAR; a[0].storeOp=VK_ATTACHMENT_STORE_OP_STORE;
         a[0].stencilLoadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE; a[0].stencilStoreOp=VK_ATTACHMENT_STORE_OP_DONT_CARE;
         a[0].finalLayout=world?VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
         a[1]=a[0]; a[1].format=VK_FORMAT_D32_SFLOAT;
-        a[1].storeOp=VK_ATTACHMENT_STORE_OP_DONT_CARE;
-        a[1].finalLayout=VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+        a[1].finalLayout=VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+        if(shadow) a[0]=a[1];
         VkAttachmentReference color{0,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
-        VkAttachmentReference z{1,VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
+        VkAttachmentReference z{shadow?0u:1u,VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
         VkSubpassDescription sub{};
         sub.pipelineBindPoint=VK_PIPELINE_BIND_POINT_GRAPHICS;
-        sub.colorAttachmentCount=1;sub.pColorAttachments=&color;
-        if(world)sub.pDepthStencilAttachment=&z;
+        if(!shadow){sub.colorAttachmentCount=1;sub.pColorAttachments=&color;}
+        if(stage!=Stage::UI)sub.pDepthStencilAttachment=&z;
         VkSubpassDependency dep{};
         dep.srcSubpass=0;dep.dstSubpass=VK_SUBPASS_EXTERNAL;
-        dep.srcStageMask=VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-        dep.srcAccessMask=VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-        dep.dstStageMask=world?VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT:VK_PIPELINE_STAGE_TRANSFER_BIT;
-        dep.dstAccessMask=world?VK_ACCESS_SHADER_READ_BIT:VK_ACCESS_TRANSFER_READ_BIT;
+        if(!shadow){
+            dep.srcStageMask=VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+            dep.srcAccessMask=VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        }
+        if(stage!=Stage::UI){
+            dep.srcStageMask|=VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT|VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+            dep.srcAccessMask|=VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        }
+        dep.dstStageMask=stage==Stage::UI?VK_PIPELINE_STAGE_TRANSFER_BIT:VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+        dep.dstAccessMask=stage==Stage::UI?VK_ACCESS_TRANSFER_READ_BIT:VK_ACCESS_SHADER_READ_BIT;
         VkRenderPassCreateInfo ri{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
         ri.attachmentCount=world?2:1; ri.pAttachments=a;
         ri.subpassCount=1;ri.pSubpasses=&sub;ri.dependencyCount=1;ri.pDependencies=&dep;
         VK(vkCreateRenderPass(dev,&ri,nullptr,&render));
-        VkImageView views[]={world?scene.view:finalImage.view,depth.view};
+        VkImageView views[]={shadow?sunDepth.view:world?scene.view:finalImage.view,depth.view};
         VkFramebufferCreateInfo fi{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
         fi.renderPass=render; fi.attachmentCount=ri.attachmentCount; fi.pAttachments=views;
         fi.width=extent.width; fi.height=extent.height; fi.layers=1;
@@ -96,17 +105,19 @@ struct Pass {
         VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
         ms.rasterizationSamples=VK_SAMPLE_COUNT_1_BIT;
         VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
-        ds.depthTestEnable=world;ds.depthWriteEnable=world;ds.depthCompareOp=VK_COMPARE_OP_LESS_OR_EQUAL;
+        ds.depthTestEnable=ds.depthWriteEnable=stage!=Stage::UI;
+        ds.depthCompareOp=VK_COMPARE_OP_LESS_OR_EQUAL;
         VkPipelineColorBlendAttachmentState blend{};
         blend.colorWriteMask=15; blend.blendEnable=VK_TRUE;
         blend.srcColorBlendFactor=VK_BLEND_FACTOR_SRC_ALPHA;
         blend.dstColorBlendFactor=VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
         blend.srcAlphaBlendFactor=VK_BLEND_FACTOR_ONE;
-        blend.dstAlphaBlendFactor=VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        // Preserve the front surface's opacity for contact shading.
+        blend.dstAlphaBlendFactor=world?VK_BLEND_FACTOR_ZERO:VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
         VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
-        cb.attachmentCount=1;cb.pAttachments=&blend;
+        cb.attachmentCount=sub.colorAttachmentCount;cb.pAttachments=&blend;
         VkGraphicsPipelineCreateInfo pi{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
-        pi.stageCount=2;pi.pStages=stages;pi.pVertexInputState=&vi;pi.pInputAssemblyState=&ia;
+        pi.stageCount=shadow?1:2;pi.pStages=stages;pi.pVertexInputState=&vi;pi.pInputAssemblyState=&ia;
         pi.pViewportState=&viewport;pi.pRasterizationState=&raster;pi.pMultisampleState=&ms;
         pi.pDepthStencilState=&ds;pi.pColorBlendState=&cb;pi.layout=layout;pi.renderPass=render;
         VK(vkCreateGraphicsPipelines(dev,VK_NULL_HANDLE,1,&pi,nullptr,&pipeline));
@@ -114,26 +125,32 @@ struct Pass {
     }
     void run(const Frame &f) {
         VkClearValue clear[2]{};
-        clear[0].color={{.075f,.045f,.095f,1}};clear[1].depthStencil={1,0};
+        clear[0].color={{.10f,.084f,.15f,1}};
+        clear[stage==Stage::Shadow?0:1].depthStencil={1,0};
         VkRenderPassBeginInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
         info.renderPass=render;info.framebuffer=fb;info.renderArea.extent=extent;
-        info.clearValueCount=world?2:1;info.pClearValues=clear;
+        info.clearValueCount=stage==Stage::World?2:1;info.pClearValues=clear;
         vkCmdBeginRenderPass(cmd,&info,VK_SUBPASS_CONTENTS_INLINE);
         vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
         VkDeviceSize offset=0;
         vkCmdBindVertexBuffers(cmd,0,1,&vertex.buf,&offset);
-        vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(Camera),&f.camera);
-        if(!world) vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&set,0,nullptr);
-        vkCmdDraw(cmd,world?f.split:f.count-f.split,1,world?0:f.split,0);
+        if(stage!=Stage::Shadow){
+            vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(Camera),&f.camera);
+            vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&set,0,nullptr);
+        }
+        const bool ui=stage==Stage::UI;
+        vkCmdDraw(cmd,ui?f.count-f.split:f.split,1,ui?f.split:0,0);
         vkCmdEndRenderPass(cmd);
     }
     void destroy() {
         vkDestroyPipeline(dev,pipeline,nullptr); vkDestroyFramebuffer(dev,fb,nullptr); vkDestroyRenderPass(dev,render,nullptr);
     }
-} geometry,composite;
+} shadowPass,geometry,composite;
 void setupPasses() {
-    scene.make(W/2,H/2,rgba,VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_SAMPLED_BIT);
-    depth.make(W/2,H/2,VK_FORMAT_D32_SFLOAT,VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
+    const auto sampleDepth=VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT|VK_IMAGE_USAGE_SAMPLED_BIT;
+    sunDepth.make(shadowSize.width,shadowSize.height,VK_FORMAT_D32_SFLOAT,sampleDepth);
+    scene.make(W,H,rgba,VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_SAMPLED_BIT);
+    depth.make(W,H,VK_FORMAT_D32_SFLOAT,sampleDepth);
     finalImage.make(W,H,rgba,VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
     font.make(2000,2000,VK_FORMAT_R8_UNORM,VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_SAMPLED_BIT);
     atlas.make(4000000,VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
@@ -143,20 +160,21 @@ void setupPasses() {
     s.magFilter=s.minFilter=VK_FILTER_NEAREST;
     s.addressModeU=s.addressModeV=s.addressModeW=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     VK(vkCreateSampler(dev,&s,nullptr,&sampler));
-    VkDescriptorSetLayoutBinding bindings[2]{};
-    for(int i=0;i<2;i++) bindings[i]={uint32_t(i),VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_FRAGMENT_BIT,nullptr};
+    VkDescriptorSetLayoutBinding bindings[4]{};
+    for(int i=0;i<4;i++) bindings[i]={uint32_t(i),VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_FRAGMENT_BIT,nullptr};
     VkDescriptorSetLayoutCreateInfo d{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    d.bindingCount=2;d.pBindings=bindings;
+    d.bindingCount=4;d.pBindings=bindings;
     VK(vkCreateDescriptorSetLayout(dev,&d,nullptr,&dsl));
-    VkDescriptorPoolSize ps{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,2};
+    VkDescriptorPoolSize ps{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,4};
     VkDescriptorPoolCreateInfo dp{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     dp.maxSets=1;dp.poolSizeCount=1;dp.pPoolSizes=&ps;
     VK(vkCreateDescriptorPool(dev,&dp,nullptr,&descriptors));
     VkDescriptorSetAllocateInfo sa{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
     sa.descriptorPool=descriptors;sa.descriptorSetCount=1;sa.pSetLayouts=&dsl;
     VK(vkAllocateDescriptorSets(dev,&sa,&set));
-    for(int i=0;i<2;i++){
-        VkDescriptorImageInfo img{sampler,i?font.view:scene.view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    VkImageView sources[]={scene.view,font.view,sunDepth.view,depth.view};
+    for(int i=0;i<4;i++){
+        VkDescriptorImageInfo img{sampler,sources[i],i<2?VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
         VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
         write.dstSet=set;write.dstBinding=i;write.descriptorCount=1;
         write.descriptorType=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;write.pImageInfo=&img;
@@ -166,8 +184,9 @@ void setupPasses() {
     VkPipelineLayoutCreateInfo li{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     li.setLayoutCount=1;li.pSetLayouts=&dsl;li.pushConstantRangeCount=1;li.pPushConstantRanges=&range;
     VK(vkCreatePipelineLayout(dev,&li,nullptr,&layout));
-    geometry.init(true,module(world_vert),module(world_frag));
-    composite.init(false,module(ui_vert),module(ui_frag));
+    shadowPass.init(Stage::Shadow,module(shadow_vert),VK_NULL_HANDLE);
+    geometry.init(Stage::World,module(world_vert),module(world_frag));
+    composite.init(Stage::UI,module(ui_vert),module(ui_frag));
 }
 void drawPasses(const Frame &f,VkImage image,bool capture) {
     if(dirtyLetters) {
@@ -179,7 +198,7 @@ void drawPasses(const Frame &f,VkImage image,bool capture) {
                 VK_ACCESS_SHADER_READ_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
         dirtyLetters=false;
     }
-    geometry.run(f);composite.run(f);
+    shadowPass.run(f);geometry.run(f);composite.run(f);
     VkImageBlit blit{};
     blit.srcSubresource=blit.dstSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
     blit.srcOffsets[0]={(W-cropW)/2,(H-cropH)/2,0};
@@ -201,8 +220,8 @@ void drawPasses(const Frame &f,VkImage image,bool capture) {
     }
 }
 void freePasses(){
-    geometry.destroy();composite.destroy();
+    shadowPass.destroy();geometry.destroy();composite.destroy();
     vkDestroyPipelineLayout(dev,layout,nullptr); vkDestroyDescriptorPool(dev,descriptors,nullptr);
     vkDestroyDescriptorSetLayout(dev,dsl,nullptr); vkDestroySampler(dev,sampler,nullptr);
-    atlas.destroy();font.destroy();depth.destroy();scene.destroy();finalImage.destroy();
+    atlas.destroy();font.destroy();sunDepth.destroy();depth.destroy();scene.destroy();finalImage.destroy();
 }

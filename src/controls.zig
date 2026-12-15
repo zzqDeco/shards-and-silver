@@ -1,0 +1,156 @@
+// Input is in logical pixels of the last presented frame. The view may move
+// through the entire shot; only the projected contact at pointer-down is used.
+const d = @import("draw.zig");
+const r = @import("rules.zig");
+const V = d.V;
+const s = d.s;
+
+pub const State = struct {
+    top: bool = false,
+    yaw: f32 = 0,
+    pitch: f32 = 0,
+    precision: bool = false,
+    orbit: bool = false,
+    last: d.Point = .{ .x = 0, .y = 0 },
+    right: V = d.X,
+    forward: V = -d.Z,
+    pulled: bool = false,
+
+    pub fn reset(self: *State) void {
+        self.* = .{ .top = self.top };
+    }
+};
+
+pub fn cancel(g: *r.Game) void {
+    g.drag = false;
+    g.controls.precision = false;
+    g.controls.orbit = false;
+    g.power = 0;
+    g.aim = d.zero;
+    g.strike = d.zero;
+}
+
+pub fn view(g: *r.Game, in: d.Input) bool {
+    if (g.help or (g.phase != .aim and g.phase != .rolling)) return false;
+    const local = g.phase == .aim and g.player == g.localPlayer();
+    if (local and (in.cancel != 0 or (in.keys & 1 != 0 and (g.drag or g.controls.precision)))) {
+        cancel(g);
+        return true;
+    }
+    const button = in.pressed != 0 and r.inside(in, 1070, 54, 60, 56);
+    if (in.keys & 32 != 0 or button) {
+        g.controls.top = !g.controls.top;
+        // A keyboard camera toggle may share a frame with the mouse release.
+        return button;
+    }
+    return false;
+}
+
+// Intersect the actual oriented cylinder. A hit on the bevel or side applies
+// force at the rim, while pressing the face preserves both planar coordinates.
+fn contact(g: *const r.Game, ray: V) ?V {
+    const pawn = g.bodies[g.player];
+    const axis = d.rigid(pawn.pose).y;
+    const eye = d.eye - (r.origin(g) + pawn.pos());
+    const height = d.dot(eye, axis);
+    const slope = d.dot(ray, axis);
+    const half = pawn.dim[1] * 0.5;
+    const r2 = r.radius * r.radius;
+    if (@abs(height) > half and height * slope < 0) {
+        const t = (if (height > 0) half - height else -half - height) / slope;
+        const hit = eye + ray * s(t);
+        if (d.dot(hit, hit) <= r2 + half * half) return hit;
+    }
+
+    const base = eye - axis * s(height);
+    const dir = ray - axis * s(slope);
+    const a = d.dot(dir, dir);
+    const b = d.dot(dir, base);
+    const disc = b * b - a * (d.dot(base, base) - r2);
+    if (disc < 0 or b >= 0) return null;
+    const t = (-b - @sqrt(disc)) / a;
+    if (t < 0 or @abs(height + t * slope) > half) return null;
+    return eye + ray * s(t);
+}
+
+fn press(g: *r.Game, p: d.Point) void {
+    const ray = d.ray(p);
+    const c = &g.controls;
+    const hit = contact(g, ray) orelse {
+        c.orbit = true;
+        c.last = p;
+        return;
+    };
+    const offset = d.v(hit[0], 0, hit[2]);
+    // The outer corner of a tipped cylinder projects slightly past the radius.
+    g.strike = offset * s(r.radius / @max(r.radius, @sqrt(d.dot(offset, offset))));
+    g.drag = true;
+    g.start = p;
+    c.orbit = false;
+    c.pulled = false;
+    // Horizontal-plane differential of the perspective projection, omitting
+    // its common scale. The aim projects exactly opposite to the pull.
+    c.right = ray * s(d.right[1]) - d.right * s(ray[1]);
+    c.forward = ray * s(d.up[1]) - d.up * s(ray[1]);
+    if (!c.precision) g.aim = d.norm(c.forward);
+    c.precision = false;
+}
+
+// A pull near the edge must still be able to reach full force. Intersect
+// the drag direction with the safe rectangle; the input scale is smooth
+// as the player steers along its boundary.
+fn force(p: d.Point, dx: f32, dy: f32, len: f32) f32 {
+    var travel: f32 = 170;
+    if (dx != 0) travel = @min(travel, (if (dx > 0) p.x - 12 else 1268 - p.x) * len / @abs(dx));
+    if (dy != 0) travel = @min(travel, (if (dy > 0) 708 - p.y else p.y - 12) * len / @abs(dy));
+    return d.clamp((len - 8) / @max(28, travel - 8));
+}
+
+fn pull(g: *r.Game, in: d.Input) bool {
+    const c = &g.controls;
+    const dx = g.start.x - in.x;
+    const dy = in.y - g.start.y;
+    const len = @sqrt(dx * dx + dy * dy);
+    g.power = force(g.start, dx, dy, len);
+    if (g.power > 0.035) {
+        c.pulled = true;
+        g.aim = d.norm(c.right * s(dx) + c.forward * s(dy));
+    }
+    if (in.released == 0) return false;
+    g.drag = false;
+    if (g.power > 0.035) return true;
+    if (in.touch == 0 and !c.pulled) {
+        c.precision = true;
+        g.power = 0.45;
+    } else cancel(g);
+    return false;
+}
+
+// Caller either applies the shot locally or sends its three physical
+// parameters (direction, power, contact) to the host.
+pub fn update(g: *r.Game, in: d.Input) bool {
+    if (in.pressed != 0) press(g, .{ .x = in.pressX, .y = in.pressY });
+    if (g.drag) return pull(g, in);
+
+    const c = &g.controls;
+    var dx: f32 = 0;
+    var dy: f32 = 0;
+    if (c.orbit) {
+        dx = in.x - c.last.x;
+        dy = in.y - c.last.y;
+        c.last = .{ .x = in.x, .y = in.y };
+        if (in.released != 0) c.orbit = false;
+    }
+    if (c.precision) {
+        const angle = in.turn * in.dt * 0.72 + dx * 0.004;
+        const right = d.cross(g.aim, d.Y);
+        g.aim = g.aim * s(@cos(angle)) + right * s(@sin(angle));
+        g.power = @min(1, @max(0.04, g.power + in.wheel * 0.03 + in.lift * in.dt * 0.52));
+        return in.keys & 2 != 0;
+    }
+    if (!c.top) {
+        c.yaw += in.turn * in.dt * 1.6 + dx * 0.006;
+        c.pitch = @min(2.2, @max(-0.6, c.pitch + in.lift * in.dt * 1.5 + in.wheel * 0.12 - dy * 0.007));
+    }
+    return false;
+}
