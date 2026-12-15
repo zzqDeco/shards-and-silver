@@ -120,6 +120,7 @@ def verify(seats, args):
     for seat, log in enumerate(logs):
         assert f"LAN table={int(args.second)} bodies=25 role={seat+1}" in log
         assert f"Cancelled seat={seat} serial={seat}" in log
+        assert f"Escape cancelled seat={seat} serial={seat}" in log
         assert "vkQueuePresentKHR=0" in log and "Journey complete" in log
         assert "restarted=" + str(int(args.rematch)) in log
         assert log.count("Phase=2 ") == 1 and log.count("Phase=12 ") == 1 + int(args.rematch)
@@ -133,7 +134,7 @@ def verify(seats, args):
         opening = re.findall(r"^LAN opening positionError=(\S+)", log, re.M)
         assert len(opening) == 1 + int(args.rematch)
         assert all(0 <= float(x) < tolerance for x in opening), (seat, opening)
-        assert f"LAN guest cleared serial={seat} strike=0.0000,0.0000 role={seat+1}" in host
+        assert host.count(f"LAN guest cleared serial={seat} strike=0.0000,0.0000 role={seat+1}") == 2
         shot = rf" serial=(\d+) strike=(\S+) spin=(\S+) role={seat+1}"
         accepted = re.findall("LAN guest shot accepted" + shot, host)
         assert accepted == re.findall("LAN guest confirmed" + shot, log)

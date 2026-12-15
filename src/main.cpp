@@ -21,17 +21,21 @@
 #endif
 extern "C" void net_close();
 namespace {
-bool windowed=false;
-int w,h;
-float scale,left,top;
+struct Viewport {
+    int w=1280,h=720;
+    float scale=1,left=0,top=0;
+} view;
 void adjust(SDL_Window *win){
-    SDL_GetWindowSize(win,&w,&h);
-    scale=std::min(w/1280.f,h/720.f);
-    left=(w-1280*scale)/2;top=(h-720*scale)/2;
+    int width,height;
+    SDL_GetWindowSize(win,&width,&height);
+    if(width<=0 || height<=0)return;
+    view.w=width; view.h=height;
+    view.scale=std::min(view.w/1280.f,view.h/720.f);
+    view.left=(view.w-1280*view.scale)/2;view.top=(view.h-720*view.scale)/2;
 }
 void point(Input& in,std::vector<PointerSample>& samples,float x,float y,int state){
     const PointerSample previous{in.x,in.y};
-    in.x=(x-left)/scale;in.y=(y-top)/scale;
+    in.x=(x-view.left)/view.scale;in.y=(y-view.top)/view.scale;
     if(state==1){
         in.down=in.pressed=1;
         in.pressX=in.x;in.pressY=in.y;
@@ -45,9 +49,9 @@ void point(Input& in,std::vector<PointerSample>& samples,float x,float y,int sta
 #include "../tests/session.inl"
 #endif
 }
-int main(int argc,char **argv) {
+int main(int argc,char **argv) try {
     setbuf(stdout,nullptr);
-    bool silent=false;
+    bool silent=false,windowed=false;
     for(int i=1;i<argc;i++){
         if(!strcmp(argv[i],"--window"))windowed=true;
         if(!strcmp(argv[i],"--silent"))silent=true;
@@ -62,7 +66,7 @@ int main(int argc,char **argv) {
 #endif
 #ifdef KOSMIC
     auto base=SDL_GetBasePath();
-    if(!base)return 3;
+    if(!base)throw std::runtime_error(SDL_GetError());
     std::string file=std::string(base)+"libkosmickrisp_icd.json";
     SDL_free(base);
     setenv("VK_DRIVER_FILES",file.c_str(),1);
@@ -74,15 +78,14 @@ int main(int argc,char **argv) {
     SDL_SetHint(SDL_HINT_ORIENTATIONS,"LandscapeLeft LandscapeRight");
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS,"0");
     SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS,"0");
-    if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS)||SDL_Vulkan_LoadLibrary(nullptr)) {
-        fprintf(stderr,"SDL Vulkan error: %s\n",SDL_GetError());return 2;
-    }
+    if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS)||SDL_Vulkan_LoadLibrary(nullptr))
+        throw std::runtime_error(SDL_GetError());
     Uint32 flags=SDL_WINDOW_VULKAN|SDL_WINDOW_ALLOW_HIGHDPI|(background?SDL_WINDOW_HIDDEN:SDL_WINDOW_SHOWN);
     if(!windowed)flags|=SDL_WINDOW_FULLSCREEN_DESKTOP;
     SDL_Window *win=SDL_CreateWindow("Shards & Silver",SDL_WINDOWPOS_CENTERED_DISPLAY(0),SDL_WINDOWPOS_CENTERED_DISPLAY(0),1280,720,flags);
-    if(!win){fprintf(stderr,"window: %s\n",SDL_GetError());return 3;}
+    if(!win)throw std::runtime_error(SDL_GetError());
     adjust(win);
-    printf("window=%dx%d fullscreen=%d\n",w,h,!windowed);
+    printf("window=%dx%d fullscreen=%d\n",view.w,view.h,!windowed);
     vk_start(win);physics_init();
     stm_setup();
     Input input{};
@@ -175,7 +178,7 @@ int main(int argc,char **argv) {
                 case SDL_FINGERDOWN:case SDL_FINGERMOTION:case SDL_FINGERUP:
                     if(e.type==SDL_FINGERDOWN && finger==-1)finger=e.tfinger.fingerId;
                     if(finger!=e.tfinger.fingerId)break;
-                    point(input,samples,e.tfinger.x*w,e.tfinger.y*h,e.type==SDL_FINGERDOWN?1:e.type==SDL_FINGERUP?2:0);
+                    point(input,samples,e.tfinger.x*view.w,e.tfinger.y*view.h,e.type==SDL_FINGERDOWN?1:e.type==SDL_FINGERUP?2:0);
                     if(e.type==SDL_FINGERUP)finger=-1;
                     break;
             }
@@ -209,4 +212,8 @@ int main(int argc,char **argv) {
     }
     net_close();if(!offline)sound_close();physics_close();vk_stop();SDL_DestroyWindow(win);SDL_Quit();
     return 0;
+} catch(const std::exception &error) {
+    fprintf(stderr,"Shards & Silver: %s\n",error.what());
+    SDL_Quit();
+    return EXIT_FAILURE;
 }

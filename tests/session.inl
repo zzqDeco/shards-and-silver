@@ -9,13 +9,13 @@ void push(float x,float y,int state){
     SDL_Event e{};
     if(syntheticTouch){
         e.type=state==1?SDL_FINGERDOWN:state==2?SDL_FINGERUP:SDL_FINGERMOTION;
-        e.tfinger.x=(left+x*scale)/w;
-        e.tfinger.y=(top+y*scale)/h;
+        e.tfinger.x=(view.left+x*view.scale)/view.w;
+        e.tfinger.y=(view.top+y*view.scale)/view.h;
         e.tfinger.fingerId=17;
         e.tfinger.touchId=9;
     }else{
         e.type=state==1?SDL_MOUSEBUTTONDOWN:state==2?SDL_MOUSEBUTTONUP:SDL_MOUSEMOTION;
-        int px=int(std::round(left+x*scale)),py=int(std::round(top+y*scale));
+        int px=int(std::round(view.left+x*view.scale)),py=int(std::round(view.top+y*view.scale));
         if(state==0){
             e.motion.which=replayMouse;
             e.motion.x=px;e.motion.y=py;
@@ -128,11 +128,23 @@ struct Session {
                 if(f.power!=0)throw std::runtime_error("Cancellation retained power");
                 printf("Cancelled seat=%d serial=%d\n",f.local,f.shots);
             }
+            // Esc and release in one input frame must never leave a guest's
+            // seat or let the host apply a second, unintended shot.
+            if(aimAge==at(3.8f)){x=f.pawnX;y=f.pawnY;push(x,y,1);}
+            if(aimAge==at(3.9f))push(x+22,y+65,0);
+            if(aimAge==at(4.24f)){
+                if(f.power==0)throw std::runtime_error("Missing pull before Escape");
+                key(SDLK_ESCAPE);push(x+22,y+65,2);
+            }
+            if(aimAge==at(4.52f)){
+                if(f.power!=0)throw std::runtime_error("Escape retained power");
+                printf("Escape cancelled seat=%d serial=%d\n",f.local,f.shots);
+            }
         }
         // Reproduce a fixed laboratory gesture. No move selection or
         // prediction is performed. Subsequent pulls exercise overhead input.
         if(!first && !f.topView && aimAge==at(.36f))key(SDLK_v);
-        int start=at(first?4.1f:1.55f);
+        int start=at(first?4.95f:1.55f);
         int duration=at(first?.78f:.41f);
         if(aimAge==start){
             x=f.pawnX+.22f*f.pawnR;y=f.pawnY;
@@ -282,7 +294,7 @@ struct Session {
             if(restarted&&age==at(.8f))return "19-rematch";
             if(first&&aimAge==at(1.36f))return "11-seat";
             if(first&&aimAge==at(2.87f))return "11-cancel";
-            if(first&&aimAge==at(4.98f))return "12-aim";
+            if(first&&aimAge==at(5.83f))return "12-aim";
             if(!first&&aimAge==at(1.4f)&&f.round==0)return "15-map";
             break;
         case Roll:
