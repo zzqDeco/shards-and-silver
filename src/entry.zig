@@ -1,3 +1,4 @@
+const layout = @import("layout.zig");
 // South entrance to the Argent Hart. The exterior faces +Z. The door and
 // the traveller's hand share the same hinge in journey.zig.
 const d = @import("draw.zig");
@@ -113,7 +114,7 @@ fn innSign(t: T, time: f32) void {
 }
 
 fn street(g: *const r.Game) void {
-    const wall = d.tr(10.1, 0, 18.286);
+    const wall = layout.facade;
     // Rain-dark cobbles, broken rows and slivers of reflected window light.
     rect(wall, 0, -2.587, 4.4, 22, 0.217, 9.81, black, .stone);
     for (0..14) |row| for (0..18) |i| {
@@ -140,7 +141,7 @@ fn street(g: *const r.Game) void {
             box(post, 0.336, 8.1, 0.366, timber, .beam);
             box(post.move(0.839 * s, 3.045, 0).roll(-s * 0.784), 0.257, 2.54, 0.296, timber, .beam);
         }
-        const lamp = wall.move(if (s < 0) -2.80 else 2.56, if (s < 0) 2.23 else 1.42, if (s < 0) 0.874 else 0.664);
+        const lamp = layout.porch[@intFromBool(s > 0)];
         const scale: f32 = if (s < 0) 0.711 else 0.845;
         m.lamp(lamp.scale(scale), g.clock);
         rect(lamp, 0, 2.814 * scale, -0.291, 0.118, 0.115, 1.33, iron, .metal);
@@ -184,7 +185,7 @@ fn street(g: *const r.Game) void {
 }
 
 pub fn door(g: *const r.Game) void {
-    const frame = d.tr(10.10, 0, 18);
+    const frame = layout.door;
     rect(frame, 0, 5.105, 0.113, 4.011, 3.51, 0.394, 0x6d4650, .plaster);
     rect(frame, 0, 3.589, -0.11, 4.471, 0.473, 0.773, timber, .wood);
     rect(frame, 0, -2.43, 0, 4.083, 0.073, 0.65, stone[1], .stone);

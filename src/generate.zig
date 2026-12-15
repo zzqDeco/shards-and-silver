@@ -1,0 +1,39 @@
+// Host tool. Emit only immutable constants, never a second editable copy.
+const d = @import("draw.zig");
+const l = @import("layout.zig");
+extern fn printf([*:0]const u8, ...) c_int;
+fn point(p: d.V) void {
+    _ = printf("vec3(%.9g,%.9g,%.9g)", @as(f64, p[0]), @as(f64, p[1]), @as(f64, p[2]));
+}
+fn vector(name: [*:0]const u8, p: d.V) void {
+    _ = printf("const vec3 %s=", name);
+    point(p);
+    _ = printf(";\n");
+}
+fn lights(name: [*:0]const u8, list: []const d.T, y: f32) void {
+    _ = printf("const vec3 %s[]=vec3[](", name);
+    for (list, 0..) |t, i| {
+        if (i != 0) _ = printf(",");
+        point(t.move(0, y, 0).p);
+    }
+    _ = printf(");\n");
+}
+pub fn main() void {
+    vector("sunlight", l.sun);
+    vector("shadowCenter", l.shadowCenter);
+    vector("shadowExtent", l.shadowExtent);
+    vector("firePoint", l.hearth.move(0, 1.62, 1.58).p);
+    vector("wheelPoint", l.wheel.move(0, 0.537, 0).p);
+    vector("barBounce", l.bar.move(0, 0.48, 0).p);
+    lights("porch", &l.porch, 0);
+    lights("backLights", &l.backLights, 0);
+    lights("barLights", &l.barLights, 0);
+    lights("panes", &(l.westWindows ++ l.eastWindows ++ l.northWindows ++ l.southWindows), 1.876);
+    _ = printf("const float southWall=%.4f,nearPlane=%.5f;\n", @as(f64, l.south), @as(f64, l.near));
+    const materials = @typeInfo(d.Mat).@"enum";
+    inline for (materials.field_names, materials.field_values) |name, value| {
+        _ = printf("const float ");
+        for (name) |c| _ = printf("%c", @as(c_int, c - 32));
+        _ = printf("=%d.;\n", @as(c_int, value));
+    }
+}

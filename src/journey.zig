@@ -1,3 +1,4 @@
+const layout = @import("layout.zig");
 // Shared world-space marks for the travellers, door and first-person lens.
 const std = @import("std");
 const d = @import("draw.zig");
@@ -12,7 +13,7 @@ pub fn door(g: *const r.Game) d.T {
     // +X runs from the left hinge to the latch. +Z is the outside face.
     const t = if (g.phase == .opening) g.time else 0;
     const swing = ease((t - 1.22) / 1.16) - ease((t - 3.25) / 1.70);
-    return d.tr(8.45, -2.46, 18).yaw(1.52 * swing);
+    return layout.door.move(-1.65, layout.floor, 0).yaw(1.52 * swing);
 }
 
 pub fn inward(i: usize) V {
@@ -58,7 +59,7 @@ fn atBar(eye: V, look: V, zoom: f32) View {
 }
 fn stool(clock: f32) View {
     const breath = v(0.036 * @sin(clock * 0.53), 0.016 * @sin(clock * 0.89), 0);
-    return atBar(r.barSeat.p + v(0, 4.48, 0) + breath, r.bar.at(v(-0.62, 1.04, -1.24)), 1.56);
+    return atBar(r.barSeat.p + v(0, 4.48, 0) + breath, r.bar.at(v(-0.46, 1.04, -1.24)), 1.52);
 }
 
 fn opening(g: *const r.Game) View {
@@ -71,7 +72,7 @@ fn opening(g: *const r.Game) View {
     const aisle = span(p, 2.84, 3.98);
     const head = v(10.03 + 0.15 * approach - 2.49 * aisle, 2.35 - 0.17 * approach + 0.57 * through, 24.2 - 4.03 * approach - 10.65 * through - lean);
     const latch = v(10.56, 0.94, 17.86);
-    const focus = d.mix(d.mix(v(10.10, 0.39, 18), latch, approach), r.bar.at(v(-0.27, 0.34, -0.24)), span(p, 1.48, 3.12));
+    const focus = d.mix(d.mix(layout.door.move(0, 0.39, 0).p, latch, approach), r.bar.at(v(-0.27, 0.34, -0.24)), span(p, 1.48, 3.12));
     const bounce = 0.029 * @sin(p * d.tau / 0.46) * (@sin(approach * d.pi) + @sin(through * d.pi));
     const view = atBar(head + d.Y * s(bounce), focus, 1.58 - 0.23 * through);
     return view.blend(stool(g.clock), sit);
@@ -95,7 +96,7 @@ fn board(g: *const r.Game, hall: View) View {
 
 fn tray(g: *const r.Game) View {
     const i = g.localPlayer();
-    const eye = r.boardPoint(g, v(-1.72, 2.13, 9.91));
+    const eye = r.boardPoint(g, layout.tableEdge.move(0, 2.13 - layout.tableEdge.p[1], 1.36).p);
     const center = (r.spawn(g.table, i) + r.cupAnchor(g.table, i).p) * s(0.5);
     return View.toward(eye, center + inward(i) * s(1.39), 1.52);
 }

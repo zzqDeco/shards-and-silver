@@ -1,3 +1,4 @@
+const layout = @import("layout.zig");
 // Immediate triangle batches shared by the two Apple targets. Y up, +Z faces the player.
 pub const V = @Vector(3, f32);
 pub const pi: f32 = 3.14159265;
@@ -195,8 +196,8 @@ pub fn cameraRoll(frame: *Frame, from: V, target: V, zoom: f32, time: f32, bar: 
         .right = four(right, zoom),
         .up = four(up, shade),
         .front = four(front, 36),
-        .key = four(mix(center + v(-3.84, 3.3, 1.20), v(11.32, 3.62, 7.26), bar), 1.96),
-        .fill = four(mix(center + v(4.18, 2.85, -1.80), v(12.0, 2.73, 10.52), bar), 1.52),
+        .key = four(mix(center + layout.tableKey, layout.key, bar), 1.96),
+        .fill = four(mix(center + layout.tableFill, layout.fill, bar), 1.52),
     };
 }
 pub fn enterRoom(t: T) [4]V {
@@ -229,7 +230,7 @@ pub fn ray(p: Point) V {
 pub fn visible(p: V) bool {
     const delta = p - eye;
     const depth = dot(delta, front);
-    if (depth <= 0.06) return false;
+    if (depth <= layout.near) return false;
     return @abs(dot(delta, right)) * focal * 360 < 800 * depth and @abs(dot(delta, up)) * focal * 360 < 432 * depth;
 }
 pub fn project(p: V) Point {
@@ -261,7 +262,7 @@ pub fn quad(a: V, b: V, c: V, d: V, color: u32, mat: Mat) void {
 }
 // The eye and the fixed light in shaders/scene.glsl share a vertex stream.
 // Include both silhouettes so orbiting the camera never rotates a shadow.
-const sun = v(-0.56, 1, 0.39);
+const sun = layout.sun;
 var daylight = sun;
 pub fn box(t: T, w: f32, h: f32, l: f32, c: u32, m: Mat) void {
     const a = t.x * s(w * 0.5);

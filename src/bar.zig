@@ -1,3 +1,4 @@
+const layout = @import("layout.zig");
 // Joinery and service props in the counter's local frame. +Z faces the stools.
 const d = @import("draw.zig");
 const m = @import("models.zig");
@@ -22,6 +23,8 @@ pub fn molding(face: T, width: f32) void {
     rect(face, 0, 0.061, 0.108, width, 0.028, 0.086, brass, .brass);
     box(face.move(0, 0.159, 0.09).pitch(pi / 4), width, 0.156, 0.156, 0xb86936, .oak);
     rect(face, 0, 0.232, 0.07, width, 0.056, 0.107, 0xc38449, .wood);
+}
+pub fn rail(face: T, width: f32) void {
     cyl(face.move(0, -1.86, 0.306).roll(pi / 2), 0.055, width, 10, brass, .brass);
 }
 
@@ -87,9 +90,9 @@ fn ewer(t: T) void {
     cyl(t.move(0.175, 0.736, 0).roll(pi / 2), 0.057, 0.187, 8, brass, .brass);
 }
 
-pub fn service(counter: T) void {
-    cupRack(counter.move(-2.52, 0.281, -0.265).yaw(-0.14));
-    const t = counter.move(1.95, 0.281, -0.338).yaw(0.116).scale(0.925);
+pub fn service() void {
+    cupRack(layout.rack);
+    const t = layout.tray;
     d.shadow(t.move(0, 0.003, 0), 0.764, 0.508, 155);
     bevel(t.move(0, 0.045, 0), 1.274, 0.089, 0.925, 0.037, dark, .wood);
     rect(t, 0, 0.068, 0.454, 1.205, 0.023, 0.022, brass, .brass);

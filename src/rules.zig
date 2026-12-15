@@ -1,3 +1,4 @@
+const room = @import("layout.zig");
 const inputDriver = @import("controls.zig");
 const d = @import("draw.zig");
 const v = d.v;
@@ -23,7 +24,7 @@ pub const returnSeconds = 5.55;
 pub const arriveSeconds = 2.38;
 pub const setSeconds = 4.35;
 pub const propTime = 2.25;
-pub const sceneScale: f32 = 0.84;
+pub const sceneScale = room.scale;
 pub fn arriveTime(g: *const Game, seat: usize) f32 {
     return 1.67 + 0.32 * fl(arrivalIndex(g, seat));
 }
@@ -46,12 +47,12 @@ pub const colors = [_]u32{ 0x29d5bc, 0xff694e, 0x8e92ff };
 pub const names = [_][]const u8{ "苍鹿", "赤隼", "暮鸦" };
 // Bar coordinates start on the long worktop opposite the keeper.
 // +X runs towards the front door, +Z faces out into the room.
-pub const bar = d.T{ .p = v(12.6, 0, 8.2), .x = d.Z, .z = -d.X };
-pub const barSeat = bar.move(0.92, -2.46, 2.58);
+pub const bar = room.bar;
+pub const barSeat = room.barSeat;
 pub const radius = 0.36;
-pub const halfW = 7.125;
-pub const halfL = 4.525;
-pub const seats = [_]V{ v(0, -2.46, halfL + 1.32), v(0, -2.46, -halfL - 1.37), v(halfW + 1.12, -2.46, 0) };
+pub const halfW = room.halfW;
+pub const halfL = room.halfL;
+pub const seats = [_]V{ v(0, room.floor, halfL + 1.32), v(0, room.floor, -halfL - 1.37), v(halfW + 1.12, room.floor, 0) };
 // Physics, input rays and HUD stay in table space. Rotate the room around the local chair.
 pub fn stageYaw(g: *const Game) f32 {
     return switch (g.localPlayer()) {
@@ -63,7 +64,7 @@ pub fn stageYaw(g: *const Game) f32 {
 }
 pub fn stage(g: *const Game) d.T {
     const edge: f32 = if (g.localPlayer() == 2) halfW else halfL;
-    return d.tr(-1.72, -2.46 * (1 - sceneScale), 8.55 - edge * sceneScale).yaw(stageYaw(g)).scale(sceneScale);
+    return room.tableEdge.move(0, 0, -edge * sceneScale).yaw(stageYaw(g)).scale(sceneScale);
 }
 pub fn boardPoint(g: *const Game, p: V) V {
     const t = stage(g);

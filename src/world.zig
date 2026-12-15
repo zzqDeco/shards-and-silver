@@ -1,3 +1,4 @@
+const layout = @import("layout.zig");
 const std = @import("std");
 const d = @import("draw.zig");
 const r = @import("rules.zig");
@@ -40,7 +41,7 @@ fn room(g: *const r.Game) void {
         else => 3.85,
     };
     hall.room(g);
-    knights.keeper(r.bar.move(0, -2.46, -1.45), g.clock, buy);
+    knights.keeper(layout.keeper, g.clock, buy);
     hall.overhead(g.clock);
 }
 

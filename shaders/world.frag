@@ -47,15 +47,6 @@ float haze(vec3 light,vec3 view,float dist,float radius){
     float h=radius*radius/(dot(offset,offset)+radius*radius);
     return h*h*smoothstep(-radius,0.,along)*smoothstep(0.,radius,dist-along);
 }
-const vec3 firePoint=vec3(5.32,-.84,-12.74);
-const vec3 backLights[]=vec3[](vec3(-8.25,2.75,-11.15),vec3(-2.25,2.75,-11.15),vec3(-4.06,2.75,12.42),vec3(-4.27,2.31,16.60),vec3(-8.78,2.47,14.29));
-const vec3 barLights[]=vec3[](vec3(12.6,3.18,-9.5),vec3(12.6,3.18,-3.1),vec3(12.6,3.18,2.9),vec3(12.6,3.18,10.92));
-const vec3 porch[2]=vec3[](vec3(7.30,2.23,19.16),vec3(12.66,1.42,18.95));
-const vec3 panes[]=vec3[](
-    vec3(-11.96,2.,-6.2),vec3(-11.96,2.,2.25),vec3(-11.96,2.,9.6),
-    vec3(17.62,2.,-13.1),vec3(17.62,2.,14.75),
-    vec3(-9.71,2.,-14.14),vec3(9.7,2.,-14.14),
-    vec3(-8.25,2.,17.07),vec3(1.5,2.,17.07));
 float moonlight() {
     float fill=0.;
     for(int i=0;i<panes.length();i++) {
@@ -151,10 +142,10 @@ void main(){
         float bar=0.;
         for(int i=0;i<backLights.length();i++)bar+=lantern(backLights[i]-pos);
         for(int i=0;i<barLights.length();i++)bar+=lantern(barLights[i]-pos);
-        float outside=smoothstep(17.85,18.55,pos.z);
+        float outside=smoothstep(southWall-.15,southWall+.55,pos.z);
         float table=lamp(c.key.xyz-pos,1.76)*c.key.w+lamp(c.fill.xyz-pos,1.72)*c.fill.w;
         table*=1.+.028*sin(t*6.2)+.019*sin(t*13.3);
-        float crown=lamp(vec3(-1.72,4.88,4.75)-pos,3.);
+        float crown=lamp(wheelPoint-pos,3.);
         float shadow=shade(pos);
         float sky=max(0.,dot(n,normalize(sunlight)));
         float rim=max(0.,dot(n,vec3(.48,.49,-.73)));
@@ -166,7 +157,7 @@ void main(){
         vec3 light=ambient+moon+(hearth+sky*vec3(.44,.42,.5)+candle)*(1.-.78*shadow);
         // Diffuse light bounced up from the waxed bar reaches under the
         // keeper's brim, even where it cuts off the overhead lanterns.
-        vec3 bounce=vec3(12.6,.48,8.2)-pos;
+        vec3 bounce=barBounce-pos;
         light+=vec3(.79,.52,.29)*max(-n.x,0.)/(1.+.63*dot(bounce,bounce));
         vec3 night=vec3(.104,.195,.338)+vec3(.14,.26,.41)*(.45*sky+.65*rim);
         night+=vec3(1.28,.60,.19)*(lantern(porch[0]-pos)+lantern(porch[1]-pos));
