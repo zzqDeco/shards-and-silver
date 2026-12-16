@@ -65,6 +65,7 @@ pub const State = struct {
     lastAction: ?Move = null,
     heartbeat: f32 = 0,
     nextPose: f32 = 0,
+    motion: @import("motion.zig").Playback = .{},
     sentPhase: r.State = .opening,
     sentLinks: u32 = 0,
     sentLive: bool = false,
@@ -326,6 +327,8 @@ fn sync(g: *r.Game, p: *const Snapshot, state: r.State) void {
     p.place(g);
     const pawn = p.poses[p.player];
     g.velocity = if (state == .rolling and p.time == 0) g.shotVelocity else d.v(pawn.vx, pawn.vy, pawn.vz);
+    if (changed) g.net.motion.count = 0;
+    if (state == .rolling and g.inn.mode == .online) g.net.motion.record(g, &p.poses);
     if (r.tracing() and changed and state == .settle) {
         _ = printf(
             "LAN guest round %d shots=%d/%d/%d/%d awards=%d,%d,%d,%d totals=%d/%d/%d/%d nearest=%d,%d,%d,%d alive=%u\n",

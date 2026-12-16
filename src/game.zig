@@ -33,6 +33,8 @@ export fn game_update(input: *const d.Input, frame: *d.Frame) void {
     const walking = visible.phase == .welcome and visible.inn.mode == .floor and !visible.help and frame.quit == 0;
     frame.mouseLook = @intFromBool(input.touch == 0 and walking);
     frame.walkTouch = @intFromBool(input.touch != 0 and walking);
+    const authoritative = visible.net.motion.present(visible, input.dt);
+    defer if (authoritative) |latest| latest.restore(visible);
     effects.step(visible, input.dt);
     @import("camera.zig").update(visible, frame, input.dt);
     @import("world.zig").draw(visible, input.dt);
