@@ -641,7 +641,7 @@ fn gallery(time: f32) void {
     cask(tr(-5.916, floor, 16.672), time, false);
     cask(tr(-3.904, floor, 16.723), time, true);
     rug(tr(1.51, floor + 0.012, 12.931), 8.113);
-    if (inView(-8.78, 13.98, 3.46, 3.38)) snug(layout.snug, time);
+    snug(layout.snug, time);
 }
 
 fn farWall(g: *const r.Game) void {
@@ -651,19 +651,6 @@ fn farWall(g: *const r.Game) void {
     for ([_]f32{ -5.57, 14.79 }, 0..) |x, i|
         pennant(tr(x, 1.74, 17.109).yaw(pi), i % 3);
     @import("entry.zig").door(g);
-}
-
-// Test the whole furnished wall against the four edges of the extended
-// 1600 x 864 render area. A heading alone cannot tell which corner is visible.
-fn inView(x: f32, z: f32, halfWidth: f32, halfDepth: f32) bool {
-    const centre = d.v(x, 2.15, z) - d.scene.eye;
-    const radius = d.v(halfWidth, 4.8, halfDepth);
-    for (sides) |sign| {
-        const horizontal = d.scene.front * d.s(800.0 / 360.0) + d.scene.right * d.s(sign * d.scene.focal);
-        const vertical = d.scene.front * d.s(432.0 / 360.0) + d.scene.up * d.s(sign * d.scene.focal);
-        for ([_]d.V{ horizontal, vertical }) |n| if (d.dot(centre, n) + d.dot(radius, @abs(n)) < 0) return false;
-    }
-    return true;
 }
 
 // Fade the chandelier before the moving lens reaches its candles.
@@ -692,29 +679,23 @@ pub fn room(g: *const r.Game) void {
     const eyeX = d.scene.eye[0];
     const eyeZ = d.scene.eye[2];
     const behindArch = follow and eyeX < -3.42 and eyeZ > 11.56;
+    // The shadow pass shares these batches. All four wall groups cast
+    // even when the viewer turns away. The ceiling lies above lightSpace.
     boards();
     if (d.scene.eye[1] < 5.45) trusses();
-    if (inView(midX, -9.8, hallWidth * 0.5 + 1, 6.9)) {
-        wall(tr(midX, 0, north), hallWidth, 5);
-        for (layout.northWindows) |p| lancet(p);
-        backRoom(time);
-        for (layout.suppers, 0..) |top, i| {
-            if (inView(top.p[0], top.p[2], 3.25, 3.45)) supperTable(top, time, i == 0);
-        }
-    }
-    if (inView(west + 1, midZ, 2.15, hallDepth * 0.5 + 1)) {
-        const left = tr(west, 0, midZ).yaw(pi / 2);
-        wall(left, hallDepth, 6);
-        for (layout.westWindows) |p| lancet(p);
-        ledger(tr(west + 0.778, 1.342, -1.72).yaw(pi / 2), time);
-        for ([_]f32{ -9.85, 5.87, 14.5 }, 0..) |z, i| pennant(tr(west + 0.959, 1.911, z).yaw(pi / 2), i);
-        for (0..2) |i| cask(tr(west + 1.797, floor, 6.08 + fl(i) * 1.454), time, i == 1);
-    }
-    if (inView(12.46, midZ, 7.1, hallDepth * 0.5 + 1)) {
-        wall(tr(east, 0, midZ).yaw(-pi / 2), hallDepth, 6);
-        for (layout.eastWindows) |p| lancet(p);
-        taproom(time);
-    }
-    if (!behindArch and inView(-3.15, 14.51, 9.55, 3.01)) gallery(time);
-    if (inView(midX, south - 0.85, hallWidth * 0.5 + 1, 1.46)) farWall(g);
+    wall(tr(midX, 0, north), hallWidth, 5);
+    for (layout.northWindows) |p| lancet(p);
+    backRoom(time);
+    for (layout.suppers, 0..) |top, i| supperTable(top, time, i == 0);
+    const left = tr(west, 0, midZ).yaw(pi / 2);
+    wall(left, hallDepth, 6);
+    for (layout.westWindows) |p| lancet(p);
+    ledger(tr(west + 0.778, 1.342, -1.72).yaw(pi / 2), time);
+    for ([_]f32{ -9.85, 5.87, 14.5 }, 0..) |z, i| pennant(tr(west + 0.959, 1.911, z).yaw(pi / 2), i);
+    for (0..2) |i| cask(tr(west + 1.797, floor, 6.08 + fl(i) * 1.454), time, i == 1);
+    wall(tr(east, 0, midZ).yaw(-pi / 2), hallDepth, 6);
+    for (layout.eastWindows) |p| lancet(p);
+    taproom(time);
+    if (!behindArch) gallery(time);
+    farWall(g);
 }
