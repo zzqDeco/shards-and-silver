@@ -99,7 +99,7 @@ func (s *arena) open(i int, op byte, layout byte, order uint64) *websocket.Conn 
 	s.Helper()
 	var opt websocket.DialOptions
 	if token := s.sessions[i]; token != "" {
-		opt.HTTPHeader = http.Header{"Authorization": {"Bearer " + token}}
+		opt.HTTPHeader = http.Header{"Authorization": {"Bearer " + token}, "X-Shards-Results": {"2"}}
 	}
 	url := s.urls[i]
 	if op != 'S' {
@@ -348,14 +348,14 @@ func TestRankedNativeMatch(t *testing.T) {
 	}
 }
 
-func TestAbandonedMatch(t *testing.T) {
+func TestLegacyTimeout(t *testing.T) {
 	s := withWorker(t)
 	s.l.grace = 50 * time.Millisecond
 	c, id := s.seat(0)
 	c[1].CloseNow()
 	s.until(c[0], 'D')
-	if s.read(s.open(1, 'U', 0, id))[0] != 'X' || len(s.l.book.Receipts) != 0 {
-		t.Fatal("abandoned match counted")
+	if s.read(s.open(1, 'U', 0, id))[0] != 'X' || s.l.book.Receipts[id].Forfeits != 2 {
+		t.Fatal("timeout not final")
 	}
 }
 
@@ -475,18 +475,79 @@ func TestMacReplay(t *testing.T) {
 	if name == "" {
 		t.Skip("set SHARDS_RANKED_CAPTURE for a local four-client replay")
 	}
-	s := withWorker(t)
-	s.l.tick = 50 * time.Millisecond
-	cmd := exec.CommandContext(s.ctx, "scripts/replay.py", "--ranked", "--bilingual", "--out", "captures/"+name)
+	worker := os.Getenv("SHARDS_REFEREE")
+	if worker == "" {
+		t.Skip("set SHARDS_REFEREE")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	a := testHouse(t, demoRules)
+	l := newLeague(ctx, a, a.book, worker)
+	router := tableRoutes(ctx, &floor{}, l)
+	// Each loopback-only test listener carries one isolated account.
+	// Sessions never enter the child process, captures or command line.
+	var urls [seats]string
+	for i, name := range []string{"apple", "berry", "cherry", "date"} {
+		_, auth := fixtureUser(t, a, name)
+		h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			r.Header.Set("Authorization", "Bearer "+auth.Session)
+			router.ServeHTTP(w, r)
+		}))
+		defer h.Close()
+		urls[i] = strings.Replace(h.URL, "http:", "ws:", 1) + playPath
+	}
+	cmd := exec.CommandContext(ctx, "scripts/replay.py", "--ranked", "--bilingual", "--out", "captures/"+name)
 	cmd.Dir = ".."
-	cmd.Env = append(os.Environ(), "SHARDS_FIXTURES="+strings.Join(s.urls[:seats], ","))
+	cmd.Env = append(os.Environ(), "SHARDS_FIXTURES="+strings.Join(urls[:], ","))
+	// Drop one observing seat mid-shot. The real client must rejoin this
+	// match to complete the replay, without submitting another admission.
+	dropped := make(chan struct{})
+	go func() {
+		poll := time.NewTicker(25 * time.Millisecond)
+		defer poll.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-poll.C:
+			}
+			l.mu.Lock()
+			table := l.active
+			if table != nil && table.frame != nil && table.frame[28] == 5 && table.peers[1] != nil {
+				table.peers[1].stop()
+				l.mu.Unlock()
+				close(dropped)
+				return
+			}
+			l.mu.Unlock()
+		}
+	}()
 	data, err := cmd.CombinedOutput()
+	select {
+	case <-dropped:
+	default:
+		t.Errorf("missed the rolling disconnect")
+	}
 	if err != nil {
 		t.Fatalf("%v %s", err, data)
 	}
-	if s.a.admissions != 1 || len(s.l.book.Receipts) != 1 || len(s.a.gifts) != seats {
-		t.Fatal("incomplete replay", s.a.admissions, len(s.l.book.Receipts), len(s.a.gifts))
+	book := a.book
+	book.mu.Lock()
+	defer book.mu.Unlock()
+	if len(book.Ledger.Admissions) != 1 || len(book.Receipts) != 1 {
+		t.Fatal("duplicate or missing admission/result")
 	}
+	entry := book.Receipts[1]
+	if entry.Forfeits != 0 || entry.Awards != prizes(1, demoRules.Entry, entry.Result.Scores, 0) {
+		t.Fatal("incorrect awards after rejoin")
+	}
+	for i, id := range entry.Result.Players {
+		w := book.Ledger.Players[id]
+		if w.Claimed == 0 || w.Balance != demoRules.Initial+demoRules.Daily-demoRules.Entry+entry.Awards[i] {
+			t.Fatalf("incorrect grant or payout for seat %d", i+1)
+		}
+	}
+	t.Log("prizes by seat", entry.Awards)
 	t.Log(string(data))
 }
 
@@ -589,8 +650,22 @@ func TestPaidTable(t *testing.T) {
 	balances(t, a.book, ids, [seats]int64{10, 10, 10, 10})
 	c, _ := s.seat(0)
 	balances(t, a.book, ids, [seats]int64{5, 5, 5, 5})
-	c[2].CloseNow()
-	s.until(c[0], 'D')
+	for _, client := range c {
+		client.CloseNow()
+	}
+	until = time.Now().Add(3 * time.Second)
+	for {
+		l.mu.Lock()
+		empty := l.active == nil
+		l.mu.Unlock()
+		if empty {
+			break
+		}
+		if time.Now().After(until) {
+			t.Fatal("empty table did not clear")
+		}
+		time.Sleep(time.Millisecond)
+	}
 	balances(t, a.book, ids, [seats]int64{10, 10, 10, 10})
 	c, id := s.seat(0)
 	for i, client := range c {
@@ -629,9 +704,14 @@ func TestPaidTable(t *testing.T) {
 		s.send(c[b[12]], m)
 		serial++
 	}
-	balances(t, a.book, ids, [seats]int64{5, 5, 5, 5})
+	entry := a.book.Receipts[id]
+	want := prizes(id, 5, entry.Result.Scores, 0)
+	for i := range want {
+		want[i] += 5
+	}
+	balances(t, a.book, ids, want)
 	restored := reopen(t, filepath.Dir(a.book.path), demoRules)
-	if restored.book.Ledger.Admissions[id].Status != "spent" || len(restored.book.Receipts) != 1 || restored.book.lookup(ids[0]).Played != 1 {
+	if restored.book.Ledger.Admissions[id].Status != "distributed" || len(restored.book.Receipts) != 1 || restored.book.lookup(ids[0]).Played != 1 {
 		t.Fatal("non-atomic game result")
 	}
 	t.Logf("four authenticated players, dropped table refunded, %d shots, one paid result persisted", serial)

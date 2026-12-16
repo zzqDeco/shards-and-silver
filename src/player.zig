@@ -7,7 +7,6 @@ const r = @import("rules.zig");
 const hand = @import("hands.zig").hand;
 const journey = @import("journey.zig");
 const m = @import("models.zig");
-const staging = @import("staging.zig");
 const T = d.T;
 const V = d.V;
 const v = d.v;
@@ -74,17 +73,12 @@ fn elbow(side: f32) V {
     return near(side * 1.53, -2.08, 0.72);
 }
 
-// The hall is life size. The table is rendered at sceneScale. The camera,
+// The hall is life size. The table is rendered at the lobby scale. The camera,
 // cup and hands cross that boundary together, with no jump in screen size.
 fn inverseScale(g: *const r.Game) f32 {
     const x = r.stage(g).x;
     return 1 / @sqrt(d.dot(x, x));
 }
-fn barToBoard(g: *const r.Game, a: T) T {
-    const frame = (T{}).yaw(-r.stageYaw(g)).scale(inverseScale(g));
-    return .{ .p = r.boardPoint(g, a.p), .x = frame.dir(a.x), .y = frame.dir(a.y), .z = frame.dir(a.z) };
-}
-
 fn carrying(g: *const r.Game, size: f32) T {
     const sway = 0.029 * @sin(g.clock * 4.1);
     const p = near((1.01 + sway) * size, (-0.62 + sway * 0.81) * size, 2.34 * size);
@@ -98,8 +92,7 @@ fn moveMug(a: T, b: T, amount: f32, height: f32) T {
     return (T{ .p = p }).yaw(yaw + turn * amount).scale(a.y[1] + (b.y[1] - a.y[1]) * amount);
 }
 
-// The thumb and four fingers straddle the vertical handle. Trace the same
-// arc backwards when retrieving the drink, clearing the brass lug first.
+// The thumb and four fingers straddle the vertical handle.
 fn grip(mug: T, home: T, root: V, away: V, release: f32) void {
     const retract = ease((release - 0.245) / 0.755);
     const size = @sqrt(d.dot(mug.x, mug.x));
@@ -126,102 +119,6 @@ fn seatDrink(g: *const r.Game, time: f32) void {
     if (since < 0) m.mug(mug);
     grip(mug, rest(g, 1), elbow(1), -journey.inward(i) * s(1.54), since / (r.walkSeconds - r.placeTime));
     brace(g, ease((since + 0.88) / 0.84));
-}
-
-fn flatDistance2(a: V, b: V) f32 {
-    const p = (a - b) * v(1, 0, 1);
-    return d.dot(p, p);
-}
-
-// A mug knocked across the table gets a push back from the nearest seated
-// opponent. The hand contact ends as the mug begins to slide.
-pub fn nudge(g: *const r.Game, id: usize) ?staging.Hand {
-    const t = g.time;
-    const i = g.localPlayer();
-    if (t <= 0.08 or t >= 0.73 or !g.seated(i)) return null;
-    const cup = g.bodies[r.cupIndex(i)];
-    if (!cup.alive) return null;
-    const anchor = r.cupAnchor(g.table, i);
-    const turn = d.norm((anchor.p - cup.pos()) * v(1, 0, 1));
-    const touch = cup.pos() - turn * s(0.39);
-    if (flatDistance2(touch, r.seats[id]) > 2.7 * 2.7) return null;
-    const reach = ease((t - 0.08) / 0.25) - ease((t - 0.41) / 0.32);
-    const pos = touch + turn * s(0.59 * ease((t - 0.33) / 0.19));
-    const contact = palm(pos, d.cross(turn, d.Y));
-    return .{ .wrist = contact.move(0, 0.117, -0.29), .reach = reach, .grip = 0.42 * reach };
-}
-
-// Ease the actual Jolt rotation to an upright handle using the short arc of
-// the quaternion. A cup that stayed in reach is picked up where it stopped.
-fn recover(g: *const r.Game, b: r.Body) T {
-    const i = g.localPlayer();
-    const base = r.cupAnchor(g.table, i);
-    const nearby = flatDistance2(b.pos(), base.p) < 0.80 * 0.80 and b.pose.y >= 0;
-    const slide = ease((g.time - 0.33) / 0.74);
-    var q = b.pose;
-    const final = if (nearby) v(q.x, base.p[1], q.z) else base.p;
-    const yaw = r.cupAngle(g.table, i) * 0.5;
-    const y = @sin(yaw);
-    const w = @cos(yaw);
-    const sign: f32 = if (q.qy * y + q.qw * w < 0) -1 else 1;
-    const straighten = ease((g.time - 0.52) / 0.61);
-    const start = @Vector(4, f32){ q.qx, q.qy, q.qz, q.qw };
-    const end = @Vector(4, f32){ 0, y * sign, 0, w * sign };
-    const a = start + (end - start) * @as(@Vector(4, f32), @splat(straighten));
-    const unit = a / @as(@Vector(4, f32), @splat(@sqrt(@reduce(.Add, a * a))));
-    q.qx = unit[0];
-    q.qy = unit[1];
-    q.qz = unit[2];
-    q.qw = unit[3];
-    var cup = d.rigid(q);
-    cup.p = mix(b.pos(), final, slide);
-    const radial = shapes.cupRadius * @sqrt(cup.y[0] * cup.y[0] + cup.y[2] * cup.y[2]);
-    const bottom = shapes.cupBase * @abs(cup.y[1]) + radial;
-    cup.p[1] = @max(cup.p[1], bottom * ease((g.time - 0.33) / 0.09));
-    return cup;
-}
-
-fn collect(g: *const r.Game) void {
-    const i = g.localPlayer();
-    const t = g.time;
-    const b = g.bodies[r.cupIndex(i)];
-    const heading = journey.inward(i);
-    const carry = carrying(g, 1);
-    var mug: T = undefined;
-    var away = -heading * s(1.54);
-    // A dropped cup is below the lip of the table. Reach over the outside
-    // edge and lift straight up before bringing it into the player's view.
-    if (!b.alive) {
-        const low = (T{ .p = journey.droppedCup(i, t) }).yaw(r.cupAngle(g.table, i));
-        mug = moveMug(low, carry, ease((t - 1.63) / 0.45), 0.12);
-        away = -heading * s(0.80) + d.Y * s(1.55) + d.cross(heading, d.Y) * s(0.38);
-    } else {
-        const at = recover(g, b);
-        mug = if (t < 1.32) at else moveMug(at, carry, ease((t - 1.32) / 0.76), 0.172);
-    }
-    m.mug(mug);
-    const wasSeated = g.leftFrom == .walk or g.leftFrom == .wait or g.leftFrom == .arrive;
-    const reach = if (wasSeated) @as(f32, 1) else ease((t - 0.57) / 0.31);
-    brace(g, reach - ease((t - 1.35) / 0.33));
-    if (reach > 0) {
-        var start = rest(g, 1);
-        start.p = mix(near(1.32, -1.54, 1.17), start.p, reach) + d.Y * s(0.15 * @sin(reach * d.pi));
-        const unhand = if (g.leftFrom == .walk) (g.leftAt + t - r.placeTime) / (r.walkSeconds - r.placeTime) else 1;
-        grip(mug, start, elbow(1), away, @min(unhand, (1.32 - t) / 0.44));
-    }
-}
-
-fn returnDrink(g: *const r.Game) void {
-    const partial = g.turningBack();
-    if (partial and g.time <= g.leftAt) return seatDrink(g, g.leftAt - g.time);
-    if (!partial and g.time < 2.08) return collect(g);
-    const size = inverseScale(g);
-    const left = g.returnDuration() - g.time;
-    const k = if (partial) size else 1 + (size - 1) * ease((g.time - 2.08) / 1.93);
-    const mug = moveMug(carrying(g, k), barToBoard(g, counter), ease((1.13 - left) / 0.57), 0.19);
-    m.mug(mug);
-    grip(mug, barToBoard(g, barPalm(1)), near(1.37 * size, -1.21 * size, 0.58 * size), d.zero, 1 - left / 0.56);
-    barHand(-1, left, barToBoard(g, barPalm(-1)));
 }
 
 fn takeAim(g: *const r.Game) void {
@@ -276,7 +173,6 @@ pub fn draw(g: *const r.Game) void {
         .wait, .arrive, .setting => for (r.sides) |side| hand(rest(g, side), elbow(side), side, .{}),
         .aim, .rolling => takeAim(g),
 
-        .settle, .finish => {},
-        .returning => returnDrink(g),
+        .settle, .finish, .returning => {},
     }
 }

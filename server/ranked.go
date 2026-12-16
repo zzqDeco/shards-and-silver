@@ -24,7 +24,7 @@ type league struct {
 }
 
 func newLeague(ctx context.Context, a accounts, book *standings, worker string) *league {
-	return &league{ctx: ctx, accounts: a, book: book, worker: worker, tick: 50 * time.Millisecond, grace: time.Minute}
+	return &league{ctx: ctx, accounts: a, book: book, worker: worker, tick: 50 * time.Millisecond, grace: 120 * time.Second}
 }
 
 type contest struct {
@@ -39,6 +39,22 @@ type contest struct {
 	frame        []byte
 	finished     time.Time
 	receipt      receipt
+}
+
+// Called only after authenticating the player. A stale socket can still
+// occupy the seat until its close arrives, so the client retries resume.
+func (l *league) seatFor(id string) *activeSeat {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	t := l.active
+	if t == nil || t.id == 0 || !t.finished.IsZero() || t.expired(l.grace) {
+		return nil
+	}
+	i := slices.Index(t.ids[:], id)
+	if i < 0 {
+		return nil
+	}
+	return &activeSeat{t.id, t.layout, i + 1}
 }
 
 func (l *league) queue(p *player, layout byte) bool {
@@ -231,7 +247,16 @@ func (t *contest) sendFrame(i int) {
 	if !t.finished.IsZero() {
 		msg := le.AppendUint32([]byte{'T'}, t.receipt.Before[i].LP)
 		msg = le.AppendUint32(msg, t.receipt.After[i].LP)
-		p.control(le.AppendUint32(msg, t.receipt.After[i].Played), frame)
+		msg = le.AppendUint32(msg, t.receipt.After[i].Played)
+		if p.detailed {
+			msg = append(msg, t.receipt.Forfeits)
+			msg = le.AppendUint32(msg, uint32(t.receipt.Awards[i]))
+		} else if t.receipt.Forfeits != 0 {
+			// Old clients would name the highest-scoring forfeiter as winner.
+			p.control([]byte{'D'})
+			return
+		}
+		p.control(msg, frame)
 		return
 	}
 	p.out <- frame
@@ -308,27 +333,49 @@ func (l *league) run(t *contest) {
 			}
 			continue
 		}
+		var lost byte
 		if t.expired(l.grace) {
-			l.mu.Unlock()
-			return
-		}
-		if !t.missingSince.IsZero() || slices.Contains(t.ready[:], false) {
+			for i, p := range t.peers {
+				if p == nil {
+					lost |= 1 << i
+				}
+			}
+			if lost == (1<<seats)-1 {
+				l.mu.Unlock()
+				return
+			}
+		} else if !t.missingSince.IsZero() || slices.Contains(t.ready[:], false) {
 			l.mu.Unlock()
 			continue
 		}
 		var move [moveBytes]byte
-		if t.frame != nil {
+		var frame []byte
+		if lost != 0 {
+			// The last completed rounds are already in the referee scores.
+			// Never advance a shot after disconnection.
+			frame = slices.Clone(t.frame)
+		} else if t.frame != nil {
 			i := le.Uint32(t.frame[12:])
 			move = t.pending[i]
 			t.pending[i] = [moveBytes]byte{}
 		}
 		l.mu.Unlock()
-		if _, err = input.Write(move[:]); err != nil {
-			return
+		if frame == nil {
+			// Also provides a valid zero-score board if a player never
+			// completed the entrance and no simulation tick has run.
+			if _, err = input.Write(move[:]); err != nil {
+				return
+			}
+			frame = make([]byte, snapshotBytes)
+			if _, err = io.ReadFull(output, frame); err != nil {
+				return
+			}
 		}
-		frame := make([]byte, snapshotBytes)
-		if _, err = io.ReadFull(output, frame); err != nil {
-			return
+		if lost != 0 {
+			le.PutUint32(frame[28:], 7)
+			clear(frame[40:64])                 // gesture
+			clear(frame[116:132])               // phase time, impact and drop
+			clear(frame[snapshotBytes-8*36-4:]) // contact count and events
 		}
 		var final receipt
 		if le.Uint32(frame[28:]) == 7 {
@@ -336,7 +383,7 @@ func (l *league) run(t *contest) {
 			for i := range r.Scores {
 				r.Scores[i] = le.Uint32(frame[64+4*i:])
 			}
-			final, err = l.book.record(id, r)
+			final, err = l.book.settle(id, r, lost)
 			if err != nil {
 				return
 			}

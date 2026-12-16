@@ -30,7 +30,9 @@ scripts/build.sh
 scripts/ios.sh unsigned
 ```
 
-The Mac bundle and iOS app store the endpoint in `ShardsOnlineURL`. When launching an executable directly, the environment takes precedence. Without a configured endpoint, both entries offer local practice. If a queue connection fails or the room is busy, the game displays practice-only status. Leave and choose Casual again to retry. Ranked, daily gifts and tokens have no backend. Table II still uses LAN discovery and codes.
+The Mac bundle and iOS app store the endpoint in `ShardsOnlineURL`. When launching an executable directly, the environment takes precedence. Route `/shards/v1/account/` and `/shards/v1/ranked` to the [private account and ranked service](RANKED.md). A casual relay alone cannot sign a player in.
+
+All players sign in at the door. Once inside, Table II uses LAN discovery and codes. If the queue is busy or unreachable, practice remains available. Leave and choose Casual again to retry.
 
 ## Operations
 

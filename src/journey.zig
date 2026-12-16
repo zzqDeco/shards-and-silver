@@ -60,10 +60,13 @@ fn stool(clock: f32) View {
     return atBar(r.barSeat.p + v(0, 4.48, 0) + breath, r.bar.at(v(-2.45, 1.20, -1.24)), 1.58);
 }
 
+fn standing(a: @import("inn.zig").State) View {
+    const head = a.pos + v(0.028 * @cos(a.gait) * a.stride, 0.044 * @sin(2 * a.gait) * a.stride, 0);
+    return View{ .eye = head, .yaw = a.yaw, .pitch = a.pitch, .bar = 1, .zoom = 1.28 };
+}
 fn roam(g: *const r.Game) View {
     const a = g.inn;
-    const head = a.pos + v(0.028 * @cos(a.gait) * a.stride, 0.044 * @sin(2 * a.gait) * a.stride, 0);
-    const walk = View{ .eye = head, .yaw = a.yaw, .pitch = a.pitch, .bar = 1, .zoom = 1.28 };
+    const walk = standing(a);
     if (a.seat) |seat| {
         const seated = View{ .eye = seat.pos + v(0, 3.96, 0), .yaw = seat.yaw, .pitch = 0.46, .zoom = 1.35, .bar = 1 };
         return walk.blend(seated, ease(a.sit));
@@ -83,12 +86,15 @@ fn opening(g: *const r.Game) View {
     const latch = v(10.56, 0.94, 17.86);
     const focus = d.mix(d.mix(layout.door.move(0, 0.39, 0).p, latch, approach), r.bar.at(v(-0.27, 0.34, -0.24)), span(p, 1.48, 3.12));
     const bounce = 0.029 * @sin(p * d.tau / 0.46) * (@sin(approach * d.pi) + @sin(through * d.pi));
-    const view = atBar(head + d.Y * s(bounce), focus, 1.58 - 0.23 * through);
+    var view = atBar(head + d.Y * s(bounce), focus, 1.58 - 0.23 * through);
+    // Keep the knocker on the open side of the account screen, then
+    // centre on the latch as the player steps forward.
+    view.eye[2] += 1.28 * (1 - approach);
+    view.zoom -= 0.15 * (1 - approach);
+    view.yaw += 0.42 * (1 - approach);
     return view.blend(roam(g), turn);
 }
 
-const aisleStart = View{ .eye = v(9.74, 2.62, 8.92), .yaw = 1.09, .pitch = 0.22, .zoom = 1.64, .bar = 1 };
-// Each client occupies this same south-side chair. Only the board is rotated.
 fn board(g: *const r.Game, hall: View) View {
     var a = hall;
     a.eye = r.boardPoint(g, hall.eye);
@@ -98,39 +104,15 @@ fn board(g: *const r.Game, hall: View) View {
 
 fn tray(g: *const r.Game) View {
     const i = g.localPlayer();
-    const eye = if (g.inn.mode == .online) r.seats[i] + v(0, 5.36, 0) else r.boardPoint(g, layout.tableEdge.move(0, 2.13 - layout.tableEdge.p[1], 1.36).p);
+    const eye = r.seats[i] + v(0, 5.36, 0);
     const center = (r.spawn(g.table, i) + r.cupAnchor(g.table, i).p) * s(0.5);
     return View.toward(eye, center + inward(i) * s(1.39), 1.52);
 }
 
-// Pivot out of the stool, walk behind the near edge, then enter the
-// pulled-out chair from its right. The return follows the same aisle.
-const beside = 2.26;
-fn returnPath(g: *const r.Game, p: f32) View {
-    const step = span(p, 0, beside);
-    const aisle = span(p, 0, 0.97);
-    const z = if (g.inn.mode == .online) lerp(aisleStart.eye[2], 14.43, step) else aisleStart.eye[2] + 0.86 * aisle - 0.37 * span(p, 1.54, beside);
-    const walk = span(p, 0, 0.31) * (1 - span(p, beside - 0.30, beside));
-    const head = lerp(2.62, 2.94, aisle) + 0.031 * @sin((p - 0.28) * d.tau / 0.46) * walk;
-    const home = aisleStart.yaw + 0.65 * span(p, 0, 1.31);
-    return board(g, .{
-        .eye = v(lerp(aisleStart.eye[0], if (g.inn.mode == .online) 5.58 else 0.02, step), head, z),
-        .yaw = home,
-        .pitch = 0.22 - 0.049 * aisle + 0.209 * span(p, 1.48, beside),
-        .zoom = lerp(aisleStart.zoom, 1.46, step),
-        .bar = 1 - step,
-    });
-}
-
 fn walkIn(g: *const r.Game, t: f32) View {
-    const sit = span(t, 1.04, r.walkSeconds);
-    const to = tray(g);
-    const aisle = to.eye + d.cross(inward(g.localPlayer()), d.Y) * s(2.13) + d.Y * s(1.35);
-    const near = View.toward(aisle, d.zero, 1.4);
-    const from = board(g, roam(g));
-    var view = from.blend(near, span(t, 0, 1.27)).blend(to, sit);
-    view.eye[1] += 0.18 * @sin(sit * d.pi);
-    view.pitch += 0.154 * @sin(sit * d.pi);
+    const reach = span(t, 0, r.placeTime);
+    var view = board(g, roam(g)).blend(tray(g), reach);
+    view.pitch += 0.08 * @sin(reach * d.pi);
     return view;
 }
 
@@ -156,10 +138,11 @@ pub fn guests(g: *const r.Game, time: f32) View {
 // Stay on the chair side. Follow the server's tray before settling behind the crest.
 pub fn setting(g: *const r.Game, initial: View) View {
     const home = tray(g);
-    const eye = home.eye + d.Y * s(1.32) - inward(g.localPlayer()) * s(0.75);
-    const look = d.mix(@import("staging.zig").serviceMark(g), d.zero, span(g.time, 0.55, 1.48));
-    const close = span(g.time, 0.04, 0.64) * (1 - span(g.time, 0.76, 1.56));
-    return initial.blend(View.toward(eye, look, 1.24 + 0.71 * close), span(g.time, 0, 0.60));
+    const look = d.mix(@import("staging.zig").serviceMark(g), d.zero, span(g.time, 0.84, 1.72));
+    const close = span(g.time, 0.04, 0.62) * (1 - span(g.time, 0.83, 1.72));
+    const forward = inward(g.localPlayer());
+    const eye = home.eye + d.Y * s(1.32 - 0.83 * close) - forward * s(0.75) - d.cross(forward, d.Y) * s(1.24 * close);
+    return initial.blend(View.toward(eye, look, 1.24 + 1.07 * close), span(g.time, 0, 0.60));
 }
 
 pub fn enter(g: *const r.Game) View {
@@ -174,40 +157,9 @@ pub fn enter(g: *const r.Game) View {
     };
 }
 
-// Lift a fallen mug beside the right leg of the chair, clear of the seat.
-// The wrist and the first-person view share its trajectory.
-pub fn droppedCup(i: usize, time: f32) V {
-    const f = inward(i);
-    const height = 0.485 + 2.695 * span(time, 1.32, 1.69);
-    return r.seats[i] + f * s(0.18) + d.cross(f, d.Y) * s(1.87) + d.Y * s(height);
-}
-
-fn retrieve(g: *const r.Game) View {
-    const i = g.localPlayer();
-    const seat = tray(g);
-    if (g.bodies[r.cupIndex(i)].alive) return seat;
-    const f = inward(i);
-    const crouch = span(g.time, 0.69, 1.08) - span(g.time, 1.45, 1.89);
-    const eye = seat.eye - f * s(0.43) + d.cross(f, d.Y) * s(0.56) - d.Y * s(1.30 * crouch);
-    return View.toward(eye, droppedCup(i, g.time), 1.42);
-}
-
 pub fn leave(g: *const r.Game, from: View) View {
-    const p = g.time;
-    var view: View = undefined;
-    if (g.turningBack()) {
-        // An interrupted walk still has the tankard in hand.
-        view = walkIn(g, @max(0, g.leftAt - p));
-    } else {
-        const age = beside * (1 - d.clamp((p - 2.20) / (r.returnSeconds - 3.33)));
-        const stand = span(p, 1.48, 2.20);
-        const reach = from.blend(retrieve(g), span(p, 0, 0.84));
-        const step = returnPath(g, age);
-        view = reach.blend(step, stand);
-        view.eye[1] += 0.31 * @sin(d.pi * stand);
-        view.yaw = pan(reach.yaw, step.yaw, span(p, 1.74, 2.69));
-        view.pitch += 0.179 * @sin(d.pi * stand);
-    }
-    const duration = g.returnDuration();
-    return view.blend(board(g, stool(g.clock)), span(p, duration - 0.85, duration));
+    const t = span(g.time, 0, r.returnSeconds);
+    const seat = board(g, roam(g));
+    const aisle = board(g, standing(g.inn.standing()));
+    return from.blend(seat, span(t, 0, 0.62)).blend(aisle, span(t, 0.31, 1));
 }

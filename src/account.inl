@@ -7,80 +7,6 @@
 #import <AppKit/AppKit.h>
 #endif
 
-static bool accountBusy, profileChanged;
-
-typedef void (^Reply)(NSInteger choice, NSArray<NSString *> *fields);
-static void ask(NSString *title, NSString *note, NSArray<NSString *> *actions,
-                NSArray<NSString *> *labels, Reply reply) {
-#if TARGET_OS_IPHONE
-    UIViewController *owner=nil;
-    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
-        if ([scene isKindOfClass:UIWindowScene.class] &&
-            scene.activationState==UISceneActivationStateForegroundActive) {
-            owner=((UIWindowScene *)scene).keyWindow.rootViewController;
-            if (owner) break;
-        }
-    }
-    if (!owner) { reply(-1,@[]); return; }
-    UIAlertController *box=[UIAlertController alertControllerWithTitle:title message:note
-        preferredStyle:UIAlertControllerStyleAlert];
-    for (NSUInteger i=0;i<labels.count;i++) {
-        [box addTextFieldWithConfigurationHandler:^(UITextField *field) {
-            field.placeholder=labels[i];
-            field.autocapitalizationType=UITextAutocapitalizationTypeNone;
-            field.autocorrectionType=UITextAutocorrectionTypeNo;
-            field.secureTextEntry=i>0;
-        }];
-    }
-    __weak UIAlertController *weakBox=box;
-    for (NSUInteger i=0;i<actions.count;i++) {
-        UIAlertActionStyle style=i+1==actions.count && i>0 ? UIAlertActionStyleCancel : UIAlertActionStyleDefault;
-        [box addAction:[UIAlertAction actionWithTitle:actions[i] style:style handler:^(UIAlertAction *action){
-            NSMutableArray *values=[NSMutableArray array];
-            for (UITextField *field in weakBox.textFields) {
-                [values addObject:field.text ?: @""];
-                field.text=@"";
-            }
-            [owner dismissViewControllerAnimated:YES completion:^{ reply(i,values); }];
-        }]];
-    }
-    [owner presentViewController:box animated:YES completion:nil];
-#else
-    NSAlert *box=[NSAlert new];
-    box.messageText=title;
-    box.informativeText=note;
-    for (NSString *label in actions) [box addButtonWithTitle:label];
-    NSMutableArray<NSTextField *> *fields=[NSMutableArray array];
-    if (labels.count) {
-        NSView *panel=[[NSView alloc] initWithFrame:NSMakeRect(0,0,340,36*labels.count)];
-        for (NSUInteger i=0;i<labels.count;i++){
-            NSTextField *field=i ? [NSSecureTextField new] : [NSTextField new];
-            field.frame=NSMakeRect(0,36*(labels.count-i-1),340,28);
-            field.placeholderString=labels[i];
-            [panel addSubview:field];
-            [fields addObject:field];
-        }
-        box.accessoryView=panel;
-        box.window.initialFirstResponder=fields.firstObject;
-    }
-    NSInteger idx=[box runModal]-NSAlertFirstButtonReturn;
-    NSMutableArray *values=[NSMutableArray array];
-    for (NSTextField *field in fields){
-        [values addObject:field.stringValue];
-        field.stringValue=@"";
-    }
-    reply(idx,values);
-#endif
-}
-
-static void accountDone(){
-    accountBusy=false;
-    profileChanged=true;
-}
-static void accountNotice(bool zh,NSString *title,NSString *note){
-    ask(title,note,@[zh?@"知道了":@"Done"],@[],^(NSInteger, NSArray *){accountDone();});
-}
-
 // All account requests share the game endpoint's origin and rejection of
 // redirects. Never store credentials in defaults, cookies or URL parameters.
 static void accountPost(NSString *op, NSDictionary *body,
@@ -110,68 +36,246 @@ static void accountPost(NSString *op, NSDictionary *body,
     [connection finishTasksAndInvalidate];
 }
 
-static void accountForm(bool zh,NSInteger chosen,NSString *action) {
-    NSString *cancel=zh?@"取消":@"Cancel";
-    NSMutableArray *labels=[NSMutableArray arrayWithObjects:zh?@"游戏账号":@"Username",
-        zh?@"密码（至少 15 个字符）":@"Password (15 characters or more)",nil];
-    if(chosen==2) {
-        labels[1]=zh?@"新密码（至少 15 个字符）":@"New password (15 characters or more)";
-        [labels addObject:zh?@"恢复码":@"Recovery code"];
-    }
-    ask(action,zh?@"账号使用 3 到 32 位英文字母、数字、短横线或下划线。请使用独立的游戏密码。":
-        @"Use 3–32 letters (A–Z), numbers, hyphens or underscores. Use a password unique to this game.",
-        @[action,cancel],labels,^(NSInteger choice,NSArray<NSString *> *v){
-        if(choice!=0){accountDone();return;}
-        NSString *op=@[@"login",@"register",@"recover"][chosen];
-        NSMutableDictionary *body=[@{@"name":v[0],@"password":v[1]} mutableCopy];
-        if(chosen==2)body[@"recovery"]=v[2];
-        accountPost(op,body,^(NSInteger status,NSDictionary *value){
-            NSString *token=value[@"session"];
-            if(status!=200 || ![token isKindOfClass:NSString.class] || token.length!=43){
-                accountNotice(zh,action,status==429 ?
-                    (zh?@"请稍后再试。":@"Please try again in a minute.") :
-                    (zh?@"未能完成。请检查账号信息和网络。":@"Check your account details and network connection."));
-                return;
-            }
-            playerSession=token;
-            NSString *code=value[@"recovery"];
-            if([code isKindOfClass:NSString.class] && code.length) {
-                accountNotice(zh,zh?@"请保存一次性恢复码":@"Save your single-use recovery code",
-                    [NSString stringWithFormat:@"%@\n\n%@",code,zh?@"仅显示一次。恢复账号后旧码失效。":
-                    @"Shown only once. Recovery invalidates any older code."]);
-            } else accountDone();
-        });
-    });
+// Only the text editors are native. The tavern renders the form and its
+// controls. Never pass the password or recovery code through the game HUD.
+#if TARGET_OS_IPHONE
+using Editor = UITextField;
+using Surface = UIView;
+#else
+using Editor = NSTextField;
+using Surface = NSView;
+#endif
+
+// Keep in sync with the two enums in login.zig.
+enum Page { Login, Register, Recover };
+enum Status { Ready, Sending, InvalidName, InvalidPassword, InvalidCode, Denied, SlowDown, Offline, SaveCode, LogoutUnconfirmed };
+
+static __weak Surface *surface;
+static Editor *editors[3];
+static Page page;
+static Status status;
+static NSString *issuedCode;
+static CGFloat left,top,scaleX,scaleY;
+
+extern "C" int account_signed_in() { return playerSession!=nil && !issuedCode; }
+extern "C" int account_status() { return status; }
+
+extern "C" void account_window(void *window) {
+#if TARGET_OS_IPHONE
+    surface=[(__bridge UIWindow *)window rootViewController].view;
+#else
+    surface=[(__bridge NSWindow *)window contentView];
+#endif
 }
 
-extern "C" int account_signed_in(){return playerSession!=nil;}
-extern "C" int account_poll(){
-    if(accountBusy)return 1;
-    if(profileChanged){profileChanged=false;return 2;}
-    return 0;
+// Invert the very same viewport used for clicks, including letterboxing,
+// iPhone aspect ratios and the difference between Retina pixels and points.
+extern "C" void account_bounds(float x0,float y0,float x1,float y1) {
+    const CGSize size=surface.bounds.size;
+    scaleX=size.width/(x1-x0);
+    scaleY=size.height/(y1-y0);
+    left=-x0*scaleX;
+    top=-y0*scaleY;
 }
-extern "C" void account_show(int chinese) {
-    if(accountBusy || !endpoint())return;
-    accountBusy=true;
-    const bool zh=chinese!=0;
-    NSString *cancel=zh?@"取消":@"Cancel";
-    if(playerSession){
-        ask(zh?@"退出账号":@"Sign out",zh?@"再次排位需要重新登录。":@"Sign in again before your next ranked match.",
-            @[zh?@"退出":@"Sign out",cancel],@[],^(NSInteger choice,NSArray *){
-                if(choice!=0){accountDone();return;}
-                accountPost(@"logout",@{},^(NSInteger status,NSDictionary *){
-                    playerSession=nil;
-                    if(status==204)accountDone();
-                    else accountNotice(zh,zh?@"已退出本机账号":@"Signed out locally",
-                        zh?@"服务端未确认退出。":@"The server did not confirm sign-out.");
-                });
-            });
-        return;
+static CGRect editorRect(float x,float y,float w,float h) {
+    CGRect box=CGRectMake(left+(x-w/2)*scaleX,top+(y-h/2)*scaleY,w*scaleX,h*scaleY);
+#if !TARGET_OS_IPHONE
+    if(!surface.isFlipped)box.origin.y=surface.bounds.size.height-CGRectGetMaxY(box);
+#endif
+    return CGRectIntegral(box);
+}
+
+static NSString *value(Editor *e) {
+#if TARGET_OS_IPHONE
+    return e.text ?: @"";
+#else
+    return e.stringValue ?: @"";
+#endif
+}
+static void setValue(Editor *e,NSString *v) {
+#if TARGET_OS_IPHONE
+    e.text=v;
+#else
+    e.stringValue=v;
+#endif
+}
+extern "C" int account_focus() {
+    for(int i=0;i<3;i++) {
+#if TARGET_OS_IPHONE
+        if(editors[i].isFirstResponder)return i;
+#else
+        if(editors[i].currentEditor)return i;
+#endif
     }
-    NSArray *choices=zh?@[@"登录",@"注册",@"恢复账号",cancel]:@[@"Sign in",@"Register",@"Recover account",cancel];
-    ask(zh?@"游戏账号":@"Shards & Silver",zh?@"登录后可领取每日福利、参加排位。":@"Sign in for daily gifts and ranked matches.",
-        choices,@[],^(NSInteger idx,NSArray *){
-            if(idx<0||idx>2){accountDone();return;}
-            accountForm(zh,idx,choices[idx]);
-        });
+    return -1;
+}
+extern "C" void account_select(int i) {
+#if TARGET_OS_IPHONE
+    if(i<0)[surface endEditing:YES];
+    else {
+        editors[i].hidden=NO;
+        [editors[i] becomeFirstResponder];
+    }
+#else
+    [surface.window makeFirstResponder:i<0 ? surface : (NSResponder *)editors[i]];
+#endif
+}
+static void removeEditors() {
+    account_select(-1);
+    for(Editor *__strong &e : editors) {
+        setValue(e,@"");
+        [e removeFromSuperview];
+        e=nil;
+    }
+}
+extern "C" void account_page(int mode) {
+    if(status==Sending || issuedCode)return;
+    account_select(-1);
+    setValue(editors[1],@"");
+    setValue(editors[2],@"");
+    page=Page(mode);
+    status=Ready;
+}
+static void submitCredentials(NSString *name,NSString *password,NSString *code) {
+    if(status==Sending || playerSession)return;
+    if(!endpoint()){status=Offline;return;}
+    name=[name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    NSCharacterSet *allowed=[NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"];
+    if(name.length<3 || name.length>32 || [name rangeOfCharacterFromSet:allowed.invertedSet].location!=NSNotFound){
+        status=InvalidName; return;
+    }
+    // Match the server's Unicode scalar count, including non-BMP characters.
+    NSUInteger count=[password lengthOfBytesUsingEncoding:NSUTF32LittleEndianStringEncoding]/4;
+    if(count<15 || count>128 || ![password stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length){
+        status=InvalidPassword; return;
+    }
+    NSMutableDictionary *body=[@{@"name":name,@"password":password} mutableCopy];
+    if(page==Recover){
+        code=[code stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if(code.length!=32){status=InvalidCode;return;}
+        body[@"recovery"]=code;
+    }
+    status=Sending;
+    NSString *op=@[@"login",@"register",@"recover"][page];
+    accountPost(op,body,^(NSInteger http,NSDictionary *result) {
+        NSString *token=result[@"session"], *code=result[@"recovery"];
+        if(http!=200 || ![token isKindOfClass:NSString.class] || token.length!=43 ||
+           (page!=Login && (![code isKindOfClass:NSString.class] || code.length!=32))){
+            status=http==429 ? SlowDown : (http==400 || http==401 ? Denied : Offline);
+            return;
+        }
+        removeEditors();
+        playerSession=token;
+        resumeMatch=0;
+        NSDictionary *active=result[@"active"];
+        if ([active isKindOfClass:NSDictionary.class] &&
+            [active[@"match"] isKindOfClass:NSNumber.class] &&
+            [active[@"layout"] isKindOfClass:NSNumber.class] &&
+            [active[@"role"] isKindOfClass:NSNumber.class]) {
+            resumeLayout=[active[@"layout"] unsignedIntValue];
+            resumeRole=[active[@"role"] unsignedIntValue];
+            resumeMatch=[active[@"match"] unsignedLongLongValue];
+        }
+        if(page!=Login)issuedCode=code;
+        status=issuedCode ? SaveCode : Ready;
+        page=Login;
+    });
+}
+extern "C" void account_submit() {
+    account_select(-1);
+    submitCredentials(value(editors[0]),value(editors[1]),value(editors[2]));
+}
+extern "C" void account_acknowledge() {
+    removeEditors();
+    issuedCode=nil;
+    status=Ready;
+}
+extern "C" void account_logout() {
+    resumeMatch=0;
+    if(!playerSession || status==Sending)return;
+    status=Sending;
+    accountPost(@"logout",@{},^(NSInteger http,NSDictionary *) {
+        status=http==204 ? Ready : LogoutUnconfirmed;
+    });
+    playerSession=nil;
+}
+
+@interface SSFieldActions : NSObject
+@end
+@implementation SSFieldActions
+- (void)advance:(Editor *)sender {
+    int last=page==Recover ? 2 : 1;
+    if(sender==editors[last])account_submit();
+    else account_select(sender==editors[0] ? 1 : 2);
+}
+@end
+
+static Editor *makeEditor(int i) {
+    static SSFieldActions *actions=[SSFieldActions new];
+#if TARGET_OS_IPHONE
+    Editor *field=[UITextField new];
+    field.secureTextEntry=i>0 && !issuedCode;
+    field.autocapitalizationType=UITextAutocapitalizationTypeNone;
+    field.autocorrectionType=UITextAutocorrectionTypeNo;
+    field.spellCheckingType=UITextSpellCheckingTypeNo;
+    field.smartDashesType=UITextSmartDashesTypeNo;
+    field.smartQuotesType=UITextSmartQuotesTypeNo;
+    field.keyboardAppearance=UIKeyboardAppearanceDark;
+    if(i!=1)field.keyboardType=UIKeyboardTypeASCIICapable;
+    field.textColor=[UIColor colorWithRed:1 green:0.94 blue:0.81 alpha:1];
+    field.tintColor=UIColor.orangeColor;
+    [field addTarget:actions action:@selector(advance:) forControlEvents:UIControlEventEditingDidEndOnExit];
+#else
+    Editor *field=(i && !issuedCode) ? [NSSecureTextField new] : [NSTextField new];
+    field.bezeled=NO;
+    field.drawsBackground=NO;
+    field.focusRingType=NSFocusRingTypeNone;
+    [field.cell setScrollable:YES];
+    field.textColor=[NSColor colorWithSRGBRed:1 green:0.94 blue:0.81 alpha:1];
+    field.target=actions;
+    field.action=@selector(advance:);
+#endif
+    [surface addSubview:field];
+    return field;
+}
+
+// Called once per visible form row. The two lines of the recovery code
+// remain in native views, outside the Vulkan capture buffer.
+extern "C" void account_field(int i,float x,float y,float w,float h,int visible,int chinese) {
+    if(!visible){editors[i].hidden=YES;return;}
+    if(!editors[i])editors[i]=makeEditor(i);
+    Editor *field=editors[i];
+    field.hidden=NO;
+    bool receipt=issuedCode!=nil;
+    const CGFloat size=(receipt ? 31 : 26)*scaleY;
+    CGRect frame=editorRect(x,y,w,h);
+    NSString *label=i==0 ? (chinese?@"游戏账号":@"Username") :
+        i==1 ? (chinese?@"密码":@"Password") : (chinese?@"恢复码":@"Recovery code");
+    if(receipt) {
+        NSString *line=[issuedCode substringWithRange:NSMakeRange(i*16,16)];
+        if(![value(field) isEqual:line])setValue(field,line);
+        label=@"";
+    }
+#if TARGET_OS_IPHONE
+    field.textAlignment=receipt?NSTextAlignmentCenter:NSTextAlignmentLeft;
+    field.enabled=!receipt && status!=Sending;
+    const auto key=i==(page==Recover ? 2 : 1) ? UIReturnKeyGo : UIReturnKeyNext;
+    if(field.returnKeyType!=key)field.returnKeyType=key;
+    field.accessibilityLabel=label;
+    field.font=receipt?[UIFont monospacedSystemFontOfSize:size weight:UIFontWeightMedium]:[UIFont systemFontOfSize:size];
+#else
+    field.alignment=receipt?NSTextAlignmentCenter:NSTextAlignmentLeft;
+    field.editable=!receipt && status!=Sending;
+    field.selectable=!receipt;
+    field.accessibilityLabel=label;
+    field.font=receipt?[NSFont monospacedSystemFontOfSize:size weight:NSFontWeightMedium]:[NSFont systemFontOfSize:size];
+    CGFloat height=field.intrinsicContentSize.height;
+    frame.origin.y+=round((frame.size.height-height)/2);
+    frame.size.height=height;
+    if(!receipt){
+        Editor *next=editors[i==(page==Recover ? 2 : 1) ? 0 : i+1];
+        if(field.nextKeyView!=next)field.nextKeyView=next;
+    }
+#endif
+    if(!CGRectEqualToRect(field.frame,frame))field.frame=frame;
 }

@@ -24,11 +24,10 @@ pub const stepsPerSecond = 120;
 pub const openSeconds = 5.0;
 pub const walkSeconds = 1.94;
 pub const placeTime = walkSeconds - 0.32;
-pub const returnSeconds = 5.55;
+pub const returnSeconds = 1.08;
 pub const arriveSeconds = 2.38;
 pub const setSeconds = 2.54;
 pub const propTime = 1.25;
-pub const sceneScale = room.scale;
 pub fn arriveTime(g: *const Game, seat: usize) f32 {
     return 1.67 + 0.32 * fl(arrivalIndex(g, seat));
 }
@@ -77,17 +76,17 @@ fn around(p: V) [maxPlayers]V {
     for (&a, 0..) |*q, i| q.* = rotate(p, i);
     return a;
 }
-pub const seats = around(v(0, room.floor, halfW + 1.32));
-// Physics, input rays and HUD stay in table space. Rotate the room around the local chair.
-fn seatYaw(g: *const Game) f32 {
-    return -bearings[g.localPlayer()];
-}
+const innScene = @import("inn.zig");
+pub const seats = around(v(0, room.floor, innScene.stoolOffset / innScene.tableScale));
+// Preserve the selected physical chair when a queue assigns a logical seat.
+// Physics and input rays stay in the same unscaled board space.
 pub fn stageYaw(g: *const Game) f32 {
-    return seatYaw(g) + if (g.inn.mode == .online) @import("inn.zig").onlineYaw else 0;
+    const yaw = if (g.inn.seat) |seat| seat.yaw else 0;
+    return -yaw - bearings[g.localPlayer()];
 }
 pub fn stage(g: *const Game) d.T {
-    if (g.inn.mode == .online) return @import("inn.zig").onlineTable.yaw(seatYaw(g));
-    return room.tableEdge.move(0, 0, -halfL * sceneScale).yaw(stageYaw(g)).scale(sceneScale);
+    const desk = innScene.desks[@intFromBool(g.inn.mode == .lan)];
+    return (d.T{ .p = desk.stage.p }).yaw(stageYaw(g)).scale(innScene.tableScale);
 }
 pub fn boardPoint(g: *const Game, p: V) V {
     const t = stage(g);
@@ -260,12 +259,6 @@ pub const Game = struct {
     pub fn localPlayer(g: *const Game) usize {
         return if (g.training) g.practiceSeat else if (g.role == 0) 0 else g.role - 1;
     }
-    pub fn turningBack(g: *const Game) bool {
-        return g.leftFrom == .walk and g.leftAt < placeTime;
-    }
-    pub fn returnDuration(g: *const Game) f32 {
-        return if (g.turningBack()) g.leftAt + 1.13 else returnSeconds;
-    }
     pub fn locale(g: *const Game) i18n.Language {
         return g.language orelse .en;
     }
@@ -274,7 +267,7 @@ pub const Game = struct {
     }
     pub fn enter(g: *Game, state: State) void {
         if (state == .welcome) {
-            g.* = .{ .inn = if (g.phase == .returning) .atBar() else if (g.phase == .opening) .{} else g.inn, .net = g.net, .phase = .welcome, .clock = g.clock, .muted = g.muted, .language = g.language, .nextTable = g.nextTable };
+            g.* = .{ .inn = if (g.phase == .returning) g.inn.standing() else if (g.phase == .opening) .{} else g.inn, .net = g.net, .phase = .welcome, .clock = g.clock, .muted = g.muted, .language = g.language, .nextTable = g.nextTable };
             return;
         }
         if (state == .returning) {
@@ -469,15 +462,23 @@ pub const Game = struct {
         sound(5, 0.75);
         if (tracing()) _ = printf("round %d shots=%d/%d/%d/%d awards=%d,%d,%d,%d totals=%d/%d/%d/%d\n", @as(c_int, @intCast(g.round + 1)), @as(c_int, g.shots[0]), @as(c_int, g.shots[1]), @as(c_int, g.shots[2]), @as(c_int, g.shots[3]), g.awarded[0], g.awarded[1], g.awarded[2], g.awarded[3], @as(c_int, g.scores[0]), @as(c_int, g.scores[1]), @as(c_int, g.scores[2]), @as(c_int, g.scores[3]));
     }
+    pub fn rankedActive(g: *const Game) bool {
+        return g.net.matchID != 0 and g.phase != .finish;
+    }
+    pub fn forfeited(g: *const Game, i: usize) bool {
+        return g.net.receipt[3] & (@as(u32, 1) << @intCast(i)) != 0;
+    }
     pub fn highScore(g: *const Game) u8 {
         var high: u8 = 0;
-        for (g.scores[0..g.players]) |score| high = @max(high, score);
+        for (g.scores[0..g.players], 0..) |score, i| {
+            if (!g.forfeited(i)) high = @max(high, score);
+        }
         return high;
     }
     pub fn winner(g: *const Game) i32 {
         const high = g.highScore();
         var win: i32 = -1;
-        for (g.scores[0..g.players], 0..) |val, i| if (val == high) {
+        for (g.scores[0..g.players], 0..) |val, i| if (!g.forfeited(i) and val == high) {
             if (win >= 0) return -1;
             win = @intCast(i);
         };
@@ -555,10 +556,6 @@ pub fn toolbar(g: *Game, input: d.Input) bool {
 fn crossed(g: *const Game, dt: f32, time: f32) bool {
     return g.time >= time and g.time - dt < time;
 }
-fn footsteps(g: *const Game, dt: f32, start: f32, end: f32) void {
-    const step = (g.time - start) / 0.46;
-    if (step >= 0 and g.time < end and @floor(step) > @floor(step - dt / 0.46)) sound(16, 0.43);
-}
 pub fn update(g: *Game, input: d.Input) void {
     const dt = input.dt;
     const press = input.pressed != 0;
@@ -575,10 +572,8 @@ pub fn update(g: *Game, input: d.Input) void {
 
             if (g.time >= openSeconds) g.enter(.welcome);
         } else {
-            const duration = g.returnDuration();
-            if ((!g.turningBack() and crossed(g, dt, 0.4)) or crossed(g, dt, duration - 0.91)) sound(15, 0.52);
-            footsteps(g, dt, if (g.turningBack()) 0 else 2.20, duration - 1.13);
-            if (g.time >= duration) g.enter(.welcome);
+            if (crossed(g, dt, 0.36)) sound(15, 0.52);
+            if (g.time >= returnSeconds) g.enter(.welcome);
         }
         return;
     }
@@ -605,7 +600,7 @@ pub fn update(g: *Game, input: d.Input) void {
     const menu = g.phase != .choose;
     if (menu and toolbar(g, input)) return;
     const cancelled = inputDriver.cancelRequested(g, input);
-    if (!cancelled and (input.keys & 1 != 0 or (g.phase != .welcome and menu and press and ui.back.hot(input)))) {
+    if (!g.rankedActive() and !cancelled and (input.keys & 1 != 0 or (g.phase != .welcome and g.phase != .finish and menu and press and ui.back.hot(input)))) {
         if (g.phase == .welcome) {
             g.inn.back();
             return;
@@ -629,7 +624,6 @@ pub fn update(g: *Game, input: d.Input) void {
         },
         .choose, .wait => {}, // Only the network layer can assign a seat or start a match.
         .walk => {
-            footsteps(g, dt, 0.39, walkSeconds - 0.94);
             if (crossed(g, dt, walkSeconds - 0.9)) sound(15, 0.54);
             if (crossed(g, dt, placeTime)) {
                 g.putDown(g.localPlayer());

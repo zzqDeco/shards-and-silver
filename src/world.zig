@@ -38,29 +38,16 @@ fn room(g: *const r.Game) void {
     hall.room(g);
     knights.keeper(layout.keeper, g.clock, g.phase != .opening and g.phase != .welcome and g.phase != .returning, if (g.phase == .welcome) g.inn.reply else 0);
     hall.overhead(g.clock);
+    if (g.phase != .opening or d.scene.eye[2] < 19) {
+        for (0..@import("inn.zig").desks.len) |i| @import("table.zig").lobby(i);
+    }
 }
-
-fn bare(g: *const r.Game, stage: d.T) void {
-    const eye = d.scene.eye;
-    const q = eye - stage.p;
-    const start = d.scene.out.count;
-    d.scene.eye = d.v(d.dot(q, stage.x), d.dot(q, stage.y), d.dot(q, stage.z)) * d.s(1 / d.dot(stage.x, stage.x));
-    @import("table.zig").table(g);
-    d.toRoom(start, stage);
-    d.scene.eye = eye;
-}
-
-const onlineTable = @import("inn.zig").onlineTable;
-const lanTable = layout.tableEdge.move(0, 0, -r.halfL * r.sceneScale).scale(r.sceneScale);
 
 pub fn draw(g: *r.Game, dt: f32) void {
     switch (g.phase) {
         .opening, .welcome, .choose => {
             room(g);
             player.draw(g);
-            if (g.phase != .opening or d.scene.eye[2] < 19) {
-                for (0..@import("inn.zig").desks.len) |i| @import("table.zig").lobby(i);
-            }
             return;
         },
         else => {},
@@ -71,11 +58,9 @@ pub fn draw(g: *r.Game, dt: f32) void {
     const stage = r.stage(g);
     const boardCamera = d.enterRoom(stage);
     room(g);
-    bare(g, if (g.inn.mode == .online) lanTable else onlineTable);
     d.exitRoom(stage, boardCamera);
     const start = d.scene.out.count;
     defer d.toRoom(start, stage);
-    @import("table.zig").table(g);
     player.draw(g);
     if (!g.training) knights.actors(g, dt);
     if (g.phase == .setting) knights.server(g);
@@ -88,7 +73,7 @@ pub fn draw(g: *r.Game, dt: f32) void {
         if (!b.alive) continue;
         if (b.kind == .cup) {
             const id = b.local;
-            if (!g.seated(id) or (returning and id == g.localPlayer())) continue;
+            if (!g.seated(id)) continue;
         } else switch (phase) {
             .walk, .wait, .arrive => continue,
             .setting => {

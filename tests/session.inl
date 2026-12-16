@@ -343,7 +343,7 @@ struct Session {
             if(age==at(4.53f))return "04-seat";
             break;
         case Bar:
-            if(age==at(.75f))return back?"23-bar":"05-bar";
+            if(age==at(.75f))return back?"23-floor":"05-bar";
             if(age==at(1.86f))return "05-prompt";
             if(age==at(3.1f))return "05-calendar";
             if(ranked&&age==at(3.86f))return "05-claimed";
@@ -412,10 +412,7 @@ struct Session {
         case Final: if(age==at(.85f))return "19-final";break;
         case Return:
             if(age==at(.5f))return "20-rise";
-            if(age==at(1.65f))return "20-stand";
-            if(age==at(2.6f))return "21-aisle";
-            if(age==at(3.7f))return "21-turn";
-            if(age==at(5.1f))return "22-stool";
+            if(age==at(.91f))return "21-stand";
             break;
         }
         return nullptr;

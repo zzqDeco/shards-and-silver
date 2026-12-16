@@ -7,16 +7,10 @@ const v = d.v;
 
 pub const Mode = enum { floor, sitting, stool, gift, rising, online, lan, entry, menu };
 pub const entrance = v(7.68, 2.75, 13.60);
-// Match staging stays in its existing coordinate system, independent of
-// where the player sat down to choose a game in the lobby.
-pub const onlineYaw = d.pi / 2;
-const onlineScale = 0.435;
-pub const onlineTable = d.tr(1.52, @import("layout.zig").floor * (1 - onlineScale), 11.70).yaw(onlineYaw).scale(onlineScale);
 const layout = @import("layout.zig");
-const barStop = v(8.53, 2.75, 9.15);
-const tableScale = 0.345;
+pub const tableScale = 0.345;
 const tableRadius = layout.halfW * tableScale;
-const stoolOffset = tableRadius + 1.0;
+pub const stoolOffset = tableRadius + 1.0;
 pub const Seat = struct {
     mode: Mode,
     pos: d.V,
@@ -104,8 +98,8 @@ pub const State = struct {
     ranked: bool = false,
     profile: @import("rank.zig").Profile = .{},
 
-    pub fn atBar() State {
-        return .{ .mode = .gift, .sit = 1, .pos = barStop, .yaw = 1.33, .profile = .{ .status = .query } };
+    pub fn standing(self: *const State) State {
+        return .{ .pos = self.pos, .yaw = self.yaw, .pitch = self.pitch };
     }
     pub fn nearby(self: *const State) ?Seat {
         var best: f32 = math.inf(f32);
@@ -211,16 +205,21 @@ pub fn tick(g: *r.Game, in: d.Input) void {
     self.reply = @max(0, self.reply - in.dt);
     const use = in.keys & 18 != 0;
     const atTable = self.mode == .online or self.mode == .lan or self.mode == .entry;
-    if (press and self.mode != .floor and self.mode != .menu and (ui.back.hot(in) or (atTable and ui.closeTable.hot(in)))) {
+    if (press and atTable and ui.closeTable.hot(in)) {
         self.back();
         return;
     }
     switch (self.mode) {
         .menu => {
             if (use or (press and ui.resumeWalk.hot(in))) self.mode = .floor;
-            if (press and ui.quit.hot(in)) d.scene.out.quit = 1;
+            if (press and in.touch == 0 and ui.quit.hot(in)) d.scene.out.quit = 1;
         },
         .floor => {
+            if (press and in.touch != 0 and ui.pause.hot(in)) {
+                self.gesture = .idle;
+                self.mode = .menu;
+                return;
+            }
             if (use or (press and in.touch != 0 and ui.interact.hot(in))) {
                 if (self.nearby()) |seat| return self.interact(seat);
             }
@@ -248,12 +247,7 @@ pub fn tick(g: *r.Game, in: d.Input) void {
             }
         },
         .entry => {
-            if (self.profile.status == .signin) {
-                if (!press or !ui.join.hot(in)) return;
-            } else {
-                if (press and ui.join.hot(in)) self.mode = .online;
-                if (!press or !ui.host.hot(in) or self.profile.loading()) return;
-            }
+            if (!press or !ui.host.hot(in) or self.profile.loading()) return;
             self.mode = .online;
             self.ranked = true;
             g.net = .{ .offer = if (self.profile.canQueue()) self.profile.offer else 0 };

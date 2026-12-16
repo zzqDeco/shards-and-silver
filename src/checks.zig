@@ -98,6 +98,7 @@ fn finishPhase(g: *r.Game, from: r.State, seconds: f32, to: r.State) !void {
 }
 
 fn returnToInn(g: *r.Game) !void {
+    const exit = g.inn.standing();
     const from = d.scene.eye;
     const facing = d.scene.front;
     const phase = g.phase;
@@ -106,8 +107,9 @@ fn returnToInn(g: *r.Game) !void {
     if (g.leftFrom != phase or g.leftAt < age or g.leftAt > age + idle.dt) return error.LostDeparture;
     const jump = from - d.scene.eye;
     if (d.dot(jump, jump) > 1e-6 or d.dot(facing, d.scene.front) < 0.99999) return error.JumpLeavingTable;
-    if (phase == .walk and age < 0.2 and g.returnDuration() > 1.35) return error.IdleAtCounter;
-    try finishPhase(g, .returning, g.returnDuration(), .welcome);
+    try finishPhase(g, .returning, r.returnSeconds, .welcome);
+    if (g.inn.mode != .floor or g.inn.seat != null or g.inn.sit != 0 or
+        @reduce(.Or, exit.pos != g.inn.pos) or exit.yaw != g.inn.yaw or exit.pitch != g.inn.pitch) return error.WrongAisle;
     if (g.role != 0 or g.n != 0 or g.totalShots != 0 or g.joining or g.placed != 0) return error.StaleSeat;
 }
 
@@ -165,6 +167,20 @@ fn testFreeSeats() !void {
         const z = seat.pos[2];
         if (i < 8) {
             try sitAt(&g, i / 4, i % 4, true);
+            // Every queue seat must map back to this exact stool, including
+            // the change from local practice to a server-assigned seat.
+            for (0..r.maxPlayers) |id| {
+                g.role = @intCast(id + 1);
+                const t = r.stage(&g);
+                const gap = (t.at(r.seats[id]) - seat.pos) * d.v(1, 0, 1);
+                if (d.dot(gap, gap) > 1e-6 or @reduce(.Or, t.p != inn.desks[i / 4].stage.p)) return error.TableMoved;
+                const front = d.norm(t.dir(@import("journey.zig").inward(id)));
+                if (d.dot(front, d.v(@sin(seat.yaw), 0, -@cos(seat.yaw))) < 0.99999) return error.SeatRotated;
+                for ([_]d.V{ t.x, t.y, t.z }) |axis| {
+                    if (@abs(d.dot(axis, axis) - inn.tableScale * inn.tableScale) > 1e-5) return error.ScaleChanged;
+                }
+            }
+            g.role = 0;
         } else {
             if (seat.mode == .gift or x > 9) {
                 try approach(&g, 8.7, z);
@@ -266,7 +282,9 @@ fn testFloor() !void {
         const pitch = g.inn.pitch;
         step(&g, look);
         if (@abs(g.inn.yaw - 0.4) > 0.001 or @abs(g.inn.pitch - (pitch - 0.32)) > 0.001) return error.RelativeLook;
-        step(&g, keyboard(1));
+        var pause = if (side >= 2) click(ui.pause) else keyboard(1);
+        pause.touch = @intFromBool(side >= 2);
+        step(&g, pause);
         step(&g, look);
         if (g.inn.mode != .menu or @abs(g.inn.yaw - 0.4) > 0.001) return error.FloorMenu;
         step(&g, click(ui.resumeWalk));
@@ -305,7 +323,6 @@ fn testMenu() !void {
     step(&g, keyboard(16));
     rest(&g, 41);
     if (g.inn.mode != .gift or !g.inn.profile.loading()) return error.NoDaily;
-    const stool = d.scene.eye;
     step(&g, click(ui.stand));
     rest(&g, 45);
     if (g.inn.mode != .floor) return error.NoStand;
@@ -332,9 +349,7 @@ fn testMenu() !void {
     g.reset(0);
     rest(&g, 8);
     try returnToInn(&g);
-    const offset = d.scene.eye - stool;
-    if (d.dot(offset, offset) > 0.01) return error.DidNotReturnToBar;
-    _ = printf("PASS walk, look, sit, check-in, stand, LAN join, layout, turn back immediately and mid-walk\n");
+    _ = printf("PASS walk, look, sit, check-in, stand, LAN join, layout, return to the same aisle\n");
 }
 
 fn landing(g: *r.Game, i: usize, seconds: f32) !void {
@@ -360,11 +375,13 @@ fn landing(g: *r.Game, i: usize, seconds: f32) !void {
 
 fn start(g: *r.Game, role: u8, table: usize, players: usize) !void {
     if (g.phase == .opening) try finishPhase(g, .opening, r.openSeconds, .welcome);
-    if (g.inn.mode == .gift) {
-        step(g, click(ui.stand));
-        rest(g, 45);
-    }
-    try sitAt(g, 1, 0, false);
+    if (g.inn.nearby()) |near| {
+        // After a match the same stool is still within reach.
+        if (@reduce(.Or, near.pos != inn.desks[1].chairs()[0].pos)) return error.WrongReturnSeat;
+        step(g, keyboard(16));
+        rest(g, 41);
+        if (g.inn.mode != .lan) return error.Reseat;
+    } else try sitAt(g, 1, 0, false);
     step(g, click(if (role == 1) ui.host else ui.join));
     rest(g, 60);
     if (g.phase != .choose or g.joining != (role != 1)) return error.RoomNotRequested;
@@ -1296,7 +1313,7 @@ fn testRanked() !void {
     step(&g, click(ui.host));
     if (g.phase != .welcome) return error.NotReady;
     g.inn.profile = .{ .status = .ready, .offer = 19, .eligible = true };
-    step(&g, click(ui.join));
+    step(&g, click(ui.closeTable));
     step(&g, click(ui.host));
     if (g.inn.ranked or g.net.offer != 0 or g.phase != .walk) return error.CasualOffer;
     g = .{ .phase = .welcome, .inn = .{ .mode = .entry, .profile = .{ .status = .ready, .offer = 19, .eligible = true } } };
@@ -1316,8 +1333,56 @@ fn testRanked() !void {
     step(&g, click(ui.checkIn));
     if (g.inn.profile.status != .ready or !g.inn.profile.claimed or g.inn.profile.canClaim()) return error.DuplicateGrant;
     step(&g, click(ui.back));
-    if (g.inn.mode != .rising) return error.CheckInBack;
-    _ = printf("PASS check-in waits for confirmation, blocks repeat claim, Back stands up\n");
+    if (g.inn.mode != .gift) return error.HiddenBackTarget;
+    step(&g, click(ui.stand));
+    if (g.inn.mode != .rising) return error.CheckInStand;
+    _ = printf("PASS check-in waits for confirmation, blocks repeat claim, one visible Stand up action\n");
+}
+
+fn testService() !void {
+    for (0..4) |id| {
+        for ([_]bool{ false, true }) |practice| {
+            var g = r.Game{ .role = @intCast(id + 1), .training = practice, .practiceSeat = id, .net = .{ .mode = .guest }, .phase = .arrive };
+            g.layout();
+            g.enter(.setting);
+            for ([_]f32{ 0, 0.70, r.setSeconds }) |t| {
+                g.time = t;
+                camera.update(&g, d.scene.out, idle.dt);
+                const mark = staging.service(&g, t);
+                const showing = t > 0 and t < r.setSeconds;
+                if (d.visible(mark.tray.p) != showing or d.visible(mark.root.at(d.v(0, 4.8, 0))) != showing) return error.AisleVisibility;
+            }
+            for (0..4) |j| {
+                const i = r.coinIndex(j);
+                const at = staging.land(&g, i) - staging.flight;
+                const lift = staging.trayCoin(staging.service(&g, at).tray, j);
+                const air = staging.pose(&g, i, at + 0.00001) orelse return error.NoCoinLift;
+                const gap = lift.p - air.p;
+                if (d.dot(gap, gap) > 1e-6 or d.dot(d.norm(lift.y), d.norm(air.y)) < 0.999) return error.CoinPop;
+            }
+        }
+    }
+    _ = printf("PASS server enters and exits outside view, four tray pickups, practice and match, all seats\n");
+}
+
+fn testRestoredMatch() !void {
+    for (1..5) |role| {
+        var g = r.Game{};
+        @import("online.zig").restoreSeat(&g, 12, 1, @intCast(role));
+        if (!g.rankedActive() or g.role != role or g.table != 1 or !g.net.paused or !g.net.locked or !inn.clear(g.inn.pos)) return error.RestoredTable;
+        var esc = idle;
+        esc.keys = 1;
+        step(&g, esc);
+        step(&g, click(ui.back));
+        if (g.phase != .aim or g.net.matchID != 12) return error.LeftRanked;
+        g.scores = .{ 6, 1, 1, 4 };
+        g.net.receipt[3] = 1;
+        g.enter(.finish);
+        if (g.rankedActive() or g.winner() != 3 or g.highScore() != 4) return error.ForfeitedWinner;
+        step(&g, click(ui.leave));
+        if (g.phase != .returning) return error.StuckInResults;
+    }
+    _ = printf("PASS rejoin all ranked seats, no active leave, forfeiting leader excluded, leave after results\n");
 }
 
 pub fn run() !void {
@@ -1326,6 +1391,8 @@ pub fn run() !void {
     var f: d.Frame = undefined;
     d.scene.out = &f;
     try testRanked();
+    try testRestoredMatch();
+    try testService();
     try testFloor();
     try testTwoThumbs();
     try testFreeSeats();
