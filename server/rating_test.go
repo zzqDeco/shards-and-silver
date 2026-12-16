@@ -15,7 +15,7 @@ func TestPlacementAndConfidence(t *testing.T) {
 	rookie := r
 	for i := 1; i <= 60; i++ {
 		before := r
-		r = rerate([3]rating{r, r, r}, [3]uint32{9, 6, 3}, 0, now)
+		r = rerate([seats]rating{r, r, r, r}, [seats]uint32{9, 6, 3}, 0, now)
 		if !(r.MMR > before.MMR && r.RD <= before.RD && r.RD >= 50 && int(r.Played) == i) {
 			t.Fatal(i, r)
 		}
@@ -37,7 +37,9 @@ func TestPlacementAndConfidence(t *testing.T) {
 	}
 	stable := r
 	stable.MMR = rookie.MMR
-	shift := func(a, b rating) float64 { return rerate([3]rating{a, b, b}, [3]uint32{8, 7, 3}, 0, now).MMR - a.MMR }
+	shift := func(a, b rating) float64 {
+		return rerate([seats]rating{a, b, b, b}, [seats]uint32{8, 7, 3}, 0, now).MMR - a.MMR
+	}
 	if shift(rookie, stable) <= shift(stable, stable) || shift(stable, rookie) >= shift(stable, stable) {
 		t.Fatal("confidence ignored")
 	}
@@ -46,26 +48,26 @@ func TestPlacementAndConfidence(t *testing.T) {
 func TestStrengthTiesAndLP(t *testing.T) {
 	now := time.Now().UTC()
 	base := rating{publicRank{600, 20}, 1500, 65, now}
-	run := func(self rating, opp float64, scores [3]uint32) rating {
+	run := func(self rating, opp float64, scores [seats]uint32) rating {
 		other := base
 		other.MMR = opp
-		return rerate([3]rating{self, other, other}, scores, 0, now)
+		return rerate([seats]rating{self, other, other, other}, scores, 0, now)
 	}
-	for _, scores := range [][3]uint32{{9, 6, 3}, {6, 9, 3}, {3, 9, 6}, {7, 7, 4}, {5, 5, 8}} {
+	for _, scores := range [][seats]uint32{{9, 6, 3}, {5, 7, 4, 2}, {1, 7, 6, 4}, {7, 7, 4}, {2, 2, 8, 6}} {
 		weak, even, strong := run(base, 1300, scores), run(base, 1500, scores), run(base, 1700, scores)
 		t.Logf("%v vs 1300/1500/1700: MMR %+.2f/%+.2f/%+.2f LP %+d/%+d/%+d", scores, weak.MMR-1500, even.MMR-1500, strong.MMR-1500, int(weak.LP)-600, int(even.LP)-600, int(strong.LP)-600)
 		if weak.MMR >= even.MMR || even.MMR >= strong.MMR || weak.LP >= even.LP || even.LP >= strong.LP {
 			t.Fatal("strength ignored", scores)
 		}
 	}
-	if run(base, 1200, [3]uint32{6, 6, 6}) != base {
+	if run(base, 1200, [seats]uint32{4, 4, 4, 4}) != base {
 		t.Fatal("uncontested draw")
 	}
 	for _, lp := range []uint32{0, 99, 299, 599, 899, 1199, 1499, 1500, 1800} {
 		a := base
 		a.LP = lp
-		up := run(a, 1500, [3]uint32{9, 6, 3})
-		down := run(a, 1500, [3]uint32{3, 9, 6})
+		up := run(a, 1500, [seats]uint32{9, 6, 3})
+		down := run(a, 1500, [seats]uint32{1, 7, 6, 4})
 		if up.LP <= lp || (lp > 0 && down.LP >= lp) || (lp == 0 && down.LP != 0) {
 			t.Fatal(lp, up, down)
 		}
@@ -73,8 +75,8 @@ func TestStrengthTiesAndLP(t *testing.T) {
 			t.Fatal("catch-up", lp)
 		}
 	}
-	tied := run(base, 1500, [3]uint32{7, 7, 4})
-	if tied.LP != 612 || tied != run(base, 1500, [3]uint32{8, 2, 8}) {
+	tied := run(base, 1500, [seats]uint32{7, 7, 4})
+	if tied.LP != 616 || tied != run(base, 1500, [seats]uint32{8, 2, 8}) {
 		t.Fatal("ties or seat bias")
 	}
 }
@@ -83,20 +85,21 @@ func TestSearchWindow(t *testing.T) {
 	now := time.Now()
 	makePlayer := func(skill float64) *player { return &player{queued: now, skill: skill} }
 	a, b, c, d, e := makePlayer(1700), makePlayer(1500), makePlayer(1540), makePlayer(1590), makePlayer(1550)
-	trio := selectTrio([]*player{a, b, c, d, e}, now)
-	if trio != [3]*player{b, c, e} {
-		t.Fatal("incompatible player blocked a closer trio")
+	f := makePlayer(1530)
+	group := selectGroup([]*player{a, b, c, d, e, f}, now)
+	if group != [seats]*player{b, c, e, f} {
+		t.Fatal("incompatible player blocked a closer group")
 	}
-	line := []*player{a, b, c}
-	if selectTrio(line, now.Add(29*time.Second))[0] != nil || selectTrio(line, now.Add(30*time.Second))[0] != a {
+	line := []*player{a, b, c, e}
+	if selectGroup(line, now.Add(29*time.Second))[0] != nil || selectGroup(line, now.Add(30*time.Second))[0] != a {
 		t.Fatal("expansion")
 	}
 	c.queued = now.Add(time.Minute)
-	if selectTrio(line, c.queued)[0] != nil {
+	if selectGroup(line, c.queued)[0] != nil {
 		t.Fatal("a new player should not inherit other players' wait")
 	}
 	a.skill = 1851
-	if selectTrio(line, now.Add(time.Hour))[0] != nil {
+	if selectGroup(line, now.Add(time.Hour))[0] != nil {
 		t.Fatal("gap cap")
 	}
 }
@@ -107,13 +110,13 @@ func TestRecordOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := result{[3]string{"a", "b", "c"}, [3]uint32{8, 7, 3}}
+	r := result{[seats]string{"a", "b", "c", "d"}, [seats]uint32{8, 7, 3}}
 	id, err := s.allocate()
 	if err != nil {
 		t.Fatal(err)
 	}
 	bad := r
-	bad.Scores[2] = 4
+	bad.Scores[3] = 1
 	if _, err = s.record(id, bad); err == nil {
 		t.Fatal("invalid total")
 	}
@@ -144,5 +147,28 @@ func TestRecordOnce(t *testing.T) {
 	r.Scores[2]--
 	if _, err = reloaded.record(id, r); err == nil {
 		t.Fatal("conflict accepted")
+	}
+}
+
+func TestFourSeatPlacementBands(t *testing.T) {
+	now := time.Now().UTC()
+	base := rating{publicRank{600, 20}, 1500, 65, now}
+	before := [seats]rating{base, base, base, base}
+	for _, test := range []struct {
+		scores [seats]uint32
+		delta  int
+	}{
+		{[seats]uint32{6, 7, 3, 2}, 8}, {[seats]uint32{3, 7, 6, 2}, -8},
+		{[seats]uint32{4, 7, 4, 2}, 0}, {[seats]uint32{5, 5, 5, 3}, 8},
+		{[seats]uint32{3, 8, 3, 3}, -8}, {[seats]uint32{4, 4, 4, 5}, -8},
+	} {
+		for i := range seats {
+			scores := test.scores
+			scores[0], scores[i] = scores[i], scores[0]
+			got := rerate(before, scores, i, now)
+			if int(got.LP)-600 != test.delta || got.Played != 21 {
+				t.Fatal("placement", scores, i, got)
+			}
+		}
 	}
 }

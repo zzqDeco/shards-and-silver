@@ -30,11 +30,11 @@ func newLeague(ctx context.Context, a accounts, book *standings, worker string) 
 type contest struct {
 	layout       byte
 	id           uint64
-	ids          [3]string
-	offers       [3]uint64
-	peers        [3]*player
-	ready        [3]bool
-	pending      [3][moveBytes]byte
+	ids          [seats]string
+	offers       [seats]uint64
+	peers        [seats]*player
+	ready        [seats]bool
+	pending      [seats][moveBytes]byte
 	missingSince time.Time
 	frame        []byte
 	finished     time.Time
@@ -67,18 +67,18 @@ func (l *league) match() {
 		return
 	}
 	now := time.Now()
-	var trio [3]*player
+	var group [seats]*player
 	var layout byte
 	for i, line := range l.lines {
-		group := selectTrio(line, now)
-		if group[0] != nil && (trio[0] == nil || group[0].queued.Before(trio[0].queued)) {
-			layout, trio = byte(i), group
+		candidate := selectGroup(line, now)
+		if candidate[0] != nil && (group[0] == nil || candidate[0].queued.Before(group[0].queued)) {
+			layout, group = byte(i), candidate
 		}
 	}
-	if trio[0] != nil {
-		l.lines[layout] = slices.DeleteFunc(l.lines[layout], func(p *player) bool { return slices.Contains(trio[:], p) })
-		t := &contest{layout: layout, peers: trio}
-		for i, q := range trio {
+	if group[0] != nil {
+		l.lines[layout] = slices.DeleteFunc(l.lines[layout], func(p *player) bool { return slices.Contains(group[:], p) })
+		t := &contest{layout: layout, peers: group}
+		for i, q := range group {
 			t.ids[i], t.offers[i], q.seat = q.account, q.offer, i+1
 		}
 		l.active = t
@@ -89,15 +89,17 @@ func (l *league) match() {
 			count := byte(1)
 			for _, other := range line {
 				if p != other && compatible(p, other, now) {
-					count = 2
-					break
+					count++
+					if count == seats-1 {
+						break
+					}
 				}
 			}
 			if len(p.out)+1 < cap(p.out) {
 				p.out <- []byte{'W', count}
 			}
 		}
-		if len(line) >= 3 && l.active == nil && l.retry == nil {
+		if len(line) >= seats && l.active == nil && l.retry == nil {
 			l.retry = time.AfterFunc(time.Second, func() {
 				l.mu.Lock()
 				defer l.mu.Unlock()
@@ -299,7 +301,7 @@ func (l *league) run(t *contest) {
 		}
 		l.mu.Lock()
 		if !t.finished.IsZero() {
-			done := time.Since(t.finished) >= l.grace || t.peers == [3]*player{}
+			done := time.Since(t.finished) >= l.grace || t.peers == [seats]*player{}
 			l.mu.Unlock()
 			if done {
 				return

@@ -37,7 +37,8 @@ void key(SDL_Keycode code){
 
 enum Phase { Bar, Code, Walk, Sit, Aim, Roll, Round, Final, Pay, Wait, Door, Return, Setting };
 struct Session {
-    bool touch=TARGET_OS_IPHONE,replay=true,host=false,second=false,duo=false,film=false;
+    bool touch=TARGET_OS_IPHONE,replay=true,host=false,second=false,film=false;
+    int shortRoom=0;
     bool rematch=false,restarted=false,left=false,back=false,first=true,exitGuest=false;
     int age=0,frames=0,previous=-1,oldShot=-1,aimAge=0,keypad=0;
     int fps=15,practiceAge=0,retryAge=0;
@@ -58,7 +59,8 @@ struct Session {
             else if(arg=="--host")host=true;
             else if(arg=="--film")film=true;
             else if(arg=="--second")second=true;
-            else if(arg=="--duo")duo=true;
+            else if(arg=="--duo")shortRoom=2;
+            else if(arg=="--trio")shortRoom=3;
             else if(arg=="--touch")touch=true;
             else if(arg=="--rematch")rematch=true;
             else if(arg=="--leave")exitGuest=true;
@@ -171,7 +173,7 @@ struct Session {
             dx=0;dy=47;
             if(first&&host){
                 const Camera &c=f.camera;
-                auto project=[&](const float *a){return (second?.04f:.30f)*a[0]-a[2];};
+                auto project=[&](const float *a){return (second?.35f:.30f)*a[0]-a[2];};
                 dx=(x-640)*project(c.front)-360*c.right[3]*project(c.right);
                 dy=(y-360)*project(c.front)+360*c.right[3]*project(c.up);
                 float length=std::hypot(dx,dy);
@@ -250,6 +252,7 @@ struct Session {
         }
         age++;
         if(tour)return visit(f);
+        syntheticTouch=touch || f.state==Bar;
         switch(f.state){
         case Bar:
             if(back){
@@ -257,16 +260,26 @@ struct Session {
                     printf("Journey complete frames=%d restarted=%d\n",frames,restarted);
                     return true;
                 }
-            }else if(age==at(1.f))click(395,632);
+            }else if(age==at(1.f))push(140,530,1);
+            // Walk up the clear east aisle with the virtual stick. The
+            // initial yaw is -0.88. Release, then tap a nearby stool.
+            else if(age==at(1.f)+1)push(202,479,0);
+            else if(age==at(1.67f))push(202,479,2);
+            else if(age==at(1.9f))click(640,360);
             else if(age==at(3.4f))click(ui::chat);
             else if(age==at(4.1f))click(ui::chat);
             else if(ranked&&age==at(4.52f))click(ui::chat);
             else if(age==at(4.8f))click(ui::stand);
-            else if(age==at(5.8f))click(relay?640:885,632);
-            else if(age==at(8.1f)&&(host||relay)&&second)click(ui::layout);
+            else if(age==at(5.6f))push(140,530,1);
+            else if(age==at(5.6f)+1)push(relay?62:202,relay?510:479,0);
+            else if(!relay && age==at(7.24f))push(89,468,0);
+            else if(age==at(relay?5.91f:7.65f))push(89,468,2);
+            else if(age==at(7.75f))click(640,360);
+            else if(age==at(8.63f)&&(host||relay)&&second)click(ui::layout);
             else if(age==at(8.8f)&&!discover)click((host||relay)&&!ranked?ui::host:ui::join);
             else if(ranked&&age==at(9.8f))click(ui::host);
             else if(discover&&age>=at(8.8f)&&f.rooms>0)click(505,324);
+            if(age==at(7.75f))printf("Approach x=%.2f z=%.2f\n",f.eyeX,f.eyeZ);
             if(age==at(9.5f))printf("Floor mode=%d rooms=%d\n",f.inn,f.rooms);
             if(age>at(14))throw std::runtime_error("Table or discovery missing");
             break;
@@ -291,7 +304,7 @@ struct Session {
                 practiceAge++;
             }
             if(loss && practiceAge==3 && age>=at(6.f))click(ui::back);
-            if(host&&duo&&f.duo)click(ui::duo);
+            if(host&&shortRoom&&f.shortRoom==shortRoom)click(ui::duo);
             if(!film)SDL_Delay(20);
             break;
         case Setting:

@@ -19,8 +19,8 @@ const iron = 0x333f56;
 const edge = 0xa2bed3;
 const gold = 0xdba55c;
 const umber = 0x522f2a;
-const plates = [_]u32{ 0x62758d, 0x748399, 0x4c6285 };
-const cloaks = [_]u32{ 0x156767, 0xac3422, 0x4c4291 };
+const plates = [_]u32{ 0x62758d, 0x748399, 0x4c6285, 0x877654 };
+const cloaks = [_]u32{ 0x156767, 0xac3422, 0x4c4291, 0xb16b17 };
 const hipDrop = 0.459;
 
 fn oval(t: T, depth: f32) T {
@@ -464,7 +464,7 @@ pub fn actors(g: *r.Game, dt: f32) void {
             .gaze = turn * 0.823 * d.norm(local)[0],
             .finger = localPoint(base, g.windup.contactPoint),
             .legs = d.ease((age - 0.935) / 0.34),
-            .ledge = if (id == 2) seat[0] - r.halfW else @abs(seat[2]) - r.halfL,
+            .ledge = if (id >= 2) @abs(seat[0]) - r.halfW else @abs(seat[2]) - r.halfL,
         };
         if (g.phase == .arrive) {
             motion.finial = home.at(v(-0.859, 0.815, -0.969 - back));

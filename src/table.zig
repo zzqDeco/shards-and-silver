@@ -46,7 +46,7 @@ pub fn chairBack(g: *const r.Game, id: usize) f32 {
 }
 
 fn chair(t: T, player: usize) void {
-    const color = ([_]u32{ 0x175657, 0x822831, 0x403365 })[player];
+    const color = ([_]u32{ 0x175657, 0x822831, 0x403365, 0x875419 })[player];
     const floor = t.move(0, -2.453, 0);
     d.shadow(floor, 1.18, 0.89, 90);
     for (r.sides) |x| {
@@ -241,8 +241,7 @@ fn marks(t: T) void {
     }
 }
 
-pub fn table(g: *const r.Game) void {
-    const t = T{};
+fn tabletop(t: T) void {
     const w = r.halfW;
     const l = r.halfL;
     const planks = [_]u32{ 0x995837, 0x8b4a2d, 0x844126, 0x91522e, 0x9c5b36, 0x7e4229, 0x924f2c };
@@ -280,5 +279,27 @@ pub fn table(g: *const r.Game) void {
     }
     marquetry(t);
     marks(t);
+}
+
+pub fn lobby(index: usize) void {
+    const desk = @import("inn.zig").desks[index];
+    tabletop(desk.stage);
+    const leather: u32 = if (index == 0) 0x175657 else 0x822831;
+    for (desk.chairs()) |seatMark| {
+        const p = seatMark.pos;
+        @import("hall.zig").stool(d.tr(p[0], p[1], p[2]).yaw(seatMark.yaw).scale(0.86), leather);
+    }
+    const tag = desk.stage.move(r.halfW - 1.14, 0.02, 0).yaw(d.pi / 2);
+    bevel(tag, 1.76, 0.042, 1.10, 0.04, brass, .brass);
+    rect(tag, 0, 0.024, 0, 1.64, 0.014, 0.99, leather, .leather);
+    for (0..index + 1) |i| {
+        const x = (fl(i) - fl(index) * 0.5) * 0.55;
+        rect(tag, x, 0.04, 0, 0.14, 0.02, 0.66, 0xffdf92, .brass);
+        for (r.sides) |end| rect(tag, x, 0.04, 0.33 * end, 0.40, 0.02, 0.09, 0xffdf92, .brass);
+    }
+}
+
+pub fn table(g: *const r.Game) void {
+    tabletop(.{});
     for (0..r.seats.len) |id| chair(seat(id).move(0, 0, -chairBack(g, id)), id);
 }

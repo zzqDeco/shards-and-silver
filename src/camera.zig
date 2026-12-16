@@ -90,7 +90,7 @@ fn seat(g: *const r.Game, player: usize) Rig {
     const heading: f32 = switch (player) {
         0 => 0.16,
         1 => d.pi - 0.28,
-        2 => -d.pi * 0.5 - r.spawn(g.table, 2)[2] * 0.19,
+        2, 3 => -r.bearings[player],
         else => unreachable,
     };
     const moved = (p - r.spawn(g.table, player)) * v(1, 0, 1);
@@ -103,7 +103,7 @@ fn seat(g: *const r.Game, player: usize) Rig {
     const over: f32 = switch (player) {
         0 => 0.53,
         1 => -0.45,
-        2 => r.spawn(g.table, 2)[2] * 0.39,
+        2, 3 => 0,
         else => unreachable,
     };
     return .{
@@ -166,6 +166,7 @@ fn aimed(g: *r.Game, dt: f32) Rig {
             0 => bearing,
             1 => d.pi - bearing,
             2 => -d.pi * 0.5 + (if (g.player == 0) -bearing else bearing),
+            3 => d.pi * 0.5 + (if (g.player == 0) bearing else -bearing),
             else => unreachable,
         };
         a = .{ .pivot = v(p[0], 0.16, p[2]) + g.aim * s(0.74 * looking), .yaw = side, .back = 3.90 - 0.88 * looking, .rise = 3.32 - 0.98 * looking, .ahead = 1.46, .zoom = 1.61 + 0.08 * looking };

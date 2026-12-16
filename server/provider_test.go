@@ -49,7 +49,7 @@ func TestPrivateAuthority(t *testing.T) {
 			v.Period = 7
 			v.Claimed = r.URL.Path == "/claim" && q.Period == v.Period
 		case "/authorize":
-			v.Authorized = q.Match == 11 && q.Layout == 1 && len(q.Players) == 3 && len(q.Offers) == 3
+			v.Authorized = q.Match == 11 && q.Layout == 1 && len(q.Players) == seats && len(q.Offers) == seats
 		default:
 			w.WriteHeader(404)
 			return
@@ -89,8 +89,8 @@ func TestPrivateAuthority(t *testing.T) {
 	if v, err := a.claim(ctx, who, 0, 7); err != nil || !v.claimed {
 		t.Fatal("claim not confirmed")
 	}
-	ids := [3]string{"a", "b", "c"}
-	offers := [3]uint64{23, 43, 159}
+	ids := [seats]string{"a", "b", "c", "d"}
+	offers := [seats]uint64{23, 43, 159, 173}
 	if a.authorize(ctx, 11, 1, ids, offers) != nil || a.authorize(ctx, 10, 1, ids, offers) == nil {
 		t.Fatal("invalid admission decision")
 	}
@@ -109,7 +109,7 @@ func TestSeasonRestart(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		match := result{[3]string{"a", "b", "c"}, [3]uint32{9, 6, 3}}
+		match := result{[seats]string{"a", "b", "c", "d"}, [seats]uint32{9, 6, 3}}
 		if phase == "write" {
 			for range 6 {
 				id, err := book.allocate()
@@ -124,7 +124,7 @@ func TestSeasonRestart(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			match.Players = [3]string{"d", "e", "f"}
+			match.Players = [seats]string{"e", "f", "g", "h"}
 			if _, err = book.record(id, match); err != nil {
 				t.Fatal(err)
 			}
@@ -134,7 +134,7 @@ func TestSeasonRestart(t *testing.T) {
 		if r.Played != 6 || r.LP == 0 || r.MMR <= 1500 || r.RD >= 200 || r != book.Receipts[6].After[0] || book.Next != 7 {
 			t.Fatal("rank not restored", r)
 		}
-		provisional := book.lookup("d")
+		provisional := book.lookup("e")
 		if provisional.Played != 1 || provisional.LP != 0 || provisional.MMR <= 1500 || provisional != book.Receipts[7].After[0] {
 			t.Fatal("placement not restored")
 		}
@@ -174,7 +174,7 @@ func TestStorageFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	book.path = filepath.Join(dir, "missing", "season.json")
-	_, err = book.record(id, result{[3]string{"a", "b", "c"}, [3]uint32{8, 6, 4}})
+	_, err = book.record(id, result{[seats]string{"a", "b", "c", "d"}, [seats]uint32{8, 6, 4}})
 	if err == nil || book.lookup("a").Played != 0 || len(book.Receipts) != 0 || len(book.Ratings) != 0 {
 		t.Fatal("uncommitted result visible")
 	}

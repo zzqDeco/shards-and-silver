@@ -12,9 +12,9 @@ pub const south = 18;
 // scales props, crests and their collision shapes together.
 pub const spread = 1.12;
 pub const halfW = 7.125 * spread;
-pub const halfL = 4.525 * spread;
-pub const scale: f32 = 0.84 / spread;
-pub const tableEdge = tr(-1.72, floor * (1 - scale), 8.55);
+pub const halfL = halfW;
+pub const scale: f32 = 0.66 / spread;
+pub const tableEdge = tr(0.05, floor * (1 - scale), -0.40 + halfL * scale);
 pub const wheel = tr(tableEdge.p[0], 4.343, tableEdge.p[2] - halfL * scale);
 pub const door = tr(10.1, 0, south);
 pub const facade = door.move(0, 0, 0.286);
@@ -27,6 +27,10 @@ pub const rack = bar.move(-2.52, 0.281, -0.265).yaw(-0.14);
 pub const tray = bar.move(1.95, 0.281, -0.338).yaw(0.116).scale(0.925);
 pub const hearth = tr(5.32, floor, north + 0.68);
 pub const firePoint = hearth.move(0, 1.62, 1.58).p;
+pub const suppers = [_]d.T{
+    tr(-6.75, -0.318, -6.85).yaw(0.43),
+    tr(4.36, -0.318, -8.78).yaw(-0.34),
+};
 pub const snug = tr(-8.78, -0.318, 13.98).yaw(-0.845);
 pub const rearGuests = tr(-8.27, floor, -10.901);
 pub const stools = [_]f32{ -18.43, -15.76, -12.83, -10.14, -7.19, -4.58, -1.82 };

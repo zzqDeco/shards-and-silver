@@ -22,7 +22,7 @@ pub const Range = struct {
         const play = &self.board;
         play.net.digits = lobby.net.digits;
         play.net.queue = lobby.net.queue;
-        play.net.canStartDuo = lobby.role == 1 and lobby.net.canStartDuo;
+        play.net.canStartShort = lobby.role == 1 and lobby.net.canStartShort;
         play.net.connected = lobby.net.connected;
     }
 
@@ -39,10 +39,10 @@ pub const Range = struct {
         const play = &self.board;
         const press = in.pressed != 0 and !play.help;
         const exit = !play.help and ((press and ui.back.hot(in)) or (in.keys & 1 != 0 and !controls.cancellable(play, in)));
-        const duo = lobby.role == 1 and press and !play.drag and !play.controls.precision and lobby.net.canStartDuo and ui.duo.hot(in);
+        const startShort = lobby.role == 1 and press and !play.drag and !play.controls.precision and lobby.net.canStartShort and ui.duo.hot(in);
         var neutral = d.Input{ .dt = in.dt, .x = 0, .y = 0, .keys = 0, .down = 0, .pressed = 0, .released = 0, .cancel = 0 };
         if (play.time > 0) lobby.camera.previousView = play.camera.previousView;
-        net.update(lobby, if (exit or duo) in else neutral);
+        net.update(lobby, if (exit or startShort) in else neutral);
         if (lobby.phase != .wait) {
             if (lobby.phase == .arrive and play.time > 0) {
                 var view = play.camera.previousView;
@@ -60,8 +60,8 @@ pub const Range = struct {
         if (press and play.phase != .setting and !play.drag and !play.controls.precision and ui.reset.hot(in)) {
             self.start(lobby);
         } else {
-            if (duo) neutral.cancel = 1;
-            r.update(play, if (duo) neutral else in);
+            if (startShort) neutral.cancel = 1;
+            r.update(play, if (startShort) neutral else in);
         }
         lobby.muted = play.muted;
         self.syncRoom(lobby);

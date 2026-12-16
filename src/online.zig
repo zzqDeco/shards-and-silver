@@ -1,6 +1,6 @@
 const Notice = @import("i18n.zig").Notice;
 const ui = @import("ui.zig");
-// Protocol 10. Each client animates its own walk and setup. Ranked physics runs
+// Protocol 11. Each client animates its own walk and setup. Ranked physics runs
 // on the referee. Casual and LAN physics run on the host. LAN streams and relay connections each own a fixed seat.
 const d = @import("draw.zig");
 const r = @import("rules.zig");
@@ -23,7 +23,7 @@ extern fn net_status(slot: c_int) c_int;
 extern fn net_read(slot: c_int, p: *anyopaque, n: u32) c_int;
 extern fn net_write(slot: c_int, p: *const anyopaque, n: u32, final: c_int) void;
 extern fn net_drop(slot: c_int) void;
-extern fn net_promote() c_int;
+extern fn net_promote(from: c_int, to: c_int) c_int;
 extern fn net_drain() void;
 extern fn net_lock() c_int;
 extern fn net_close() void;
@@ -53,7 +53,7 @@ pub const State = struct {
     errorHint: ?Notice = null,
     connected: usize = 0,
     ready: usize = 0,
-    canStartDuo: bool = false,
+    canStartShort: bool = false,
     live: bool = false,
 
     length: usize = 0,
@@ -82,6 +82,7 @@ fn departure(g: *const r.Game, seat: u32) ?Notice {
         0 => .host_left,
         1 => .hawk_left,
         2 => .raven_left,
+        3 => .wolf_left,
         else => .disconnected,
     };
 }
@@ -89,7 +90,7 @@ fn departure(g: *const r.Game, seat: u32) ?Notice {
 fn room(g: *r.Game) void {
     g.net.connected = @popCount(g.net.links);
     g.net.ready = @popCount(g.net.waiting);
-    g.net.canStartDuo = !g.net.locked and g.net.links == 3 and g.net.waiting == 3;
+    g.net.canStartShort = !g.net.locked and g.net.links == g.net.waiting and (g.net.links == 3 or g.net.links == 7);
 }
 fn leave(g: *r.Game, hint: ?Notice) void {
     if (g.phase == .choose and g.joining and hint != null) {
@@ -141,7 +142,7 @@ pub const Move = extern struct {
             @backingInt(r.State.walk)...@backingInt(r.State.finish), @backingInt(r.State.wait), @backingInt(r.State.setting) => {},
             else => return false,
         }
-        if (m.table >= r.maps.len or m.round > 2 or m.serial > 27) return false;
+        if (m.table >= r.maps.len or m.round > 2 or m.serial > 9 * r.maxPlayers) return false;
         const length2 = m.dx * m.dx + m.dz * m.dz;
         if (m.release == 1 and (m.phase != @backingInt(r.State.aim) or length2 < 0.99 or m.power < 0.04)) return false;
         const radius2 = m.ox * m.ox + m.oz * m.oz;
@@ -162,8 +163,8 @@ pub const Snapshot = extern struct {
     player: u32,
     placed: u32,
     gesture: Move,
-    scores: [3]u32,
-    shots: [3]u32,
+    scores: [r.maxPlayers]u32,
+    shots: [r.maxPlayers]u32,
     awards: [r.coinValues.len]i32,
     alive: u32,
     time: f32,
@@ -186,9 +187,9 @@ pub const Snapshot = extern struct {
 
     fn valid(p: *const Snapshot) bool {
         const role = p.gesture.role;
-        if (role < 1 or p.players < role or p.players > 3 or !p.gesture.valid()) return false;
+        if (role < 1 or p.players < role or p.players > r.maxPlayers or !p.gesture.valid()) return false;
         const ours = 1 | (@as(u32, 1) << @intCast(role - 1));
-        if (p.connected_mask > 7 or p.connected_mask & ours != ours or p.ready_mask & ~p.connected_mask != 0) return false;
+        if (p.connected_mask > r.fullMask or p.connected_mask & ours != ours or p.ready_mask & ~p.connected_mask != 0) return false;
         const state: r.State = @fromBackingInt(@intCast(p.gesture.phase));
         if (state == .walk or state == .wait) return true;
         if (p.connected_mask != p.ready_mask or p.ready_mask != (@as(u32, 1) << @intCast(p.players)) - 1) return false;
@@ -203,8 +204,10 @@ pub const Snapshot = extern struct {
         if (!(p.time >= 0 and p.time < 1e7 and
             @abs(p.hit) <= 1 and @abs(p.drop) < 2 and @abs(p.spin) < 1000)) return false;
         for (p.awards) |owner| if (owner < -1 or owner >= p.players) return false;
-        for (0..3) |i| {
+        for (0..r.maxPlayers) |i| {
             if (p.scores[i] > 18 or p.shots[i] > 3) return false;
+        }
+        for (0..3) |i| {
             if (!(@abs(p.velocity[i]) < 100 and @abs(p.focus[i]) < 100)) return false;
         }
         for (p.contacts[0..p.count]) |h| {
@@ -218,7 +221,7 @@ pub const Snapshot = extern struct {
 
 comptime {
     // server/room.go routes snapshots by their embedded recipient.
-    if (@sizeOf(Move) != 44 or @sizeOf(Snapshot) != 1544 or @offsetOf(Snapshot, "gesture") != 20)
+    if (@sizeOf(Move) != 44 or @sizeOf(Snapshot) != 1684 or @offsetOf(Snapshot, "gesture") != 20)
         @compileError("Update the relay protocol before changing the wire format");
 }
 
@@ -254,7 +257,7 @@ pub fn snapshot(g: *const r.Game, departing: ?u32) Snapshot {
         p.spin = g.net.launchSpin;
         p.count = @intCast(g.net.hitCount);
         @memcpy(p.contacts[0..p.count], g.net.hits[0..p.count]);
-        for (0..3) |i| {
+        for (0..r.maxPlayers) |i| {
             p.scores[i] = g.scores[i];
             p.shots[i] = g.shots[i];
         }
@@ -271,7 +274,7 @@ pub fn snapshot(g: *const r.Game, departing: ?u32) Snapshot {
 }
 fn share(g: *const r.Game, departing: ?u32) void {
     var p = snapshot(g, departing);
-    for (0..2) |i| {
+    for (0..r.maxPlayers - 1) |i| {
         if (g.net.links & (@as(u32, 2) << @intCast(i)) == 0) continue;
         p.gesture.role = @intCast(i + 2);
         write(g, @intCast(i), &p, @sizeOf(Snapshot), departing != null);
@@ -294,7 +297,7 @@ fn sync(g: *r.Game, p: *const Snapshot, state: r.State) void {
         }
         if (state == .aim) r.sound(0, 0.26);
         if (state == .settle or state == .finish) r.sound(5, 0.66);
-        if (r.tracing() and state == .finish) _ = printf("LAN guest final=%d/%d/%d shots=%d\n", p.scores[0], p.scores[1], p.scores[2], m.serial);
+        if (r.tracing() and state == .finish) _ = printf("LAN guest final=%d/%d/%d/%d shots=%d\n", p.scores[0], p.scores[1], p.scores[2], p.scores[3], m.serial);
     }
     g.player = p.player;
     g.placed = p.placed;
@@ -313,7 +316,7 @@ fn sync(g: *r.Game, p: *const Snapshot, state: r.State) void {
     if (p.drop > g.drop) r.sound(4, 0.55);
     g.drop = p.drop;
     g.lost = p.lost;
-    for (0..3) |i| {
+    for (0..r.maxPlayers) |i| {
         g.scores[i] = @intCast(p.scores[i]);
         g.shots[i] = @intCast(p.shots[i]);
     }
@@ -327,11 +330,12 @@ fn sync(g: *r.Game, p: *const Snapshot, state: r.State) void {
     g.velocity = if (state == .rolling and p.time == 0) g.shotVelocity else d.v(pawn.vx, pawn.vy, pawn.vz);
     if (r.tracing() and changed and state == .settle) {
         _ = printf(
-            "LAN guest round %d shots=%d/%d/%d awards=%d,%d,%d,%d totals=%d/%d/%d nearest=%d,%d,%d,%d alive=%u\n",
+            "LAN guest round %d shots=%d/%d/%d/%d awards=%d,%d,%d,%d totals=%d/%d/%d/%d nearest=%d,%d,%d,%d alive=%u\n",
             @as(c_int, @intCast(g.round + 1)),
             @as(c_int, g.shots[0]),
             @as(c_int, g.shots[1]),
             @as(c_int, g.shots[2]),
+            @as(c_int, g.shots[3]),
             g.awarded[0],
             g.awarded[1],
             g.awarded[2],
@@ -339,11 +343,12 @@ fn sync(g: *r.Game, p: *const Snapshot, state: r.State) void {
             @as(c_int, g.scores[0]),
             @as(c_int, g.scores[1]),
             @as(c_int, g.scores[2]),
+            @as(c_int, g.scores[3]),
             g.nearest(0),
             g.nearest(1),
             g.nearest(2),
             g.nearest(3),
-            p.alive & 7,
+            p.alive & r.fullMask,
         );
     }
 }
@@ -374,7 +379,7 @@ fn reconnect(g: *r.Game, in: d.Input) void {
         g.net.retry = 1.5;
         return;
     }
-    if (relay_status() == g.role + 2 and relay_match() == g.net.matchID) {
+    if (relay_status() == g.role + 3 and relay_match() == g.net.matchID) {
         g.net.retry = 0;
         g.net.elapsed = 0;
         g.net.lastAction = null;
@@ -419,15 +424,16 @@ fn guest(g: *r.Game, in: d.Input) void {
             r.sound(5, 0.5);
             if (r.tracing()) _ = printf("LAN table=%u bodies=%u role=%d\n", p.gesture.table, @as(u32, @intCast(g.n)), role);
         } else if (role != g.role) {
-            if (g.net.locked or g.role != 3 or role != 2) return leave(g, .rejected);
+            if (g.net.locked or role < 2 or role >= g.role) return leave(g, .rejected);
             // Same chair in the room. Keep the walk and handoff on their
             // current frame while rotating the board to the new seat.
-            g.role = 2;
-            if (g.seated(2)) {
+            const landed = g.seated(g.localPlayer());
+            g.role = @intCast(role);
+            if (landed) {
                 g.placed = 0;
-                g.putDown(1);
+                g.putDown(g.localPlayer());
             }
-            if (r.tracing()) _ = printf("LAN reseated role=2 placed=%u\n", g.placed);
+            if (r.tracing()) _ = printf("LAN reseated role=%u placed=%u\n", role, g.placed);
         }
         if (g.net.locked and p.players != g.players) return leave(g, .rejected);
         if (p.gesture.table != g.table) {
@@ -536,7 +542,7 @@ fn receive(g: *r.Game, slot: c_int, bit: u32) bool {
     return true;
 }
 fn host(g: *r.Game, in: d.Input) void {
-    const startDuo = g.net.canStartDuo and !g.help and in.pressed != 0 and ui.duo.hot(in);
+    const requested = if (g.net.canStartShort and !g.help and in.pressed != 0 and ui.duo.hot(in)) g.net.links else 0;
     if (g.phase == .aim and !g.net.live) localInput(g, in) else r.update(g, in);
     if (g.phase == .returning) {
         share(g, 0);
@@ -548,11 +554,11 @@ fn host(g: *r.Game, in: d.Input) void {
         g.net.launchSpin = 0;
     }
     if (!g.net.locked and net_accept() < 0) return leave(g, .accept_failed);
-    for (0..2) |i| {
+    for (0..r.maxPlayers - 1) |i| {
         const bit = @as(u32, 2) << @intCast(i);
         if (!receive(g, @intCast(i), bit)) {
             if (g.net.locked) {
-                // A closed relay ends all three streams. It doesn't identify
+                // A closed relay ends all streams. It doesn't identify
                 // a departing guest by the order in which we poll them.
                 if (g.inn.mode == .online) return leave(g, if (g.phase == .finish) null else .disconnected);
                 const seat: u32 = @intCast(i + 1);
@@ -565,16 +571,24 @@ fn host(g: *r.Game, in: d.Input) void {
         }
     }
     if (!g.net.locked) {
-        if (g.net.links == 5 and net_promote() != 0) {
-            g.net.links = 3;
-            g.net.waiting &= 1; // wait for the guest to confirm the new seat
+        // Pack authenticated seats before locking. A guest must acknowledge
+        // its new role, so stale input cannot start a short-handed match.
+        for (1..r.maxPlayers - 1) |to| {
+            const hole = @as(u32, 1) << @intCast(to);
+            if (g.net.links & hole != 0) continue;
+            const from = 31 - @clz(g.net.links);
+            if (from <= to) break;
+            if (net_promote(from - 1, @intCast(to - 1)) == 0) continue;
+            const old = @as(u32, 1) << @intCast(from);
+            g.net.links = (g.net.links & ~old) | hole;
+            g.net.waiting &= ~old;
         }
         if (g.phase == .wait) g.net.waiting |= 1;
         room(g);
-        if ((g.net.waiting == 7 or (startDuo and g.net.canStartDuo)) and net_lock() != 0) {
+        if ((g.net.waiting == r.fullMask or (requested == g.net.links and g.net.canStartShort)) and net_lock() != 0) {
             g.net.locked = true;
             g.beginMatch(g.net.ready);
-            g.net.canStartDuo = false;
+            g.net.canStartShort = false;
             if (r.tracing()) _ = printf("LAN begin players=%d table=%d\n", @as(c_int, @intCast(g.players)), @as(c_int, @intCast(g.table)));
         }
     }
@@ -599,7 +613,7 @@ fn host(g: *r.Game, in: d.Input) void {
         g.net.hitCount = 0;
         g.net.sentPhase = g.phase;
         g.net.sentLinks = g.net.links;
-        g.net.nextPose = 1.0 / 30.0;
+        g.net.nextPose = if (g.inn.mode == .online) 1.0 / 18.0 else 1.0 / 30.0;
     }
 }
 
@@ -683,20 +697,20 @@ fn enqueue(g: *r.Game, in: d.Input) void {
         relay_open(@intCast(g.table), if (g.inn.ranked) 'R' else 'S', g.net.offer);
         g.net.queue = .connecting;
     }
-    // 0 connecting, 1/2 waiting, 3..5 assigned to seats 1..3.
+    // 0 connecting, 1..3 waiting, 4..7 assigned to seats 1..4.
     const status = relay_status();
     switch (status) {
         0 => {},
-        1, 2 => {
+        1...3 => {
             if (r.tracing() and g.net.queue != .waiting) _ = printf("Online queued layout=%u\n", @as(u32, @intCast(g.table)));
             g.net.queue = .waiting;
             g.net.connected = @intCast(status);
         },
-        3...5 => {
-            g.role = @intCast(status - 2);
-            g.net = .{ .matchID = relay_match(), .mode = if (g.role == 1 and !g.inn.ranked) .host else .guest, .links = 7, .waiting = 7, .locked = true };
+        4...7 => {
+            g.role = @intCast(status - 3);
+            g.net = .{ .matchID = relay_match(), .mode = if (g.role == 1 and !g.inn.ranked) .host else .guest, .links = r.fullMask, .waiting = r.fullMask, .locked = true };
             room(g);
-            g.beginMatch(3);
+            g.beginMatch(r.maxPlayers);
             if (r.tracing()) _ = printf("Online table=%u bodies=%u role=%d\n", @as(u32, @intCast(g.table)), @as(u32, @intCast(g.n)), @as(c_int, g.role));
         },
         else => {

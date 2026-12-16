@@ -15,6 +15,7 @@ pub const Frame = extern struct {
     split: u32,
     camera: Camera,
     quit: c_int,
+    mouseLook: c_int = 0,
 };
 pub const Input = extern struct {
     dt: f32,
@@ -31,6 +32,8 @@ pub const Input = extern struct {
     wheel: f32 = 0,
     turn: f32 = 0,
     lift: f32 = 0,
+    lookX: f32 = 0,
+    lookY: f32 = 0,
     samples: ?[*]const Point = null,
     sampleCount: usize = 0,
 };

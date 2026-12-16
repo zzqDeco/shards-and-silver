@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"sync"
@@ -53,18 +55,18 @@ func TestDailyRollover(t *testing.T) {
 	}
 }
 
-func trio(t *testing.T, a *house) ([3]string, [3]uint64) {
+func group(t *testing.T, a *house) ([seats]string, [seats]uint64) {
 	t.Helper()
-	var ids [3]string
-	var offers [3]uint64
-	for i, name := range []string{"one", "two", "three"} {
+	var ids [seats]string
+	var offers [seats]uint64
+	for i, name := range []string{"one", "two", "three", "four"} {
 		id, _ := fixtureUser(t, a, name)
 		ids[i] = id
 		offers[i] = a.quote(a.book.Ledger.Players[id], 0)
 	}
 	return ids, offers
 }
-func balances(t *testing.T, s *standings, ids [3]string, want [3]int64) {
+func balances(t *testing.T, s *standings, ids [seats]string, want [seats]int64) {
 	t.Helper()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -81,9 +83,9 @@ func balances(t *testing.T, s *standings, ids [3]string, want [3]int64) {
 func TestAtomicEntrySettlement(t *testing.T) {
 	a := testHouse(t, tokenRules{0, 15, 5, 4})
 	s, ctx := a.book, context.Background()
-	ids, offers := trio(t, a)
+	ids, offers := group(t, a)
 	day := a.rules.period(a.now())
-	for _, id := range ids[:2] {
+	for _, id := range ids[:3] {
 		if _, err := a.claim(ctx, id, 0, day); err != nil {
 			t.Fatal(err)
 		}
@@ -96,8 +98,8 @@ func TestAtomicEntrySettlement(t *testing.T) {
 	if reserve() == nil {
 		t.Fatal("admitted without funds")
 	}
-	balances(t, s, ids, [3]int64{15, 15, 0})
-	if _, err = a.claim(ctx, ids[2], 1, day); err != nil {
+	balances(t, s, ids, [seats]int64{15, 15, 15, 0})
+	if _, err = a.claim(ctx, ids[3], 1, day); err != nil {
 		t.Fatal(err)
 	}
 	a.rules.Entry++
@@ -106,21 +108,21 @@ func TestAtomicEntrySettlement(t *testing.T) {
 	}
 	a.rules.Entry--
 	concurrent(t, 24, reserve)
-	balances(t, s, ids, [3]int64{10, 10, 10})
+	balances(t, s, ids, [seats]int64{10, 10, 10, 10})
 	concurrent(t, 24, func() error { return s.cancel(match) })
 	if reserve() == nil {
 		t.Fatal("re-admitted cancelled match")
 	}
-	balances(t, s, ids, [3]int64{15, 15, 15})
+	balances(t, s, ids, [seats]int64{15, 15, 15, 15})
 	match, err = s.allocate()
 	if err != nil || reserve() != nil {
 		t.Fatal("admission")
 	}
-	draw := result{ids, [3]uint32{6, 6, 6}}
+	draw := result{ids, [seats]uint32{4, 4, 4, 4}}
 	if _, err := s.record(match, draw); err != nil {
 		t.Fatal(err)
 	}
-	balances(t, s, ids, [3]int64{15, 15, 15})
+	balances(t, s, ids, [seats]int64{15, 15, 15, 15})
 	if s.lookup(ids[0]).Played != 0 {
 		t.Fatal("draw used placement")
 	}
@@ -128,27 +130,27 @@ func TestAtomicEntrySettlement(t *testing.T) {
 	if err != nil || reserve() != nil {
 		t.Fatal("admission")
 	}
-	win := result{ids, [3]uint32{10, 7, 1}}
+	win := result{ids, [seats]uint32{10, 7, 1}}
 	concurrent(t, 24, func() error { _, err := s.record(match, win); return err })
 	if err := s.cancel(match); err != nil {
 		t.Fatal(err)
 	}
-	balances(t, s, ids, [3]int64{10, 10, 10})
-	if s.lookup(ids[0]).Played != 1 || len(s.Ledger.Journal) != 21 {
+	balances(t, s, ids, [seats]int64{10, 10, 10, 10})
+	if s.lookup(ids[0]).Played != 1 || len(s.Ledger.Journal) != 7*seats {
 		t.Fatal("duplicate result or token posting")
 	}
 	restarted := reopen(t, filepath.Dir(s.path), a.rules)
 	if _, err := restarted.book.record(match, win); err != nil {
 		t.Fatal(err)
 	}
-	balances(t, restarted.book, ids, [3]int64{10, 10, 10})
+	balances(t, restarted.book, ids, [seats]int64{10, 10, 10, 10})
 }
 
 func TestBackupRecovery(t *testing.T) {
 	a := testHouse(t, demoRules)
 	s := a.book
 	dir := filepath.Dir(s.path)
-	ids, offers := trio(t, a)
+	ids, offers := group(t, a)
 	ctx := context.Background()
 	v, _ := a.view(ctx, ids[0], 0)
 	if _, err := a.claim(ctx, ids[0], 0, v.period); err != nil {
@@ -160,7 +162,7 @@ func TestBackupRecovery(t *testing.T) {
 			t.Fatal("entry")
 		}
 		if i == 0 {
-			if _, err := s.record(id, result{ids, [3]uint32{8, 6, 4}}); err != nil {
+			if _, err := s.record(id, result{ids, [seats]uint32{8, 6, 4}}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -184,7 +186,7 @@ func TestBackupRecovery(t *testing.T) {
 	policy.Entry = 12
 	for range 2 {
 		restored := reopen(t, cold, policy)
-		balances(t, restored.book, ids, [3]int64{35, 5, 5})
+		balances(t, restored.book, ids, [seats]int64{35, 5, 5, 5})
 		after, err := restored.claim(ctx, ids[0], 0, v.period)
 		if err != nil || after.balance != "35" || restored.book.lookup(ids[0]) != s.lookup(ids[0]) || restored.book.Next != 2 {
 			t.Fatal("lost claim, rating or sequence")
@@ -210,7 +212,7 @@ func TestBackupRecovery(t *testing.T) {
 
 func TestFailedSettlementRecovery(t *testing.T) {
 	a := testHouse(t, demoRules)
-	ids, offers := trio(t, a)
+	ids, offers := group(t, a)
 	s := a.book
 	dir := filepath.Dir(s.path)
 	id, _ := s.allocate()
@@ -218,14 +220,14 @@ func TestFailedSettlementRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.path = filepath.Join(dir, "missing", "state")
-	if _, err := s.record(id, result{ids, [3]uint32{9, 6, 3}}); err == nil || s.failed == nil || s.lookup(ids[0]).Played != 0 {
+	if _, err := s.record(id, result{ids, [seats]uint32{9, 6, 3}}); err == nil || s.failed == nil || s.lookup(ids[0]).Played != 0 {
 		t.Fatal("failed settlement exposed")
 	}
 	if s.cancel(id) == nil {
 		t.Fatal("reported refund without storage")
 	}
 	recovered := reopen(t, dir, demoRules)
-	balances(t, recovered.book, ids, [3]int64{10, 10, 10})
+	balances(t, recovered.book, ids, [seats]int64{10, 10, 10, 10})
 	if len(recovered.book.Receipts) != 0 {
 		t.Fatal("interrupted settlement")
 	}
@@ -233,7 +235,7 @@ func TestFailedSettlementRecovery(t *testing.T) {
 
 func TestRefundAndResultRace(t *testing.T) {
 	a := testHouse(t, demoRules)
-	ids, offers := trio(t, a)
+	ids, offers := group(t, a)
 	s := a.book
 	id, _ := s.allocate()
 	if err := a.authorize(context.Background(), id, 0, ids, offers); err != nil {
@@ -243,19 +245,92 @@ func TestRefundAndResultRace(t *testing.T) {
 	done := make(chan error)
 	go func() { <-start; done <- s.cancel(id) }()
 	close(start)
-	_, err := s.record(id, result{ids, [3]uint32{9, 6, 3}})
+	_, err := s.record(id, result{ids, [seats]uint32{9, 6, 3}})
 	if e := <-done; e != nil {
 		t.Fatal(e)
 	}
 	if err == nil {
-		balances(t, s, ids, [3]int64{5, 5, 5})
+		balances(t, s, ids, [seats]int64{5, 5, 5, 5})
 		if s.lookup(ids[0]).Played != 1 {
 			t.Fatal("missing paid result")
 		}
 	} else {
-		balances(t, s, ids, [3]int64{10, 10, 10})
+		balances(t, s, ids, [seats]int64{10, 10, 10, 10})
 		if err != errAdmission || s.lookup(ids[0]).Played != 0 {
 			t.Fatal("refunded result")
 		}
+	}
+}
+
+// Old snapshots contain arrays of exactly three entries. Recover a real
+// three-seat charge, an interrupted hold, then a new four-seat game.
+func TestLegacyRoster(t *testing.T) {
+	names := [3]string{"oak", "ash", "elm"}
+	v := newLedger()
+	now := time.Now().UTC()
+	ranks := map[string]rating{}
+	for _, id := range names {
+		ranks[id] = rating{MMR: 1500, RD: 200}
+		v.Players[id] = wallet{ID: id, Name: id}
+		v.post(id, "welcome", 0, 15, now)
+		v.post(id, "hold", 1, -5, now)
+		v.post(id, "hold", 2, -5, now)
+	}
+	data, err := json.Marshal(map[string]any{
+		"Next": 2, "Ratings": ranks,
+		"Receipts": map[string]any{"1": map[string]any{
+			"Result": map[string]any{"Players": names, "Scores": [3]int{8, 6, 4}},
+			"Before": [3]rating{}, "After": [3]rating{},
+		}},
+		"Ledger": map[string]any{"Players": v.Players, "Journal": v.Journal,
+			"Admissions": map[string]any{
+				"1": map[string]any{"Players": names, "Price": 5, "Status": "spent"},
+				"2": map[string]any{"Players": names, "Price": 5, "Status": "held"},
+			}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := json.Marshal(snapshotFile{1, data, sha256.Sum256(data)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := decodeSeason(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	book := &standings{season: state, path: filepath.Join(t.TempDir(), "season.json")}
+	if err = book.cancel(0); err != nil {
+		t.Fatal(err)
+	}
+	if len(book.Ledger.Players) != 3 || len(book.Ledger.Journal) != 12 {
+		t.Fatal("phantom refund")
+	}
+	for _, id := range names {
+		if book.Ledger.Players[id].Balance != 10 {
+			t.Fatal("bad historical balance")
+		}
+	}
+	id, err := book.allocate()
+	if err != nil || id != 3 {
+		t.Fatal("allocation", err)
+	}
+	ids := [seats]string{"oak", "ash", "elm", "fir"}
+	book.Ledger.Players["fir"] = wallet{ID: "fir", Name: "fir"}
+	book.Ledger.post("fir", "welcome", 0, 10, now)
+	for _, who := range ids {
+		book.Ledger.post(who, "hold", id, -5, now)
+	}
+	book.Ledger.Admissions[id] = admission{Players: ids, Price: 5, Status: "held"}
+	if _, err = book.record(id, result{ids, [seats]uint32{1, 4, 6, 7}}); err != nil {
+		t.Fatal(err)
+	}
+	check, err := loadStandings(book.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if check.LegacyThrough != 2 || check.Receipts[1] != state.Receipts[1] ||
+		check.Receipts[3].After[3].Played != 1 || check.Ledger.Admissions[2].Status != "refunded" {
+		t.Fatal("old and new games did not survive reload")
 	}
 }

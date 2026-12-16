@@ -315,7 +315,7 @@ pub fn draw(g: *const r.Game) void {
     switch (g.phase) {
         .opening => pushDoor(g),
         .welcome, .choose => {
-            if (g.inn.sit > 0) sitAtBar(1 - g.inn.sit) else {
+            if (g.inn.sit > 0 and g.inn.seat == null) sitAtBar(1 - g.inn.sit) else {
                 m.mug(counter);
                 for (r.sides) |side| {
                     const sway = side * g.inn.stride * @sin(g.inn.gait);

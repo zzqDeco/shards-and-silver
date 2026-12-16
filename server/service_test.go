@@ -92,7 +92,7 @@ func TestProcessLedger(t *testing.T) {
 		}
 		return string(bytes.TrimRight(v[26:50], "\x00"))
 	}
-	names := []string{"merlin", "fen", "cove"}
+	names := []string{"merlin", "fen", "cove", "rose"}
 	for i, name := range names {
 		s.sessions[i] = login(name, "register")
 		v := probe(i, 'P', 0)
@@ -113,7 +113,7 @@ func TestProcessLedger(t *testing.T) {
 		m[0], m[8] = byte(i+1), 4
 		s.send(c[i], m)
 	}
-	s.until(c[0], 3)
+	s.until(c[0], seats)
 	c[1].CloseNow()
 	s.until(c[0], 'P')
 	if probe(2, 'U', id)[0] != 'X' {

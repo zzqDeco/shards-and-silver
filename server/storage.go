@@ -20,7 +20,7 @@ func encodeSeason(state season) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(snapshotFile{1, b, sha256.Sum256(b)})
+	return json.Marshal(snapshotFile{2, b, sha256.Sum256(b)})
 }
 
 var errDamaged = errors.New("inconsistent standings or ledger")
@@ -32,7 +32,7 @@ func decodeSeason(b []byte) (season, error) {
 		return state, err
 	}
 	if file.Version != 0 {
-		if file.Version != 1 || sha256.Sum256(file.Data) != file.Digest {
+		if file.Version != 1 && file.Version != 2 || sha256.Sum256(file.Data) != file.Digest {
 			return state, errDamaged
 		}
 		b = file.Data
@@ -40,21 +40,36 @@ func decodeSeason(b []byte) (season, error) {
 	if err := json.Unmarshal(b, &state); err != nil {
 		return state, err
 	}
-	if state.Ratings == nil || state.Receipts == nil {
+	// v1 and the original ratings-only snapshots only had three seats.
+	// Mark the historical IDs once. Never infer a legacy game from a
+	// missing name on a new receipt or create a fourth refund for it.
+	if file.Version < 2 {
+		state.LegacyThrough = state.Next
+	}
+	if state.LegacyThrough > state.Next || state.Ratings == nil || state.Receipts == nil {
 		return state, errDamaged
 	}
 	for id, entry := range state.Receipts {
 		if id == 0 || id > state.Next {
 			return state, errDamaged
 		}
-		for _, name := range entry.Result.Players {
+		if id <= state.LegacyThrough && (entry.Result.Players[3] != "" || entry.Result.Scores[3] != 0) {
+			return state, errDamaged
+		}
+		for i, name := range entry.Result.Players {
+			if i == 3 && id <= state.LegacyThrough {
+				continue
+			}
+			if name == "" {
+				return state, errDamaged
+			}
 			if _, ok := state.Ratings[name]; !ok {
 				return state, errDamaged
 			}
 		}
 	}
 	// Only legacy ratings-only files had no version or checksum.
-	if v := state.Ledger; v != nil && (file.Version != 1 || !v.consistent(state)) {
+	if v := state.Ledger; v != nil && (file.Version == 0 || !v.consistent(state)) {
 		return state, errDamaged
 	}
 	return state, nil
@@ -130,7 +145,13 @@ func (v *ledger) consistent(state season) bool {
 		default:
 			return false
 		}
-		for _, who := range h.Players {
+		if id <= state.LegacyThrough && (h.Players[3] != "" || h.Offers[3] != 0) {
+			return false
+		}
+		for i, who := range h.Players {
+			if i == 3 && id <= state.LegacyThrough {
+				continue
+			}
 			key := payment{who, id}
 			if holds[key] != h.Price || (h.Status == "refunded") != (refunds[key] == h.Price) {
 				return false

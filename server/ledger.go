@@ -38,8 +38,8 @@ type posting struct {
 	Time          time.Time
 }
 type admission struct {
-	Players [3]string
-	Offers  [3]uint64
+	Players [seats]string
+	Offers  [seats]uint64
 	Layout  byte
 	Price   int64
 	Status  string
@@ -73,6 +73,9 @@ func (v *ledger) close(id uint64, refund bool, now time.Time) {
 	slot.Status = "spent"
 	if refund {
 		for _, who := range slot.Players {
+			if who == "" {
+				continue
+			} // absent fourth seat on a recovered legacy hold
 			v.post(who, "refund", id, slot.Price, now)
 		}
 		slot.Status = "refunded"
@@ -153,7 +156,7 @@ func (a *house) claim(_ context.Context, id string, layout byte, day uint64) (pr
 var errUnavailable = errors.New("account service unavailable")
 var errAdmission = errors.New("ranked entry unavailable")
 
-func (a *house) authorize(ctx context.Context, id uint64, layout byte, ids [3]string, offers [3]uint64) error {
+func (a *house) authorize(ctx context.Context, id uint64, layout byte, ids [seats]string, offers [seats]uint64) error {
 	s := a.book
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -166,12 +169,12 @@ func (a *house) authorize(ctx context.Context, id uint64, layout byte, ids [3]st
 		}
 		return errAdmission
 	}
-	if id == 0 || id != s.Next || layout > 1 {
+	if id == 0 || id <= s.LegacyThrough || id != s.Next || layout > 1 {
 		return errAdmission
 	}
 	for i, who := range ids {
 		w, ok := s.Ledger.Players[who]
-		if !ok || ids[(i+1)%3] == who || a.quote(w, layout) != offers[i] || w.Balance < a.rules.Entry {
+		if !ok || who == "" || slices.Contains(ids[:i], who) || a.quote(w, layout) != offers[i] || w.Balance < a.rules.Entry {
 			return errAdmission
 		}
 	}

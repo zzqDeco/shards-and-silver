@@ -1,4 +1,5 @@
 const ui = @import("ui.zig");
+const inn = @import("inn.zig");
 const r = @import("rules.zig");
 const d = @import("draw.zig");
 const camera = @import("camera.zig");
@@ -110,6 +111,96 @@ fn returnToInn(g: *r.Game) !void {
     if (g.role != 0 or g.n != 0 or g.totalShots != 0 or g.joining or g.placed != 0) return error.StaleSeat;
 }
 
+fn keyboard(keys: u32) d.Input {
+    var in = idle;
+    in.keys = keys;
+    return in;
+}
+
+// Approach along the open bar aisle and then walk across the room.
+// Go through normal collision and E/tap handling, even in the match tests.
+fn approach(g: *r.Game, x: f32, z: f32) !void {
+    var alignView = idle;
+    alignView.lookX = -g.inn.yaw / 0.0032;
+    step(g, alignView);
+    inline for (.{ 2, 0 }, .{ z, x }) |axis, goal| {
+        for (0..260) |_| {
+            const diff = goal - g.inn.pos[axis];
+            if (@abs(diff) < 0.06) break;
+            const positive: u32 = if (axis == 0) 512 else 256;
+            step(g, keyboard(if (diff > 0) positive else positive >> 2));
+        } else return error.BlockedAisle;
+    }
+}
+
+fn sitAt(g: *r.Game, desk: usize, side: usize, touch: bool) !void {
+    const seat = inn.desks[desk].chairs()[side];
+    try approach(g, inn.entrance[0], g.inn.pos[2]);
+    if (side < 2) {
+        try approach(g, seat.pos[0] + 1.32, seat.pos[2]);
+    } else {
+        try approach(g, seat.pos[0], 5.1);
+        try approach(g, seat.pos[0], seat.pos[2] + @as(f32, if (desk == 0) -1.32 else 1.32));
+    }
+    var use = if (touch) tap(630, 370) else keyboard(16);
+    use.touch = @intFromBool(touch);
+    step(g, use);
+    rest(g, 41);
+    if (g.inn.mode != seat.mode or g.inn.seat == null or g.inn.seat.?.yaw != seat.yaw) return error.WrongLobbySeat;
+    const gap = d.scene.eye - seat.pos;
+    if (@abs(gap[0]) + @abs(gap[2]) > 0.01 or gap[1] >= inn.entrance[1] - seat.pos[1]) return error.NotSitting;
+    if (d.dot(d.scene.front, d.norm(inn.desks[desk].stage.p - d.scene.eye)) < 0.93) return error.FacingAway;
+}
+
+fn testFloor() !void {
+    // Check the swept leaf throughout the walk, including the moment
+    // the lens starts to move to the left of the hinge.
+    var arrival = r.Game{ .phase = .opening };
+    for (0..600) |i| {
+        arrival.time = d.fl(i) / 120;
+        const journey = @import("journey.zig");
+        const leaf = journey.door(&arrival);
+        const delta = journey.enter(&arrival).eye - leaf.p;
+        const along = @max(0, @min(3.3, d.dot(delta, leaf.x)));
+        const gap = (delta - leaf.x * d.s(along)) * d.v(1, 0, 1);
+        if (d.dot(gap, gap) < 0.76 * 0.76) return error.CrossedDoor;
+    }
+    for (inn.desks, 0..) |table, desk| for (table.chairs(), 0..) |chair, side| {
+        if (inn.clear(chair.pos) or inn.clear(table.stage.p)) return error.FurnitureCollision;
+        var g = r.Game{ .phase = .welcome };
+        for ([_]f32{ 395, 640, 885 }) |x| step(&g, tap(x, 632));
+        step(&g, tap(640, 525));
+        step(&g, keyboard(16));
+        rest(&g, 120);
+        if (g.inn.mode != .floor or @reduce(.Or, g.inn.pos != inn.entrance)) return error.GhostButton;
+        try sitAt(&g, desk, side, side >= 2);
+        var look = idle;
+        look.lookX = 125;
+        look.lookY = -100;
+        const standing = g.inn.pos;
+        const before = d.scene.front;
+        step(&g, look);
+        if (d.dot(before, d.scene.front) < 0.9999) return error.LookInMenu;
+        if (desk == 0) {
+            step(&g, click(ui.join));
+            step(&g, click(ui.closeTable));
+            if (g.inn.mode != .online) return error.RankBack;
+        }
+        step(&g, if (side == 0) click(ui.closeTable) else keyboard(1));
+        rest(&g, 41);
+        if (g.inn.mode != .floor or g.inn.seat != null or @reduce(.Or, standing != g.inn.pos)) return error.StuckAtTable;
+        const pitch = g.inn.pitch;
+        step(&g, look);
+        if (@abs(g.inn.yaw - 0.4) > 0.001 or @abs(g.inn.pitch - (pitch - 0.32)) > 0.001) return error.RelativeLook;
+        step(&g, keyboard(1));
+        step(&g, look);
+        if (g.inn.mode != .menu or @abs(g.inn.yaw - 0.4) > 0.001) return error.FloorMenu;
+        step(&g, click(ui.resumeWalk));
+        if (g.inn.mode != .floor) return error.Resume;
+    };
+    _ = printf("PASS entrance clearance, eight walkable lobby stools, facing, E, close/back, pause, relative look and retired controls\n");
+}
+
 fn testMenu() !void {
     var g = r.Game{};
     step(&g, click(ui.host));
@@ -135,8 +226,10 @@ fn testMenu() !void {
     step(&g, finger);
     step(&g, release(finger));
     if (@abs(g.inn.yaw - yaw) < 0.55) return error.NoLook;
-    step(&g, click(ui.go(0)));
-    rest(&g, 162);
+    try approach(&g, inn.entrance[0], g.inn.pos[2]);
+    try approach(&g, 8.5, 9.15);
+    step(&g, keyboard(16));
+    rest(&g, 41);
     if (g.inn.mode != .stool) return error.NoStool;
     const stool = d.scene.eye;
     step(&g, click(ui.chat));
@@ -146,8 +239,7 @@ fn testMenu() !void {
     step(&g, click(ui.stand));
     rest(&g, 45);
     if (g.inn.mode != .floor) return error.NoStand;
-    step(&g, click(ui.go(2)));
-    rest(&g, 180);
+    try sitAt(&g, 1, 0, false);
     if (g.inn.mode != .lan) return error.NoLocalTable;
     step(&g, click(ui.join));
     if (g.phase != .choose or !g.joining) return error.JoinRoute;
@@ -202,8 +294,7 @@ fn start(g: *r.Game, role: u8, table: usize, players: usize) !void {
         step(g, click(ui.stand));
         rest(g, 45);
     }
-    step(g, click(ui.go(2)));
-    rest(g, 180);
+    try sitAt(g, 1, 0, false);
     step(g, click(if (role == 1) ui.host else ui.join));
     rest(g, 60);
     if (g.phase != .choose or g.joining != (role != 1)) return error.RoomNotRequested;
@@ -297,7 +388,7 @@ fn testReturnToSeat() !void {
     const edgeZ = r.halfL - r.radius;
     var farthest: f32 = 0;
     var smallest: f32 = 1280;
-    for (0..2) |table| for ([_]u8{ 1, 2, 3 }) |role| {
+    for (0..2) |table| for ([_]u8{ 1, 2, 3, 4 }) |role| {
         var g = r.Game{ .role = role, .table = table };
         g.layout();
         g.player = g.localPlayer();
@@ -364,7 +455,7 @@ fn testObstruction() !void {
 
 fn testGuests() !void {
     var g = r.Game{};
-    for ([_]u8{ 2, 2, 3 }, [_]usize{ 2, 3, 3 }) |role, players| {
+    for ([_]u8{ 2, 2, 3, 2, 3, 4 }, [_]usize{ 2, 3, 3, 4, 4, 4 }) |role, players| {
         try start(&g, role, 1, players);
         rest(&g, 30 * 60);
         if (g.phase != .aim or g.player != 0 or g.totalShots != 0) return error.AutonomousShot;
@@ -386,13 +477,15 @@ fn testGuests() !void {
         try setup(&g, role, 0, players);
         try returnToInn(&g);
     }
-    _ = printf("PASS guest seats 1/2, walk and return, 30s idle in waiting room and on another seat's turn, out-of-turn input ignored\n");
+    _ = printf("PASS guest roles 2/3/4, walk and return, 30s idle in waiting room and on another seat's turn, out-of-turn input ignored\n");
 }
 
 fn checkSeats(g: *const r.Game, players: usize) !void {
     if (g.players != players or g.player >= players) return error.GhostTurn;
-    if (players == 2 and (g.seated(2) or g.bodies[2].alive or g.bodies[r.cupIndex(2)].alive or
-        g.shots[2] != 0 or g.scores[2] != 0 or g.gains[2] != 0)) return error.GhostSeat;
+    for (players..r.maxPlayers) |i| {
+        if (g.seated(i) or g.bodies[i].alive or g.bodies[r.cupIndex(i)].alive or
+            g.shots[i] != 0 or g.scores[i] != 0 or g.gains[i] != 0) return error.GhostSeat;
+    }
 }
 
 fn setup(g: *r.Game, role: u8, table: usize, players: usize) !void {
@@ -447,13 +540,13 @@ fn setup(g: *r.Game, role: u8, table: usize, players: usize) !void {
 fn play(g: *r.Game) !void {
     const table = g.table;
     const players = g.players;
-    var scores = [_]u8{ 0, 0, 0 };
+    var scores = [_]u8{ 0, 0, 0, 0 };
     var maxStep: f32 = 0;
     var contacts: usize = 0;
     var handovers: usize = 0;
     var launches: usize = 0;
     for (0..3) |round| {
-        var shots = [_]u8{ 0, 0, 0 };
+        var shots = [_]u8{ 0, 0, 0, 0 };
         for (0..3 * players) |turn| {
             const player = (round + turn) % players;
             if (g.phase != .aim or g.round != round or g.player != player or g.localPlayer() != player) return error.TurnOrder;
@@ -517,7 +610,7 @@ fn play(g: *r.Game) !void {
         if (round < 2) g.role = @intCast((round + 1) % players + 1);
     }
     if (g.phase != .finish or g.totalShots != 9 * players or handovers != 9 * players - 3 or contacts == 0) return error.IncompleteMatch;
-    _ = printf("PASS layout %zu: %zu seats, shots=%zu handovers=%zu contacts=%zu cameraMaxStep=%.3f score=%d/%d/%d\n", table, players, g.totalShots, handovers, contacts, @as(f64, maxStep), @as(c_int, scores[0]), @as(c_int, scores[1]), @as(c_int, scores[2]));
+    _ = printf("PASS layout %zu: %zu seats, shots=%zu handovers=%zu contacts=%zu cameraMaxStep=%.3f score=%d/%d/%d/%d\n", table, players, g.totalShots, handovers, contacts, @as(f64, maxStep), @as(c_int, scores[0]), @as(c_int, scores[1]), @as(c_int, scores[2]), @as(c_int, scores[3]));
 }
 
 fn testMatch(players: usize) !void {
@@ -739,7 +832,7 @@ fn testQuickGestures() !void {
 
     // Cancel the final turn's first attempt. Existing counts must survive.
     g.totalShots = 6;
-    g.shots = .{ 2, 2, 2 };
+    g.shots = .{ 2, 2, 2, 0 };
     var crossed = drag(face(&g, 0), 0, 87);
     crossed.touch = 1;
     const swipe = [_]d.Point{ .{ .x = crossed.pressX, .y = crossed.pressY }, .{ .x = 265, .y = 542 }, .{ .x = 45, .y = 542 }, .{ .x = crossed.x, .y = crossed.y } };
@@ -842,11 +935,11 @@ fn testScoring() !void {
         coin.pose.x = x;
         coin.pose.z = 1;
     }
-    g.shots = .{ 3, 3, 3 };
+    g.shots = .{ 3, 3, 3, 3 };
     g.advance();
     if (g.phase != .settle or g.winner() != 2) return error.FourCoinWinner;
     for (g.awarded, [_]i32{ 0, 1, 2, 0 }) |owner, expected| if (owner != expected) return error.FourCoinOwner;
-    for (g.scores, g.gains, [_]u8{ 2, 1, 3 }) |score, gain, expected| {
+    for (g.scores, g.gains, [_]u8{ 2, 1, 3, 0 }) |score, gain, expected| {
         if (score != expected or gain != expected) return error.FourCoinCredit;
     }
 
@@ -861,7 +954,7 @@ fn testScoring() !void {
         coin.pose.x = if (i == 2) 1 else -1;
         coin.pose.z = d.fl(i + 1);
     }
-    g.shots = .{ 3, 3, 0 };
+    g.shots = .{ 3, 3, 0, 0 };
     g.advance();
     if (g.winner() != -1 or g.scores[0] != 3 or g.scores[1] != 3) return error.TiedFinal;
     step(&g, click(ui.next));
@@ -883,7 +976,7 @@ fn testScoring() !void {
     g.bodies[0].pose.x += 1e-6;
     if (g.nearest(2) != 0) return error.NearestPlanarCrest;
     g.bodies[0].pose.x = -1;
-    g.shots = .{ 3, 3, 0 };
+    g.shots = .{ 3, 3, 0, 0 };
     g.advance();
     if (g.awarded[2] != -1 or g.scores[0] + g.scores[1] != 3) return error.DistanceTie;
     g.bodies[0].alive = false;
@@ -942,19 +1035,20 @@ fn testLastCrest() !void {
     g.player = 2;
     g.bodies[1].alive = false;
     g.bodies[2].alive = false;
+    g.bodies[3].alive = false;
     g.advance();
     if (g.phase != .settle or g.gains[0] != 6 or g.scores[0] != 6 or g.winner() != 0) return error.LastPlayer;
     for (g.awarded) |owner| if (owner != 0) return error.LastPlayerOwner;
     rest(&g, 125);
     step(&g, click(ui.next));
     if (g.phase != .aim or g.round != 1 or g.player != 1 or g.scores[0] != 6) return error.SurvivorRound;
-    for (g.gains, g.bodies[0..3]) |gain, crest| if (gain != 0 or !crest.alive) return error.StaleCrest;
+    for (g.gains, g.bodies[0..r.maxPlayers]) |gain, crest| if (gain != 0 or !crest.alive) return error.StaleCrest;
     for (g.awarded, g.coins()) |owner, coin| if (owner != -1 or !coin.alive) return error.StaleAwards;
 
     // The first player used all three shots but still contests coin 1.
     g = .{ .players = 2 };
     g.layout();
-    g.shots = .{ 3, 2, 0 };
+    g.shots = .{ 3, 2, 0, 0 };
     g.bodies[r.coinIndex(0)].pose.x = g.bodies[0].pose.x;
     g.bodies[r.coinIndex(0)].pose.z = g.bodies[0].pose.z - 0.75;
     g.advance();
@@ -1056,9 +1150,8 @@ fn testTables() !void {
         finger.y = 472;
         for (0..21) |_| step(&g, finger);
         step(&g, release(finger));
-        if (g.inn.pos[2] > 12.1) return error.TouchStick;
-        step(&g, click(ui.go(1)));
-        rest(&g, 200);
+        if (g.inn.pos[2] > inn.entrance[2] - 1.3) return error.TouchStick;
+        try sitAt(&g, 0, table, true);
         if (g.inn.mode != .online) return error.OnlineDesk;
         step(&g, click(if (table == 1) ui.join else ui.host));
         if (table == 1) {
@@ -1069,7 +1162,7 @@ fn testTables() !void {
         if (g.inn.ranked != (table == 1) or g.phase != .walk or g.net.mode != .solo or g.role != 0) return error.FalseMatch;
         try finishPhase(&g, .walk, r.walkSeconds, .wait);
         try returnToInn(&g);
-        for (0..3) |seat| {
+        for (0..r.maxPlayers) |seat| {
             var lobby = r.Game{ .role = @intCast(1 + seat), .phase = .wait, .table = table, .inn = .{ .mode = .lan } };
             lobby.prepare();
             lobby.putDown(seat);
@@ -1077,7 +1170,7 @@ fn testTables() !void {
             range.start(&lobby);
             const board = &range.board;
             if (board.localPlayer() != seat or board.player != seat) return error.WrongPracticeSeat;
-            for (0..3) |i| if (board.bodies[i].alive != (i == seat)) return error.ForeignCrest;
+            for (0..r.maxPlayers) |i| if (board.bodies[i].alive != (i == seat)) return error.ForeignCrest;
             rest(board, 170);
             for (0..5) |_| {
                 if (board.phase != .aim or !board.bodies[seat].alive) return error.PracticeLimit;
@@ -1089,9 +1182,9 @@ fn testTables() !void {
             board.fire(d.X * d.s(6));
             rest(board, 4);
             if (board.phase != .rolling) return error.NoPracticeShot;
-            lobby.beginMatch(3);
+            lobby.beginMatch(r.maxPlayers);
             if (lobby.totalShots != 0 or lobby.player != 0 or lobby.drag or lobby.power != 0 or lobby.phase != .arrive) return error.LeakedTurn;
-            for (lobby.bodies[0..3], 0..) |b, i| {
+            for (lobby.bodies[0..r.maxPlayers], 0..) |b, i| {
                 const offset = b.pos() - r.spawn(table, i);
                 if (!b.alive or d.dot(offset, offset) > 0.0001) return error.DirtyStart;
                 if (seat == 0) {
@@ -1107,7 +1200,7 @@ fn testTables() !void {
             }
         }
     }
-    _ = printf("PASS both online practice entries, touch walking, all three practice seats on two layouts, five repeat shots then reset while moving\n");
+    _ = printf("PASS both online practice entries, touch walking, all four practice seats on two layouts, five repeat shots then reset while moving\n");
 }
 
 fn testRanked() !void {
@@ -1149,11 +1242,13 @@ pub fn run() !void {
     var f: d.Frame = undefined;
     d.scene.out = &f;
     try testRanked();
+    try testFloor();
     try testMenu();
     try testTables();
     try testGuests();
     try testMatch(2);
     try testMatch(3);
+    try testMatch(4);
     try testCups();
     try testGuestClock();
     try testControl();

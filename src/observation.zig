@@ -15,7 +15,7 @@ pub const Probe = extern struct {
     eyeY: f32,
     eyeZ: f32,
     local: c_int,
-    duo: c_int,
+    shortRoom: c_int,
     live: c_int,
     placed: c_int,
     inn: c_int,

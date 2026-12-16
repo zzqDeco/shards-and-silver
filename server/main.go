@@ -95,9 +95,9 @@ func tableRoutes(parent context.Context, f *floor, l *league) http.Handler {
 		kind, b, err := c.Read(hello)
 		done()
 		if err != nil || kind != websocket.MessageBinary || len(b) < 4 ||
-			b[0] != 'S' || b[2] != 10 || b[3] > 1 ||
+			b[0] != 'S' || b[2] != protocolVersion || b[3] > 1 ||
 			!(len(b) == 4 && (b[1] == 'S' || b[1] == 'P') || len(b) == 12 && (b[1] == 'R' || b[1] == 'U' || b[1] == 'G')) {
-			c.Close(websocket.StatusPolicyViolation, "expected SS10 and layout")
+			c.Close(websocket.StatusPolicyViolation, fmt.Sprintf("expected protocol %d and layout", protocolVersion))
 			return
 		}
 		// The production casual proxy intentionally strips Authorization.

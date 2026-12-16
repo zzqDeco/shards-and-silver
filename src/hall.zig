@@ -255,6 +255,10 @@ fn rack(t: T, seed: usize) void {
 }
 
 fn tallSeat(t: T) void {
+    stool(t, 0x942e26);
+}
+
+pub fn stool(t: T, leather: u32) void {
     d.shadow(t.move(0, 0.006, 0), 0.887, 0.73, 124);
     for (0..4) |i| {
         const corner = t.yaw(pi * (0.25 + fl(i) * 0.5));
@@ -269,7 +273,7 @@ fn tallSeat(t: T) void {
     for (0..12) |i| box(t.yaw(fl(i) * pi / 6).move(0.663, 1.468, 0), 0.035, 0.047, 0.042, brass, .brass);
     cyl(t.move(0, 1.33, 0), 0.711, 0.149, 12, beam, .wood);
     cyl(t.move(0, 1.393, 0), 0.716, 0.058, 12, brass, .brass);
-    tube(t.move(0, 1.473, 0), 0.671, 0.584, 0.123, 12, 0x942e26, .leather);
+    tube(t.move(0, 1.473, 0), 0.671, 0.584, 0.123, 12, leather, .leather);
 }
 
 fn cask(t: T, time: f32, lit: bool) void {
@@ -665,8 +669,9 @@ pub fn room(g: *const r.Game) void {
         wall(tr(midX, 0, north), hallWidth, 5);
         for (layout.northWindows) |p| lancet(p);
         backRoom(time);
-        if (inView(-6.21, -4.87, 3.14, 3.32)) supperTable(tr(-6.21, -0.318, -4.87).yaw(0.43), time, true);
-        if (inView(3.46, -6.2, 3.03, 3.33)) supperTable(tr(3.46, -0.318, -6.2).yaw(-0.76), time, false);
+        for (layout.suppers, 0..) |top, i| {
+            if (inView(top.p[0], top.p[2], 3.25, 3.45)) supperTable(top, time, i == 0);
+        }
     }
     if (inView(west + 1, midZ, 2.15, hallDepth * 0.5 + 1)) {
         const left = tr(west, 0, midZ).yaw(pi / 2);

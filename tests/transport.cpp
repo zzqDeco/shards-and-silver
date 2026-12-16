@@ -33,7 +33,7 @@ static void handshake() {
         assert(net_status(0)==2);
         if(fault<4){net_drop(1);close(peer);continue;}
         net_drop(0);
-        assert(net_promote()==1 && net_status(0)==2);
+        assert(net_promote(1,0)==1 && net_status(0)==2);
         close(peer);
     }
     close(owner);net_close();
@@ -45,7 +45,7 @@ static void stream() {
     reader.fd=channel(sender); sender.role=2;
     int capacity=2048;
     assert(!setsockopt(sender.fd,SOL_SOCKET,SO_SNDBUF,&capacity,sizeof(capacity)));
-    std::array<uint8_t,1664> data{},received{};
+    std::array<uint8_t,1684> data{},received{};
     for(unsigned i=1;i<=24;i++) {
         data.fill(i);
         sender.write(Packet::table,data.data(),data.size(),i==24);

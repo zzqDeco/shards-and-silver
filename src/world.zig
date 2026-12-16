@@ -64,8 +64,7 @@ pub fn draw(g: *r.Game, dt: f32) void {
             room(g);
             player.draw(g);
             if (g.phase != .opening or d.scene.eye[2] < 19) {
-                bare(g, lanTable);
-                bare(g, onlineTable);
+                for (0..@import("inn.zig").desks.len) |i| @import("table.zig").lobby(i);
             }
             return;
         },

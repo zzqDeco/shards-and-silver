@@ -25,7 +25,7 @@ export fn observe(frame: *Probe, camera: *const d.Camera) void {
     frame.eyeY = camera.eye[1];
     frame.eyeZ = camera.eye[2];
     frame.local = @intCast(game.localPlayer());
-    frame.duo = @intFromBool(game.net.canStartDuo);
+    frame.shortRoom = if (game.net.canStartShort) @intCast(game.net.ready) else 0;
     frame.live = @intFromBool(game.net.live);
     frame.placed = @intCast(game.placed);
     frame.canShoot = @intFromBool(game.net.live and game.phase == .aim and game.player == game.localPlayer() and !game.help);

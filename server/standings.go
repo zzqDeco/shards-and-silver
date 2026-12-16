@@ -3,24 +3,26 @@ package main
 import (
 	"errors"
 	"maps"
+	"slices"
 	"sync"
 	"time"
 )
 
 // Ratings are standings only. They cannot be spent or converted into tokens.
 type result struct {
-	Players [3]string
-	Scores  [3]uint32
+	Players [seats]string
+	Scores  [seats]uint32
 }
 type receipt struct {
 	Result        result
-	Before, After [3]rating
+	Before, After [seats]rating
 }
 type season struct {
-	Ledger   *ledger `json:",omitempty"`
-	Next     uint64
-	Ratings  map[string]rating
-	Receipts map[uint64]receipt
+	Ledger        *ledger `json:",omitempty"`
+	Next          uint64
+	LegacyThrough uint64 // last allocated ID before four-seat play
+	Ratings       map[string]rating
+	Receipts      map[uint64]receipt
 }
 type standings struct {
 	mu     sync.Mutex
@@ -61,13 +63,17 @@ func (s *standings) record(id uint64, r result) (receipt, error) {
 		}
 		return v, nil
 	}
-	if id == 0 || id != s.Next || uint64(r.Scores[0])+uint64(r.Scores[1])+uint64(r.Scores[2]) > 18 {
+	var total uint64
+	for _, score := range r.Scores {
+		total += uint64(score)
+	}
+	if id == 0 || id <= s.LegacyThrough || id != s.Next || total > 18 {
 		return receipt{}, errors.New("invalid finish")
 	}
 	entry := receipt{Result: r}
 
 	for i, who := range r.Players {
-		if who == "" || who == r.Players[(i+1)%3] {
+		if who == "" || slices.Contains(r.Players[:i], who) {
 			return receipt{}, errors.New("invalid roster")
 		}
 
@@ -81,7 +87,7 @@ func (s *standings) record(id uint64, r result) (receipt, error) {
 			return receipt{}, errAdmission
 		}
 		next.Ledger = s.Ledger.clone()
-		draw := r.Scores[0] == r.Scores[1] && r.Scores[1] == r.Scores[2]
+		draw := allTied(r.Scores)
 		next.Ledger.close(id, draw, now)
 	}
 	next.Ratings = maps.Clone(s.Ratings)

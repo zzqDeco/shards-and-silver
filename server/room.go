@@ -8,13 +8,15 @@ import (
 	"time"
 )
 
-// Protocol 10 relays the same little-endian packets used at the LAN table.
+// Protocol 11 relays the same little-endian packets used at the LAN table.
 // Only the first seat simulates physics. The broker owns membership and routes.
 const (
-	moveBytes     = 44
-	snapshotBytes = 1544
-	roleOffset    = 20        // Snapshot.gesture.role
-	frameBudget   = 120 << 10 // payload bytes per second in each direction per table
+	protocolVersion = 11
+	seats           = 4
+	moveBytes       = 44
+	snapshotBytes   = 1684
+	roleOffset      = 20        // Snapshot.gesture.role
+	frameBudget     = 120 << 10 // payload bytes per second in each direction per table
 )
 
 type player struct {
@@ -24,7 +26,7 @@ type player struct {
 	offer   uint64
 	out     chan []byte
 	stop    func()
-	seat    int // 0 while queued, 1 for the host, 2 and 3 for guests
+	seat    int // 0 while queued, 1 for the host, 2 to 4 for guests
 	credit  float64
 	updated time.Time
 }
@@ -32,7 +34,7 @@ type player struct {
 type floor struct {
 	mu      sync.Mutex
 	lines   [2][]*player
-	table   [3]*player
+	table   [seats]*player
 	started time.Time
 	bytes   int64
 }
@@ -46,7 +48,7 @@ func (f *floor) join(p *player, layout byte) bool {
 	}
 	line := &f.lines[layout]
 	*line = append(*line, p)
-	if len(*line) < 3 {
+	if len(*line) < seats {
 		announce(*line)
 		return true
 	}
@@ -97,7 +99,7 @@ func (f *floor) leave(p *player) {
 func (p *player) spend(n int, now time.Time) bool {
 	rate := float64(frameBudget / 16)
 	if p.seat == 1 && p.account == "" {
-		rate *= 14
+		rate *= 16 - (seats - 1)
 	}
 	p.credit = min(rate/2, p.credit+now.Sub(p.updated).Seconds()*rate)
 	p.updated = now
@@ -117,7 +119,7 @@ func (f *floor) forward(p *player, b []byte) bool {
 			return false
 		}
 		to = int(binary.LittleEndian.Uint32(b[roleOffset:]))
-		if to != 2 && to != 3 {
+		if to < 2 || to > seats {
 			return false
 		}
 	} else if len(b) != moveBytes || binary.LittleEndian.Uint32(b) != uint32(p.seat) {

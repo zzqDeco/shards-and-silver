@@ -44,13 +44,12 @@ pub fn pad(x: f32) Rect {
     return if (x < padThreshold) cancelRight else cancelLeft;
 }
 
-pub const use = area(640, 525, 260, 64);
+pub const closeTable = area(923, 198, 124, 56);
+pub const resumeWalk = area(640, 352, 308, 66);
+pub const quit = area(640, 436, 308, 66);
 pub const stand = area(801, 601, 242, 63);
 pub const chat = area(504, 601, 308, 63);
 pub const reset = area(159, 640, 200, 58);
-pub fn go(i: usize) Rect {
-    return area(395 + 245 * d.fl(i), 632, 225, 60);
-}
 pub fn found(i: usize) Rect {
     return area(505 + 270 * d.fl(i % 2), 324 + 57 * d.fl(i / 2), 247, 50);
 }

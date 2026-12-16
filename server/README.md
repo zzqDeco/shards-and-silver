@@ -4,7 +4,7 @@ The default service runs casual games. The [ranked integration and review checkl
 
 ## Casual relay
 
-Table I can match **three players on the same layout**. Clients open outbound WebSockets. The first seat runs the existing physics simulation and decides scores. The relay assigns seats, restricts each client to its own messages and forwards the results to the other seats. An untrusted host can influence a result. Use this service for casual play only.
+Table I can match **four players on the same layout**. Clients open outbound WebSockets. The first seat runs the existing physics simulation and decides scores. The relay assigns seats, restricts each client to its own messages and forwards the results to the other seats. An untrusted host can influence a result. Use this service for casual play only.
 
 ## Test on a Mac
 
@@ -18,11 +18,11 @@ scripts/replay.py --relay --second --bilingual --rematch --leave
 scripts/replay.py --relay-loss
 ```
 
-Each replay runs its own process on a random loopback port and starts hidden game windows. The first two runs check practice, clean setup, all three seats, cancellations, totals and rematch. The third stops the service during matchmaking and verifies that practice and leaving the table still work. The client harness permits plain WebSockets only on IPv4 loopback. Go tests exercise WSS with the standard test server's local TLS fixture.
+Each replay runs its own process on a random loopback port and starts hidden game windows. The first two runs check practice, clean setup, all four seats, cancellations, totals and rematch. The third stops the service during matchmaking and verifies that practice and leaving the table still work. The client harness permits plain WebSockets only on IPv4 loopback. Go tests exercise WSS with the standard test server's local TLS fixture.
 
 ## Configure the game
 
-Use the same public endpoint for all three clients. Release builds require `wss` with normal system trust and the path `/shards/v1/play`. Use a URL without user information, query strings or fragments. The endpoint is public build metadata. Keep secrets out of it.
+Use the same public endpoint for all four clients. Release builds require `wss` with normal system trust and the path `/shards/v1/play`. Use a URL without user information, query strings or fragments. The endpoint is public build metadata. Keep secrets out of it.
 
 ```sh
 export SHARDS_ONLINE_URL=wss://game.example.org/shards/v1/play
@@ -60,8 +60,8 @@ Review the [Caddy WebSocket reload behavior](https://caddyserver.com/docs/caddyf
 
 ## Casual bounds and failure behavior
 
-- One active table per process, up to two waiting players per layout and twelve WebSocket handlers including handshakes. A full table declines new admissions.
+- One active table per process, up to three waiting players per layout and twelve WebSocket handlers including handshakes. A full table declines new admissions.
 - Each connection gets a five-second hello deadline and a 30-minute total session budget including queue time. A dropout ends the match. There is no reconnect, account, persistence or rating service.
-- Each seat sends a four-byte hello containing `SS`, the numeric protocol version 10 and layout 0 or 1. Waiting messages carry a count. A seating message assigns role 1, 2 or 3. Gameplay uses protocol 10 little-endian moves (44 bytes) and snapshots (1,544 bytes).
+- Each seat sends a four-byte hello containing `SS`, the numeric protocol version 11 and layout 0 or 1. Waiting messages carry a count. A seating message assigns role 1, 2, 3 or 4. Gameplay uses protocol 11 little-endian moves (44 bytes) and snapshots (1,684 bytes). The casual host sends each guest up to 18 periodic snapshots per second, plus immediate events. Protocol 10 clients require a matching older server.
 - Sustained game payload is limited to 120 KiB/s per direction across the table, with a half-second burst allowance. This excludes TLS, WebSocket, HTTP and network overhead. Slow peers, invalid packets and excess traffic end the table. The relay reports aggregate payload and duration when it closes.
 - There is no user authentication. Public visitors can occupy the single table. Keep this a small playtest. Reassess admission control and server-authoritative scoring before opening ranked play.

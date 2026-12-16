@@ -20,7 +20,8 @@ const Style = struct {
 const moon = Style{ .dark = 0x382329, .cast = 0xae6230, .rim = 0xffcd71, .core = 0x055959, .glow = 0x6afde0, .metal = .brass };
 const raven = Style{ .dark = 0x22182b, .cast = 0x343555, .rim = 0xc2c3df, .core = 0x951d32, .glow = 0xff9247, .metal = .silver };
 const dusk = Style{ .dark = 0x191c3d, .cast = 0x53678a, .rim = 0xb9e1ff, .core = 0x532f92, .glow = 0xda9eff, .metal = .silver };
-const styles = [_]Style{ moon, raven, dusk };
+const amber = Style{ .dark = 0x40221a, .cast = 0x90562d, .rim = 0xffdc85, .core = 0xad6011, .glow = 0xffbf44, .metal = .brass };
+const styles = [@import("rules.zig").maxPlayers]Style{ moon, raven, dusk, amber };
 
 pub fn glow(index: usize) u32 {
     return styles[index].glow;

@@ -1,4 +1,4 @@
-// One listening table, two independent non-blocking TCP streams. The socket
+// One listening table, three independent non-blocking TCP streams. The socket
 // determines the seat, never a player number supplied by a client.
 #include <arpa/inet.h>
 #include <cerrno>
@@ -31,7 +31,7 @@ struct Header {
 static_assert(sizeof(Header)==8);
 constexpr uint32_t magic=0x53534c4e;
 // The playable bounds and starting layouts are shared client constants.
-constexpr uint8_t version=10;
+constexpr uint8_t version=11;
 using Clock=std::chrono::steady_clock;
 using namespace std::chrono_literals;
 #ifdef SHARDS_TEST
@@ -189,7 +189,7 @@ struct Table {
     bool host=false;
     int listener=-1;
     uint32_t address=0,pin=0;
-    Peer peers[2];
+    Peer peers[3];
 } table;
 
 }
@@ -202,13 +202,13 @@ extern "C" int net_browse(uint32_t *out,int count){
     return discovery.list(out,count);
 }
 extern "C" void net_drop(int slot){table.peers[slot].drop();}
-extern "C" int net_promote(){
-    // The first connection may still be completing its handshake. Only
-    // transfer the other live stream after the first socket has gone.
-    if(table.peers[0].fd>=0)return 0;
-    table.peers[0]=table.peers[1];
-    table.peers[0].role=2;
-    table.peers[1]=Peer{};
+extern "C" int net_promote(int from,int to){
+    auto &source=table.peers[from];
+    auto &dest=table.peers[to];
+    if(dest.fd>=0 || !source.role)return 0;
+    dest=source;
+    dest.role=to+2;
+    source=Peer{};
     return 1;
 }
 extern "C" void net_drain(){
@@ -248,7 +248,7 @@ extern "C" int net_open(int server,uint32_t code){
         table.listener=fd;addr.sin_addr.s_addr=htonl(table.address);
         int on=1;
         if(setsockopt(fd,SOL_SOCKET,SO_REUSEADDR,&on,sizeof(on)) ||
-           bind(fd,(sockaddr*)&addr,sizeof(addr)) || listen(fd,2)){net_close();return -1;}
+           bind(fd,(sockaddr*)&addr,sizeof(addr)) || listen(fd,3)){net_close();return -1;}
         table.pin=100000+arc4random_uniform(900000);
 #ifdef SHARDS_TEST
         if(testOnly)table.pin=123456;
@@ -280,7 +280,7 @@ extern "C" int net_accept(){
     close(fd);
     return 0;
 }
-// 0 = empty or logging in, -1 = disconnected, 2/3 = authenticated role.
+// 0 = empty or logging in, -1 = disconnected, 2..4 = authenticated role.
 extern "C" int net_status(int slot){
     auto &p=table.peers[slot];
     if(p.fd<0)return 0;
@@ -309,7 +309,7 @@ extern "C" int net_status(int slot){
         const uint32_t ok=htonl(p.role);
         p.write(Packet::seat,&ok,sizeof(ok));
     }else{
-        if(value!=2 && value!=3)return -1;
+        if(value<2 || value>4)return -1;
         p.role=int(value);
     }
     printf("LAN authenticated role=%s protocol=%u seat=%d\n",table.host?"host":"guest",version,p.role-1);

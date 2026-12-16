@@ -99,7 +99,7 @@ func (p *provider) claim(ctx context.Context, id string, layout byte, period uin
 	}
 	return p.read(ctx, "claim", request{Account: id, Layout: layout, Period: period})
 }
-func (p *provider) authorize(ctx context.Context, id uint64, layout byte, ids [3]string, offers [3]uint64) error {
+func (p *provider) authorize(ctx context.Context, id uint64, layout byte, ids [seats]string, offers [seats]uint64) error {
 	v, err := p.call(ctx, "authorize", request{Match: id, Layout: layout, Players: ids[:], Offers: offers[:]}, "")
 	if err != nil || !v.Authorized {
 		return errors.New("admission declined")

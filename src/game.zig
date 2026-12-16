@@ -13,6 +13,8 @@ export fn game_update(input: *const d.Input, frame: *d.Frame) void {
     const previous = game.language;
     const visible = warmup.update(&game, input.*);
     if (previous != game.language) save_language(@intFromBool(game.locale() == .zh));
+    frame.mouseLook = @intFromBool(input.touch == 0 and visible.phase == .welcome and
+        visible.inn.mode == .floor and !visible.help and frame.quit == 0);
     effects.step(visible, input.dt);
     @import("camera.zig").update(visible, frame, input.dt);
     @import("world.zig").draw(visible, input.dt);

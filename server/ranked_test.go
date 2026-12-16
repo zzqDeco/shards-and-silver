@@ -54,7 +54,7 @@ func (a *sampleAccounts) claim(_ context.Context, id string, layout byte, period
 	a.gifts[id] = period
 	return a.status(id, layout), nil
 }
-func (a *sampleAccounts) authorize(_ context.Context, match uint64, layout byte, ids [3]string, offers [3]uint64) error {
+func (a *sampleAccounts) authorize(_ context.Context, match uint64, layout byte, ids [seats]string, offers [seats]uint64) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	for i, id := range ids {
@@ -71,9 +71,9 @@ type arena struct {
 	ctx      context.Context
 	l        *league
 	a        *sampleAccounts
-	urls     [4]string
-	sessions [4]string
-	offers   [3]uint64
+	urls     [seats + 1]string
+	sessions [seats + 1]string
+	offers   [seats]uint64
 }
 
 func isolated(t *testing.T, worker string) *arena {
@@ -110,7 +110,7 @@ func (s *arena) open(i int, op byte, layout byte, order uint64) *websocket.Conn 
 		s.Fatal(err)
 	}
 	s.Cleanup(func() { c.CloseNow() })
-	msg := []byte{'S', op, 10, layout}
+	msg := []byte{'S', op, protocolVersion, layout}
 	if op != 'S' && op != 'P' {
 		msg = le.AppendUint64(msg, order)
 	}
@@ -155,7 +155,7 @@ func TestGiftAndIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.CloseNow()
-	b.send(c, []byte{'S', 'P', 10, 0})
+	b.send(c, []byte{'S', 'P', protocolVersion, 0})
 	b.expect(c, 'U')
 	s := isolated(t, "")
 	query := func(i int, op byte, order uint64) []byte {
@@ -175,10 +175,10 @@ func TestGiftAndIsolation(t *testing.T) {
 		!bytes.Equal(claim, query(0, 'P', 0)) || !bytes.Equal(v, query(1, 'P', 0)) {
 		t.Fatal("claim deduplication")
 	}
-	for i := range 3 {
+	for i := range seats {
 		c := s.open(i, 'S', 0, 0)
 		got := s.read(c)
-		if i < 2 && got[0] != 'W' || i == 2 && got[0] != 'S' {
+		if i < seats-1 && got[0] != 'W' || i == seats-1 && got[0] != 'S' {
 			t.Fatal(got)
 		}
 	}
@@ -196,9 +196,9 @@ func withWorker(t *testing.T) *arena {
 	s.l.tick = 2 * time.Millisecond
 	return s
 }
-func (s *arena) seat(layout byte) ([3]*websocket.Conn, uint64) {
+func (s *arena) seat(layout byte) ([seats]*websocket.Conn, uint64) {
 	s.Helper()
-	var c [3]*websocket.Conn
+	var c [seats]*websocket.Conn
 	var id uint64
 	for i := range c {
 		offer := s.offers[i]
@@ -206,8 +206,10 @@ func (s *arena) seat(layout byte) ([3]*websocket.Conn, uint64) {
 			offer = 51 + uint64(layout)
 		}
 		c[i] = s.open(i, 'R', layout, offer)
-		if i < 2 {
-			s.until(c[i], 'W')
+		if i < seats-1 {
+			if msg := s.until(c[i], 'W'); msg[1] != byte(i+1) {
+				s.Fatal("premature start or wrong queue count")
+			}
 		}
 		if i == 0 && s.read(s.open(0, 'R', layout, offer))[0] != 'X' {
 			s.Fatal("duplicate entrant")
@@ -233,7 +235,8 @@ func TestRankedNativeMatch(t *testing.T) {
 		s.send(c[0], bad)
 		s.until(c[1], 'P')
 		s.until(c[2], 'P')
-		if s.read(s.open(3, 'U', layout, id))[0] != 'X' || s.read(s.open(0, 'U', layout, id+1))[0] != 'X' {
+		s.until(c[3], 'P')
+		if s.read(s.open(seats, 'U', layout, id))[0] != 'X' || s.read(s.open(0, 'U', layout, id+1))[0] != 'X' {
 			t.Fatal("seat stolen")
 		}
 		c[0] = s.open(0, 'U', layout, id)
@@ -252,7 +255,7 @@ func TestRankedNativeMatch(t *testing.T) {
 		for {
 			b := s.read(c[0])
 			if b[0] == 'T' {
-				var final [3]uint32
+				var final [seats]uint32
 				for i, p := range c {
 					if i != 0 {
 						b = s.read(p)
@@ -264,7 +267,7 @@ func TestRankedNativeMatch(t *testing.T) {
 					if len(frame) != snapshotBytes || frame[28] != 7 {
 						t.Fatal("no final")
 					}
-					var scores [3]uint32
+					var scores [seats]uint32
 					for j := range scores {
 						scores[j] = le.Uint32(frame[64+4*j:])
 					}
@@ -303,7 +306,7 @@ func TestRankedNativeMatch(t *testing.T) {
 				t.Logf("layout %d shots %d server totals %v", layout, last, final)
 				break
 			}
-			for i := 1; i <= 2; i++ {
+			for i := 1; i < seats; i++ {
 				x := s.read(c[i])
 				// The server rewrites the recipient seat, never the simulation.
 				if len(x) != snapshotBytes || x[roleOffset] != byte(i+1) || !bytes.Equal(x[:roleOffset], b[:roleOffset]) || !bytes.Equal(x[roleOffset+4:], b[roleOffset+4:]) {
@@ -356,23 +359,24 @@ func TestAbandonedMatch(t *testing.T) {
 	}
 }
 
-// Hold the third writer at the actual outbound queue. Kernel socket buffers
+// Hold the fourth writer at the actual outbound queue. Kernel socket buffers
 // vary by platform and would make a fixed sleep an unreliable regression test.
 func TestRankedSlowSeat(t *testing.T) {
 	s := withWorker(t)
-	c := [2]*websocket.Conn{}
+	c := [seats - 1]*websocket.Conn{}
 	for i := range c {
 		c[i] = s.open(i, 'R', 0, 51)
 		s.until(c[i], 'W')
 	}
-	slow := &player{account: "2", offer: 51, out: make(chan []byte, 32)}
+	slow := &player{account: "3", offer: 51, out: make(chan []byte, 32)}
 	if !s.l.queue(slow, 0) {
-		t.Fatal("third seat refused")
+		t.Fatal("fourth seat refused")
 	}
 	welcome := s.until(c[0], 'S')
 	id := le.Uint64(welcome[2:])
 	s.until(c[1], 'S')
-	if b := <-slow.out; len(b) != 10 || b[1] != 3 || le.Uint64(b[2:]) != id {
+	s.until(c[2], 'S')
+	if b := <-slow.out; len(b) != 10 || b[1] != seats || le.Uint64(b[2:]) != id {
 		t.Fatal("lost seating")
 	}
 	ready := make([]byte, moveBytes)
@@ -381,7 +385,7 @@ func TestRankedSlowSeat(t *testing.T) {
 		ready[0] = byte(i + 1)
 		s.send(p, ready)
 	}
-	ready[0] = 3
+	ready[0] = seats
 	if !s.l.move(slow, ready) {
 		t.Fatal("ready refused")
 	}
@@ -393,7 +397,7 @@ func TestRankedSlowSeat(t *testing.T) {
 			}
 		}
 		if tick >= 64 && tick%8 == 0 {
-			if b := <-slow.out; len(b) != snapshotBytes || b[roleOffset] != 3 {
+			if b := <-slow.out; len(b) != snapshotBytes || b[roleOffset] != seats {
 				t.Fatal("slow reader lost its seat")
 			}
 		}
@@ -404,11 +408,11 @@ func TestRankedSlowSeat(t *testing.T) {
 			t.Fatal("disconnect did not pause")
 		}
 	}
-	back := s.open(2, 'U', 0, id)
-	if b := s.until(back, 'S'); b[1] != 3 || le.Uint64(b[2:]) != id {
+	back := s.open(3, 'U', 0, id)
+	if b := s.until(back, 'S'); b[1] != seats || le.Uint64(b[2:]) != id {
 		t.Fatal("resumed a different seat or table")
 	}
-	for _, p := range []*websocket.Conn{c[0], c[1], back} {
+	for _, p := range []*websocket.Conn{c[0], c[1], c[2], back} {
 		if s.until(p, 'P')[1] != 0 || len(s.read(p)) != snapshotBytes {
 			t.Fatal("did not resume physics")
 		}
@@ -469,18 +473,18 @@ func TestRankedControlOverflowIsLocal(t *testing.T) {
 func TestMacReplay(t *testing.T) {
 	name := os.Getenv("SHARDS_RANKED_CAPTURE")
 	if name == "" {
-		t.Skip("set SHARDS_RANKED_CAPTURE for a local three-client replay")
+		t.Skip("set SHARDS_RANKED_CAPTURE for a local four-client replay")
 	}
 	s := withWorker(t)
 	s.l.tick = 50 * time.Millisecond
 	cmd := exec.CommandContext(s.ctx, "scripts/replay.py", "--ranked", "--bilingual", "--out", "captures/"+name)
 	cmd.Dir = ".."
-	cmd.Env = append(os.Environ(), "SHARDS_FIXTURES="+strings.Join(s.urls[:3], ","))
+	cmd.Env = append(os.Environ(), "SHARDS_FIXTURES="+strings.Join(s.urls[:seats], ","))
 	data, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("%v %s", err, data)
 	}
-	if s.a.admissions != 1 || len(s.l.book.Receipts) != 1 || len(s.a.gifts) != 3 {
+	if s.a.admissions != 1 || len(s.l.book.Receipts) != 1 || len(s.a.gifts) != seats {
 		t.Fatal("incomplete replay", s.a.admissions, len(s.l.book.Receipts), len(s.a.gifts))
 	}
 	t.Log(string(data))
@@ -495,7 +499,7 @@ func TestRollingReconnect(t *testing.T) {
 		move[0], move[8] = byte(i+1), 4
 		s.send(p, move)
 	}
-	s.until(c[0], 3)
+	s.until(c[0], seats)
 	move := make([]byte, moveBytes)
 	move[0], move[8], move[40] = 1, 4, 1
 	le.PutUint32(move[20:], math.Float32bits(1))
@@ -555,8 +559,8 @@ func TestPaidTable(t *testing.T) {
 	h := httptest.NewServer(tableRoutes(ctx, &floor{}, l))
 	defer h.Close()
 	s := &arena{T: t, ctx: ctx, l: l}
-	var ids [3]string
-	for i, name := range []string{"apple", "berry", "cherry"} {
+	var ids [seats]string
+	for i, name := range []string{"apple", "berry", "cherry", "date"} {
 		id, auth := fixtureUser(t, a, name)
 		ids[i] = id
 		s.urls[i] = strings.Replace(h.URL, "http:", "ws:", 1) + playPath
@@ -582,12 +586,12 @@ func TestPaidTable(t *testing.T) {
 		}
 		time.Sleep(time.Millisecond)
 	}
-	balances(t, a.book, ids, [3]int64{10, 10, 10})
+	balances(t, a.book, ids, [seats]int64{10, 10, 10, 10})
 	c, _ := s.seat(0)
-	balances(t, a.book, ids, [3]int64{5, 5, 5})
+	balances(t, a.book, ids, [seats]int64{5, 5, 5, 5})
 	c[2].CloseNow()
 	s.until(c[0], 'D')
-	balances(t, a.book, ids, [3]int64{10, 10, 10})
+	balances(t, a.book, ids, [seats]int64{10, 10, 10, 10})
 	c, id := s.seat(0)
 	for i, client := range c {
 		m := make([]byte, moveBytes)
@@ -625,10 +629,10 @@ func TestPaidTable(t *testing.T) {
 		s.send(c[b[12]], m)
 		serial++
 	}
-	balances(t, a.book, ids, [3]int64{5, 5, 5})
+	balances(t, a.book, ids, [seats]int64{5, 5, 5, 5})
 	restored := reopen(t, filepath.Dir(a.book.path), demoRules)
 	if restored.book.Ledger.Admissions[id].Status != "spent" || len(restored.book.Receipts) != 1 || restored.book.lookup(ids[0]).Played != 1 {
 		t.Fatal("non-atomic game result")
 	}
-	t.Logf("three authenticated players, dropped table refunded, %d shots, one paid result persisted", serial)
+	t.Logf("four authenticated players, dropped table refunded, %d shots, one paid result persisted", serial)
 }

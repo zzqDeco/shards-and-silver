@@ -196,7 +196,7 @@ fn button(in: d.Input, area: ui.Rect, title: []const u8) void {
 }
 
 fn welcome(g: *const r.Game, in: d.Input) void {
-    if (g.inn.mode == .floor) {
+    if (g.inn.mode == .menu) {
         sign(172.5, 31, "SHARDS", 5, true);
         sign(172.5, 86, "& SILVER", 3, false);
         const glint = @round(4 * @max(0, @sin(g.clock * 1.83)));
@@ -208,26 +208,22 @@ fn welcome(g: *const r.Game, in: d.Input) void {
     text(lang.x, lang.y - 1, 21, paper, g.locale().other().copy().language);
     const w = g.words();
     const a = g.inn;
-    if (a.mode != .floor) back(in, w.back);
+    if (a.mode != .floor and a.mode != .menu) back(in, w.back);
     if ((a.mode == .gift or a.mode == .entry) and !a.profile.loading() and account_signed_in() != 0) button(in, ui.account, w.signOut);
     if (g.net.errorHint) |hint| {
         cut(640, 139, 640, 47, ink, 215);
         fitted(640, 139, 21, 600, 0xffb588, hint.text(g.locale()));
     }
     switch (a.mode) {
+        .menu => {
+            folio(360, 478, 330);
+            text(640, 254, 33, honey, w.menu);
+            filigree(640, 292, 210);
+            button(in, ui.resumeWalk, w.resumeWalk);
+            button(in, ui.quit, w.quit);
+        },
         .floor => {
-            const labels = [_][]const u8{ w.bar, w.tableOne, w.tableTwo };
-            if (a.nearby()) |target| if (a.heading == null) {
-                button(in, ui.use, if (target == .counter) w.sit else labels[@backingInt(target)]);
-            };
-            for (labels, 0..) |label, i| {
-                const area = ui.go(i);
-                const gold = area.hot(in) or (a.heading != null and @backingInt(a.heading.?) == i);
-                plaque(area.x, area.y, area.w, area.h - 7, if (gold) honey else bronze);
-                fitted(area.x, area.y, 23, 200, if (gold) honey else paper, label);
-            }
-            const mobile = in.touch != 0;
-            if (mobile or a.gesture == .move) {
+            if (in.touch != 0) {
                 const x = if (a.gesture == .move) a.x else 139;
                 const y = if (a.gesture == .move) a.y else 569;
                 for (0..24) |i| {
@@ -237,8 +233,6 @@ fn welcome(g: *const r.Game, in: d.Input) void {
                 }
                 diamond(x + a.stick[0] * 57, y + a.stick[2] * 57, 9, honey);
             }
-            cut(640, 687, 675, 32, ink, 183);
-            fitted(640, 687, 18, 640, faded, if (mobile) w.walkTouch else w.walkKey);
         },
         .sitting, .rising => {},
         .stool, .talking, .gift => {
@@ -261,6 +255,7 @@ fn welcome(g: *const r.Game, in: d.Input) void {
         .entry => {
             const profile = &a.profile;
             folio(365, 756, 462);
+            closeTable(in, w.back);
             text(640, 200, 33, honey, w.ranked);
             filigree(640, 243, 252);
             var buf: [128]u8 = undefined;
@@ -275,6 +270,7 @@ fn welcome(g: *const r.Game, in: d.Input) void {
         .online, .lan => {
             const lan = a.mode == .lan;
             folio(365, 756, 462);
+            closeTable(in, w.close);
             text(640, 200, 33, honey, if (lan) w.tableTwo else w.tableOne);
             if (lan) {
                 fitted(640, 265, 22, 437, paper, w.nearby);
@@ -307,6 +303,14 @@ fn welcome(g: *const r.Game, in: d.Input) void {
             button(in, ui.join, if (lan) w.manual else w.ranked);
         },
     }
+}
+
+fn closeTable(in: d.Input, caption: []const u8) void {
+    const area = ui.closeTable;
+    const hot = area.hot(in);
+    plaque(area.x, area.y, area.w, area.h - 4, if (hot) honey else brass);
+    for (r.sides) |signY| line(area.x - 45, area.y - signY * 8, area.x - 29, area.y + signY * 8, 3, honey, 255);
+    fitted(area.x + 13, area.y, 21, area.w - 52, if (hot) honey else paper, caption);
 }
 
 fn back(in: d.Input, caption: []const u8) void {
@@ -521,7 +525,7 @@ fn results(g: *const r.Game, in: d.Input) void {
             var buf: [128]u8 = undefined;
             var detail: [164]u8 = undefined;
             const title = rank.label(g.words(), &buf);
-            const tied = g.scores[0] == g.scores[1] and g.scores[1] == g.scores[2];
+            const tied = g.scores[0] == g.scores[1] and g.scores[1] == g.scores[2] and g.scores[2] == g.scores[3];
             fitted(640, 496, 26, 446, honey, if (tied) g.words().unscored else if (rank.played <= 5) title else format(&detail, "{s}   ({d})", .{ title, delta }) catch unreachable);
         } else if (g.role == 1) {
             button(in, ui.rematch, g.words().rematch);
@@ -559,7 +563,7 @@ fn practice(g: *const r.Game, in: d.Input) void {
                 .waiting => {
                     fitted(680, 54, 21, 180, paper, w.queueing);
                     num(798, 53, 23, honey, g.net.connected);
-                    text(826, 53, 21, faded, "/3");
+                    text(826, 53, 21, faded, "/4");
                 },
             }
         } else {
@@ -567,10 +571,10 @@ fn practice(g: *const r.Game, in: d.Input) void {
             fitted(445, 53, 21, 218, honey, w.warmup);
             for (g.net.digits, 0..) |ch, i| num(583 + fl(i) * 29 + fl(i / 3) * 12, 53, 28, paper, ch - '0');
             num(891, 53, 23, honey, g.net.connected);
-            text(916, 53, 21, faded, "/3");
+            text(916, 53, 21, faded, "/4");
         }
         if (!g.drag) {
-            if (g.net.canStartDuo) button(in, ui.duo, w.duo);
+            if (g.net.canStartShort) button(in, ui.duo, if (g.net.connected == 3) w.trio else w.duo);
             if (g.phase != .setting) button(in, ui.reset, w.fresh);
         }
     }
@@ -588,7 +592,10 @@ pub fn draw(g: *const r.Game, in: d.Input) void {
     if (g.training) return practice(g, in);
     switch (g.phase) {
         .opening, .buy, .setting, .returning => return,
-        .welcome => welcome(g, in),
+        .welcome => {
+            if (g.inn.mode == .floor and in.touch == 0) return;
+            welcome(g, in);
+        },
         .choose => {
             if (g.net.mode == .entering) {
                 keypad(g, in);

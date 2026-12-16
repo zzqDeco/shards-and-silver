@@ -1,6 +1,6 @@
 # Ranked play · pre-release
 
-The public service currently runs casual matches only. An isolated build supports private game accounts on Mac and iPhone. Visit the keeper or choose Ranked at Table I to sign in, register, or recover an account. Free practice and casual play need no account.
+This local build requires four players for a ranked match and supports private game accounts on Mac and iPhone. Visit the keeper or choose Ranked at Table I to sign in, register, or recover an account. Free practice and casual play need no account.
 
 ## Game tokens
 
@@ -13,7 +13,7 @@ The public service currently runs casual matches only. An isolated build support
 
 These integers are game balances. There is no cash value, blockchain, shop, transfer or payout. The server owns the clock and admission price. A changed quote requires confirmation again. Waiting, local practice, casual matches and LAN matches are free.
 
-All three holds commit together after matchmaking. A failed admission leaves every balance untouched. After disconnection the hold remains until the player returns or the table times out. A cancellation, failed game, expired table or three-way tie returns each original hold once. A valid result consumes the holds in the same commit as the three updated ratings and match receipt. Partial ties count. At startup any remaining incomplete tables are refunded at the original prices.
+All four holds commit together after matchmaking. A failed admission leaves every balance untouched. After disconnection the hold remains until the player returns or the table times out. A cancellation, failed game, expired table or four-way tie returns each original hold once. A valid result consumes the holds in the same commit as all four updated ratings and match receipt. Partial ties count. At startup any remaining incomplete tables are refunded at the original prices.
 
 ## Account and recovery
 
@@ -25,12 +25,12 @@ Save the single-use recovery code privately. A successful recovery retains the I
 
 Table I shows the selected map, placement progress or rank, balance and quoted entry amount. Confirm to queue. Practice is local. Once seated, the referee rebuilds the board and accepts only turn inputs from the assigned seat. The server runs the same Zig rules and 120 Hz Jolt physics as the game, sends 20 snapshots per second and scores three rounds. The result uses total silver, with ties sharing a place. Casual and LAN matches never enter these standings.
 
-The following parameters are specific to this game. The design draws on [Glicko](https://www.glicko.net/glicko/glicko.pdf) and [Riot's explanation of MMR and LP](https://support-leagueoflegends.riotgames.com/hc/en-us/articles/4405781372051-MMR-Rank-and-LP).
+Four-seat rating parameters are provisional for local play. The design draws on [Glicko](https://www.glicko.net/glicko/glicko.pdf) and [Riot's explanation of MMR and LP](https://support-leagueoflegends.riotgames.com/hc/en-us/articles/4405781372051-MMR-Rank-and-LP).
 
-* Hidden MMR starts at 1500 with uncertainty RD 200. Each valid match is one rating period. A higher total than a rival earns 1, a tie 0.5, a loss 0. Average the two comparisons, with each contributing half the normal Glicko information. Calculate all changes from pre-match ratings. RD cannot fall below 50. Each complete idle day adds 225 to its variance, capped at RD 200. Inactivity alone leaves MMR and LP unchanged.
-* Match the oldest compatible trio on one layout, preferring the narrowest spread around the oldest eligible player. Each player's allowable gap starts at 100 MMR, widens by 50 every 15 seconds and stops at 350. Both players in every pair must accept the gap.
+* Hidden MMR starts at 1500 with uncertainty RD 200. Each valid match is one rating period. A higher total than a rival earns 1, a tie 0.5, a loss 0. Average all three comparisons, each contributing one third of the Glicko information. Calculate all changes from pre-match ratings. RD cannot fall below 50. Each complete idle day adds 225 to its variance, capped at RD 200. Inactivity alone leaves MMR and LP unchanged.
+* Match the oldest compatible group of four on one layout, preferring the narrowest spread around the oldest eligible player. Each player's allowable gap starts at 100 MMR, widens by 50 every 15 seconds and stops at 350. Both players in every pair must accept the gap.
 * First five valid games update MMR immediately. Game five assigns cumulative LP equal to rounded 1.5 × (MMR − RD/2 − 1100), floored at zero. Each 100 LP advances one division. Bronze, Silver, Gold, Platinum and Diamond each run III, II, I. Crown begins at 1500. Crossing down uses the same thresholds, retaining any remainder.
-* Afterwards the change is 48 × (actual − expected) plus a catch-up term, rounded once at the end. The term is (target − LP) / 25 capped at ±10. Target is 1.5 × (pre-game MMR − 1100), floored at zero. A solo first gains 6–40, second moves within ±12, last loses 6–40. Tied first gains 0–24, tied last loses 0–24. LP never goes negative. A three-way tie is recorded with no rating or placement change.
+* Afterwards the change is 48 × (actual − expected) plus a catch-up term, rounded once at the end. The term is (target − LP) / 25 capped at ±10. Target is 1.5 × (pre-game MMR − 1100), floored at zero. A solo first gains 6–40, second and third move within ±12, last loses 6–40. Tied first gains 0–24, tied last loses 0–24. LP never goes negative. A four-way tie is recorded with no rating or placement change.
 * A disconnect pauses play for up to 60 seconds from the first missing seat. Only the original verified account can reclaim its missing seat in that match and layout. Expired or interrupted games award nothing. The last result can be retrieved while the table is retained. Repeating a match ID with the same result returns the original receipt. Conflicting results fail. A service restart preserves settled standings and receipts. It ends live matches.
 
 ### Slow connections
@@ -53,9 +53,11 @@ go vet ./...
 go test -race -count=1 -timeout=180s ./...
 ```
 
-The separate three-window replay uses synthetic identities and a temporary account provider. It verifies game presentation only. It does not establish that login is deployed.
+The separate four-window replay uses synthetic identities and a temporary account provider. It verifies game presentation only. It does not establish that login is deployed.
 
 ## Private storage and backups
+
+The four-seat service reads old three-seat snapshots and writes version 2. Historical results and refunds apply only to the three original players. Older binaries cannot read version 2. Keep the corresponding original snapshot separately when testing an upgrade.
 
 One process holds an exclusive directory lock. A snapshot contains player password verifiers, recovery code hashes, balances, a journal, seat charges, placement progress, MMR and results. The service writes a private file, syncs it, atomically publishes it and syncs the parent directory before acknowledging. A storage failure closes admissions and changes the health check to 503. A missing or damaged player file blocks startup. The checksum detects accidental corruption and does not encrypt data. Use private storage and protect every backup like the live database.
 

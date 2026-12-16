@@ -6,7 +6,7 @@ extern fn body_spin(id: c_int) f32;
 var g: r.Game = undefined;
 
 export fn referee_start(table: u32) void {
-    g = .{ .table = table, .players = 3, .role = 1, .net = .{ .live = true, .locked = true, .links = 7, .waiting = 7 } };
+    g = .{ .table = table, .players = r.maxPlayers, .role = 1, .net = .{ .live = true, .locked = true, .links = r.fullMask, .waiting = r.fullMask } };
     g.layout();
     g.enter(.aim);
 }

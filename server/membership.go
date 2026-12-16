@@ -21,8 +21,8 @@ type accounts interface {
 	// Must atomically check the current period and grant at most once per
 	// account and period. A retry returns the current view.
 	claim(context.Context, string, byte, uint64) (profile, error)
-	// Revalidate the three confirmed offers together at seating.
-	authorize(context.Context, uint64, byte, [3]string, [3]uint64) error
+	// Revalidate all four confirmed offers together at seating.
+	authorize(context.Context, uint64, byte, [seats]string, [seats]uint64) error
 }
 
 var le = binary.LittleEndian

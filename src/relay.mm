@@ -20,7 +20,7 @@ static NSURL *endpoint() {
 @interface SSRelay : NSObject <NSURLSessionTaskDelegate> {
     NSURLSession *session;
     NSURLSessionWebSocketTask *socket;
-    NSMutableArray<NSData *> *inbox[2];
+    NSMutableArray<NSData *> *inbox[3];
     NSMutableArray<NSData *> *outbox;
     int seat, waiting;
     BOOL failed, leaving, ranked, paused, single, ended, login;
@@ -48,8 +48,7 @@ static NSURL *endpoint() {
     config.URLCredentialStorage = nil;
     config.timeoutIntervalForRequest = 12;
     session = [NSURLSession sessionWithConfiguration:config delegate:self delegateQueue:nil];
-    inbox[0] = [NSMutableArray array];
-    inbox[1] = [NSMutableArray array];
+    for (auto &queue : inbox) queue = [NSMutableArray array];
     outbox = [NSMutableArray array];
     if (op!='S') {
         NSURLComponents *rankedURL=[NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO];
@@ -60,11 +59,11 @@ static NSURL *endpoint() {
     if (op!='S' && playerSession)
         [request setValue:[@"Bearer " stringByAppendingString:playerSession] forHTTPHeaderField:@"Authorization"];
     socket = [session webSocketTaskWithRequest:request];
-    socket.maximumMessageSize = 1544;
+    socket.maximumMessageSize = 1684;
     [socket resume];
     ranked = op == 'R' || op == 'U';
     single = op == 'P' || op == 'G';
-    uint8_t hello[12] = {'S',op,10,layout};
+    uint8_t hello[12] = {'S',op,11,layout};
     memcpy(hello+4, &ref, 8);
     [self send:[NSData dataWithBytes:hello length:op == 'P' || op == 'S' ? 4 : 12]];
     [self receive];
@@ -94,8 +93,8 @@ static NSURL *endpoint() {
     }
     if (seat == 0) {
         if (data.length < 2 || b[1] == 0) return NO;
-        if (b[0] == 'W' && data.length == 2 && b[1] <= 2) waiting = b[1];
-        else if (b[0] == 'S' && data.length == (ranked ? 10 : 2) && b[1] <= 3) {
+        if (b[0] == 'W' && data.length == 2 && b[1] <= 3) waiting = b[1];
+        else if (b[0] == 'S' && data.length == (ranked ? 10 : 2) && b[1] <= 4) {
             if (ranked) {
                 memcpy(&game,b+2,8);
                 if (!game) return NO;
@@ -114,9 +113,9 @@ static NSURL *endpoint() {
     }
     unsigned slot = 0;
     if (seat == 1 && !ranked) {
-        if (data.length != 44 || (b[0] != 2 && b[0] != 3)) return NO;
+        if (data.length != 44 || (b[0] < 2 || b[0] > 4)) return NO;
         slot = b[0]-2;
-    } else if (data.length != 1544) return NO;
+    } else if (data.length != 1684) return NO;
     if (inbox[slot].count >= 64) return NO;
     [inbox[slot] addObject:data];
     return YES;
@@ -161,7 +160,7 @@ static NSURL *endpoint() {
 }
 
 - (int)status {
-    @synchronized(self) { return failed ? -1 : (seat ? seat+2 : waiting); }
+    @synchronized(self) { return failed ? -1 : (seat ? seat+3 : waiting); }
 }
 
 - (int)read:(int)slot into:(void *)dst length:(unsigned)n {

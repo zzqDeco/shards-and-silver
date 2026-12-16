@@ -12,12 +12,12 @@ const ease = d.ease;
 pub fn door(g: *const r.Game) d.T {
     // +X runs from the left hinge to the latch. +Z is the outside face.
     const t = if (g.phase == .opening) g.time else 0;
-    const swing = ease((t - 1.22) / 1.16) - ease((t - 3.25) / 1.70);
+    const swing = ease((t - 1.22) / 1.16) - ease((t - 3.62) / 1.33);
     return layout.door.move(-1.65, layout.floor, 0).yaw(1.52 * swing);
 }
 
 pub fn inward(i: usize) V {
-    return ([_]V{ -d.Z, d.Z, -d.X })[i];
+    return ([_]V{ -d.Z, d.Z, -d.X, d.X })[i];
 }
 
 fn lerp(a: f32, b: f32, t: f32) f32 {
@@ -66,23 +66,27 @@ fn roam(g: *const r.Game) View {
     const a = g.inn;
     const head = a.pos + v(0.028 * @cos(a.gait) * a.stride, 0.044 * @sin(2 * a.gait) * a.stride, 0);
     const walk = View{ .eye = head, .yaw = a.yaw, .pitch = a.pitch, .bar = 1, .zoom = 1.28 };
+    if (a.seat) |seat| {
+        const seated = View{ .eye = seat.pos + v(0, 3.96, 0), .yaw = seat.yaw, .pitch = 0.46, .zoom = 1.35, .bar = 1 };
+        return walk.blend(seated, ease(a.sit));
+    }
     return walk.blend(stool(g.clock), ease(a.sit));
 }
 
 fn opening(g: *const r.Game) View {
     const p = g.time;
     const approach = span(p, 0, 1.36);
-    const through = span(p, 1.44, 4.53);
-    const sit = span(p, 3.88, r.openSeconds);
+    const through = span(p, 1.52, 3.62);
+    const turn = span(p, 3.88, r.openSeconds);
     const lean = 0.71 * (span(p, 1.14, 1.94) - span(p, 1.95, 3.10));
     // Once clear of the swinging leaf, step to the aisle side of the stools.
-    const aisle = span(p, 2.84, 3.98);
-    const head = v(10.03 + 0.15 * approach - 2.49 * aisle, 2.35 - 0.17 * approach + 0.57 * through, 24.2 - 4.03 * approach - 6.57 * through - lean);
+    const aisle = span(p, 3.35, 4.59);
+    const head = v(lerp(10.03 + 0.15 * approach, g.inn.pos[0], aisle), 2.35 - 0.17 * approach + 0.57 * through, lerp(24.2 - 4.03 * approach, g.inn.pos[2], through) - lean);
     const latch = v(10.56, 0.94, 17.86);
     const focus = d.mix(d.mix(layout.door.move(0, 0.39, 0).p, latch, approach), r.bar.at(v(-0.27, 0.34, -0.24)), span(p, 1.48, 3.12));
     const bounce = 0.029 * @sin(p * d.tau / 0.46) * (@sin(approach * d.pi) + @sin(through * d.pi));
     const view = atBar(head + d.Y * s(bounce), focus, 1.58 - 0.23 * through);
-    return view.blend(roam(g), sit);
+    return view.blend(roam(g), turn);
 }
 
 const takeAway = View{ .eye = v(9.74, 2.62, 8.92), .yaw = 1.09, .pitch = 0.22, .zoom = 1.64, .bar = 1 };

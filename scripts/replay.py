@@ -73,7 +73,7 @@ def play(out, args):
             assert re.fullmatch(r"127\.0\.0\.1:\d+", addr)
             env["SHARDS_ONLINE_URL"] = f"ws://{addr}/shards/v1/play"
         marker = b"Online queued" if args.relay else b"LAN table="
-        start("host", "--host", *(f"--{k}" for k in ("duo", "second", "rematch") if getattr(args, k)))
+        start("host", "--host", *(f"--{k}" for k in ("duo", "trio", "second", "rematch") if getattr(args, k)))
         wait_for("host", marker, 70)
         if args.relay_loss:
             service.terminate()
@@ -84,6 +84,9 @@ def play(out, args):
         if not args.duo and not args.relay_loss:
             wait_for("red", marker, 70)
             start("blue", "--touch", *([] if args.relay else ["--discover"]))
+            if not args.trio:
+                wait_for("blue", marker, 70)
+                start("gold", "--touch", *([] if args.relay else ["--discover"]))
         if phone:
             for marker, key in [(b"10-both.ppm", "arrival"), (b"11-seat.ppm", "turn")]:
                 wait_for(phone, marker, 150)
@@ -141,7 +144,7 @@ def verify(seats, args):
         assert all("LAN table=" not in log and "LAN discovered" not in log for log in logs)
     else:
         assert "Retry after rejection on same keypad" in logs[1]
-        if n==3:
+        if n >= 3:
             assert "LAN discovered table 001123456" in logs[2]
         assert f"LAN begin players={n} table={int(args.second)}" in host
     if args.ranked:
@@ -150,11 +153,12 @@ def verify(seats, args):
         assert host.count(f"LAN all seated mask={mask} placed={mask}") == 1 + int(args.rematch)
         rounds = re.findall(r"^round [123] shots=.*", host, re.M)
     assert len(rounds) == 3
-    scores = [0, 0, 0]
+    scores = [0] * 4
     total = 0
     for line in rounds:
         shots, awards, totals = (re.split(r"[,/]", part.split("=")[1]) for part in line.split()[2:])
-        assert all(0 <= int(x) <= 3 for x in shots) and (n == 3 or shots[2] == "0")
+        assert len(shots) == 4 and all(0 <= int(x) <= 3 for x in shots)
+        assert all(x == "0" for x in shots[n:])
         total += sum(map(int, shots))
         assert len(awards) == 4
         for owner, amount in zip(map(int, awards), (1, 1, 3, 1)):
@@ -165,7 +169,7 @@ def verify(seats, args):
     serials = []
     for seat, log in enumerate(logs):
         prefix = "Online" if args.relay else "LAN"
-        assert f"{prefix} table={int(args.second)} bodies=25 role={seat+1}" in log
+        assert f"{prefix} table={int(args.second)} bodies=28 role={seat+1}" in log
         assert f"Cancelled seat={seat} serial={seat}" in log
         assert f"Escape cancelled seat={seat} serial={seat}" in log
         assert "vkQueuePresentKHR=0" in log and "Journey complete" in log
@@ -223,13 +227,13 @@ def encode(seat):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    for option in ("second", "duo", "rematch", "leave", "sim", "film"):
+    for option in ("second", "duo", "trio", "rematch", "leave", "sim", "film"):
         parser.add_argument("--" + option, action="store_true")
     parser.add_argument("--ranked", action="store_true", help="Use the Go test harness and isolated accounts")
     parser.add_argument("--relay-loss", action="store_true", help="Stop the local relay during practice")
-    parser.add_argument("--relay", action="store_true", help="Launch the local casual relay and three Mac clients")
+    parser.add_argument("--relay", action="store_true", help="Launch the local casual relay and four Mac clients")
     parser.add_argument("--bilingual", action="store_true",
-                        help="Play with a Chinese Hawk and English Stag and Raven")
+                        help="Play with a Chinese Hawk and English Stag, Raven and Wolf")
     parser.add_argument("--out", type=Path)
     parser.add_argument("--tour", choices=("en","zh"), help="Record the walk, hearth turn and local practice in stereo")
     opt = parser.parse_args()
@@ -237,8 +241,10 @@ if __name__ == "__main__":
         parser.error("Ranked matches require a new admission each time")
     if opt.relay_loss or opt.ranked:
         opt.relay = True
-    if opt.relay and (opt.duo or opt.sim or opt.tour):
-        parser.error("--relay uses three Mac clients at the casual table")
+    if opt.duo and opt.trio:
+        parser.error("Choose either --duo or --trio")
+    if opt.relay and (opt.duo or opt.trio or opt.sim or opt.tour):
+        parser.error("--relay uses four Mac clients at the casual table")
     if opt.leave and not opt.rematch:
         parser.error("--leave exercises guest departure after --rematch")
     if opt.sim and opt.film:

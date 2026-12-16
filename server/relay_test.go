@@ -40,7 +40,7 @@ func (b browser) connect(layout byte) *websocket.Conn {
 		b.Fatal(err)
 	}
 	b.Cleanup(func() { c.CloseNow() })
-	b.send(c, []byte{'S', 'S', 10, layout})
+	b.send(c, []byte{'S', 'S', protocolVersion, layout})
 	return c
 }
 
@@ -58,15 +58,20 @@ func (b browser) closed(c *websocket.Conn, code websocket.StatusCode) {
 		b.Fatalf("expected close %d, got %v", code, err)
 	}
 }
-func (b browser) fill(a *websocket.Conn, layout byte) (*websocket.Conn, *websocket.Conn) {
+func (b browser) fill(a *websocket.Conn, layout byte) (*websocket.Conn, *websocket.Conn, *websocket.Conn) {
 	second := b.connect(layout)
 	b.expect(a, 'W', 2)
 	b.expect(second, 'W', 2)
 	third := b.connect(layout)
+	for _, c := range []*websocket.Conn{a, second, third} {
+		b.expect(c, 'W', 3)
+	}
+	fourth := b.connect(layout)
 	b.expect(a, 'S', 1)
 	b.expect(second, 'S', 2)
 	b.expect(third, 'S', 3)
-	return second, third
+	b.expect(fourth, 'S', 4)
+	return second, third, fourth
 }
 
 func TestMatchAndReplay(t *testing.T) {
@@ -80,9 +85,9 @@ func TestMatchAndReplay(t *testing.T) {
 	b.expect(stale, 'W', 2)
 	stale.CloseNow()
 	b.expect(a, 'W', 1)
-	second, third := b.fill(a, 0)
+	second, third, fourth := b.fill(a, 0)
 	b.closed(b.connect(1), websocket.StatusTryAgainLater)
-	for i, c := range []*websocket.Conn{second, third} {
+	for i, c := range []*websocket.Conn{second, third, fourth} {
 		move := make([]byte, moveBytes)
 		move[0] = byte(i + 2)
 		b.send(c, move)
@@ -94,6 +99,7 @@ func TestMatchAndReplay(t *testing.T) {
 	}
 	third.CloseNow()
 	b.closed(second, websocket.StatusNormalClosure)
+	b.closed(fourth, websocket.StatusNormalClosure)
 	b.closed(a, websocket.StatusNormalClosure)
 	b.fill(other, 1)
 }
@@ -107,34 +113,35 @@ func TestOnlyYourSeatCanMove(t *testing.T) {
 	b.closed(premature, websocket.StatusPolicyViolation)
 	host := b.connect(1)
 	b.expect(host, 'W', 1)
-	second, third := b.fill(host, 1)
+	second, third, fourth := b.fill(host, 1)
 	bad := make([]byte, moveBytes)
 	bad[0] = 3
 	b.send(second, bad)
 	b.closed(second, websocket.StatusPolicyViolation)
 	b.closed(host, websocket.StatusNormalClosure)
 	b.closed(third, websocket.StatusNormalClosure)
+	b.closed(fourth, websocket.StatusNormalClosure)
 }
 
 func TestBoundedTraffic(t *testing.T) {
-	// One minute at 30 Hz and two snapshots per tick stays inside the budget.
+	// One minute at 18 Hz and three snapshots per tick stays inside the budget.
 	now := time.Now()
 	p := player{seat: 1}
-	for i := 0; i < 1800; i++ {
-		if !p.spend(2*snapshotBytes, now) {
+	for i := 0; i < 60*18; i++ {
+		if !p.spend((seats-1)*snapshotBytes, now) {
 			t.Fatal("normal table was throttled")
 		}
-		now = now.Add(time.Second / 30)
+		now = now.Add(time.Second / 18)
 	}
 	if p.spend(frameBudget, now) {
 		t.Fatal("unbounded burst")
 	}
 	var f floor
-	for i := 0; i < 3; i++ {
+	for i := 0; i < seats; i++ {
 		f.join(&player{out: make(chan []byte, 4)}, 0)
 	}
 	x := make([]byte, snapshotBytes)
-	x[roleOffset] = 4
+	x[roleOffset] = seats + 1
 	if f.forward(f.table[0], x) || f.forward(f.table[0], x[:40]) {
 		t.Fatal("misrouted snapshot")
 	}

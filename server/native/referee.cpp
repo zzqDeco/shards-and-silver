@@ -10,7 +10,7 @@ int main() {
     if (layout != 0 && layout != 1) return 2;
     physics_init();
     referee_start(layout);
-    alignas(16) unsigned char move[44], snapshot[1544];
+    alignas(16) unsigned char move[44], snapshot[1684];
     while (std::fread(move, sizeof(move), 1, stdin) == 1) {
         referee_tick(move, snapshot);
         if (!std::fwrite(snapshot, sizeof(snapshot), 1, stdout) || std::fflush(stdout)) break;
