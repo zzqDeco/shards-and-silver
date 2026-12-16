@@ -28,7 +28,7 @@ cd "$tmp"
 unset SIMULATOR_ID
 "$root/Play.command"
 grep -q '^build.sh ' "$TRACE"
-grep -qx 'open build/Shards & Silver.app' "$TRACE"
+grep -qx 'open build/lan/Shards & Silver.app' "$TRACE"
 "$root/scripts/Play Simulator.command" --touch
 grep -qx 'ios.sh sim' "$TRACE"
 grep -qx 'xcrun simctl launch --terminate-running-process demo games.emberhall.shardsandsilver.demo --touch' "$TRACE"

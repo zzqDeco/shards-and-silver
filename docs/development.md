@@ -37,23 +37,20 @@ Both targets use MoltenVK 1.4.2. An unsigned build cannot run on a physical devi
 
 `scripts/check.sh` runs the launcher checks, formatting check, native tests, signed Mac bundle verification and unsigned iOS build used in CI. Run `scripts/test.sh` for headless gameplay, collision and sound tests alone. Exercise the actual device for touch, permissions and Wi-Fi.
 
-With a Mac build in place, use these runs to review the table.
+The test executable is separate from the game. It drives the same SDL input and Vulkan renderer, connects local clients over loopback and compares shots and final scores. Start with the three-player check, or choose a shorter two-player game.
 
 ```sh
-build/macosx/Shards --window --tour
-build/macosx/Shards --switch-test --second --touch
-build/macosx/Shards --window --reverse
-scripts/lan-test.sh
+scripts/build.sh test
+python3 scripts/replay.py
+python3 scripts/replay.py --second --duo --rematch
 ```
 
-The silent tour feeds SDL events through the game and reads back Vulkan frames into `captures/v2/`. Check `left/` for the second table and `reverse/` for an exit over the edge. Press F12 in an interactive game to save `~/Library/Application Support/Ember/Shards/snapshot.ppm`.
+Each run writes per-seat logs, images and a verification summary under `captures/v4/`. Add `--film` to a Mac run for H.264 video and a 48 kHz game mix. This needs FFmpeg, ffprobe and room for the intermediate frames.
 
-For an iOS 17+ simulator, boot a device first and export `SIMULATOR_ID`. Run `scripts/ios.sh sim`, then `scripts/tour-sim.sh` and `scripts/lan-test.sh sim second`. The LAN check runs two loopback clients and compares the guest's strike, spin, remaining shots and final score. It also checks that help and cancel never fire a shot.
-
-For video, install FFmpeg with H.264 support. Run `scripts/film.sh` with optional `--second` or `--reverse`. It records at 60 fps with a 48 kHz mix and produces `gameplay.mp4`, `timeline.csv` and PNGs. Allow 4–10 GB for the intermediate `sequence/` directory.
+To make one guest an iPhone simulator, boot a dedicated simulator, export `SIMULATOR_ID`, build with `scripts/ios.sh sim-test` and run `python3 scripts/replay.py --sim`. This installs the test build on that simulator. For an interactive Mac frame, press F12 to save the Vulkan readback to `~/Library/Application Support/Ember/Shards/snapshot.ppm`.
 
 ## Rendering and physics
 
-Zig builds the scene and handles input, turns, opponents and synchronization. A C interface connects Jolt 5.7.0 to the game. Cylinders, boxes and compound shapes settle before play moves to the next seat.
+Zig builds the scene and handles input, turns and synchronization. A C interface connects Jolt 5.7.0 to the game. Cylinders, boxes and compound shapes settle before play moves to the next seat.
 
 SDL 2.32.10 supplies the window, input and Vulkan surface. The game uses sokol_audio and sokol_time. It combines a low-resolution scene, nearest-neighbor scaling and depth-based contact shadows with Core Text glyph masks. A missing Vulkan device stops initialization. See the [dependency inventory](licensing.md) for pinned sources.
