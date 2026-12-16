@@ -4,7 +4,6 @@ const m = @import("models.zig");
 const r = @import("rules.zig");
 const table = @import("table.zig");
 const staging = @import("staging.zig");
-const player = @import("player.zig");
 const T = d.T;
 const V = d.V;
 const v = d.v;
@@ -19,8 +18,8 @@ const iron = 0x333f56;
 const edge = 0xa2bed3;
 const gold = 0xdba55c;
 const umber = 0x522f2a;
-const plates = [_]u32{ 0x62758d, 0x748399, 0x4c6285 };
-const cloaks = [_]u32{ 0x156767, 0xac3422, 0x4c4291 };
+const plates = [_]u32{ 0x62758d, 0x748399, 0x4c6285, 0x877654 };
+const cloaks = [_]u32{ 0x156767, 0xac3422, 0x4c4291, 0xb16b17 };
 const hipDrop = 0.459;
 
 fn oval(t: T, depth: f32) T {
@@ -240,12 +239,8 @@ const Motion = struct {
     grasp: f32 = 0,
     hold: f32 = 0,
     serve: f32 = 0,
-    gesture: ?staging.Hand = null,
     lean: f32 = 0,
     tilt: f32 = 0,
-    shift: V = d.zero,
-    turn: f32 = 0,
-    lead: V = d.zero,
 };
 fn localPoint(base: T, p: V) V {
     const a = p - base.p;
@@ -256,8 +251,7 @@ fn arm(base: T, body: T, id: usize, side: f32, a: Motion) void {
     const acting = (side < 0) == (a.finger[0] < 0);
     const point = if (acting) a.windup else 0;
     const reach = if (acting) a.release else 0;
-    var socket = body.move(side * 0.949, 1.204, 0.016);
-    if (side < 0) socket.p += base.dir(a.lead) else socket.p += base.z * s(0.49 * @abs(@sin(a.turn)));
+    const socket = body.move(side * 0.949, 1.204, 0.016);
     const pads = socket.roll(side * (0.18 + 0.106 * a.sit));
     for (0..3) |i| {
         const k = fl(i);
@@ -312,13 +306,6 @@ fn arm(base: T, body: T, id: usize, side: f32, a: Motion) void {
         elbow = d.mix(elbow, (hand + shoulder) * s(0.5) + v(side * 0.128, -0.319, 0), grasp);
         forward = d.norm(d.mix(forward, base.dir(along), grasp));
     }
-    const gesture = if (side < 0) a.gesture else null;
-    if (gesture) |move| {
-        const wrist = localPoint(base, move.wrist.p);
-        hand = d.mix(hand, wrist, move.reach) + v(0, 0.194, -0.294) * s(@sin(d.pi * move.reach));
-        const bent = (wrist + shoulder) * s(0.5) + v(-0.226, -0.136 + 0.302 * d.ease((wrist[2] - 0.64) / 1.37), -0.134);
-        elbow = d.mix(elbow, bent, move.reach);
-    }
     const upper = link(base, elbow, shoulder);
     tube(upper, 0.208, 0.272, length(shoulder - elbow), 8, iron, .metal);
     cyl(upper.move(0, -0.046, 0), 0.259, 0.106, 8, umber, .leather);
@@ -330,23 +317,17 @@ fn arm(base: T, body: T, id: usize, side: f32, a: Motion) void {
     tube(wrist, 0.198, 0.238, len, 8, steel, .metal);
     cyl(wrist.move(0, -0.391 * len, 0), 0.228, 0.093, 8, gold, .brass);
     cyl(wrist.move(0, 0.158 * len, 0), 0.233, 0.081, 8, iron, .metal);
-    var palm = T{ .p = base.at(hand), .x = d.cross(d.Y, forward), .y = base.y, .z = forward };
-    var curl = grip + grasp;
-    if (gesture) |move| {
-        palm.z = d.norm(d.mix(palm.z, move.wrist.z, move.reach));
-        palm.x = d.norm(d.cross(d.mix(palm.y, move.wrist.y, move.reach), palm.z));
-        palm.y = d.cross(palm.z, palm.x);
-        curl = move.grip * move.reach;
-    }
+    const palm = T{ .p = base.at(hand), .x = d.cross(d.Y, forward), .y = base.y, .z = forward };
+    const curl = grip + grasp;
     const bend = (1.1 * (1 - a.sit) + angle * point) * (1 - grip - grasp);
     gauntlet(palm.pitch(bend).roll(-side * d.pi * 0.5 * grip), id, side, point, curl);
 }
 
 fn figure(base: T, id: usize, time: f32, a: Motion) void {
     const breath = @sin(time * 2.079 + fl(id) * 2);
-    const hip = a.shift + v(0, 1.957 - hipDrop * a.sit - 0.047 * @abs(a.gait), 0);
+    const hip = v(0, 1.957 - hipDrop * a.sit - 0.047 * @abs(a.gait), 0);
     const lean = 0.067 * a.sit + 0.28 * a.sit * (1 - a.sit) + 0.234 * a.windup + 0.067 * a.release + a.lean;
-    const twist = 0.162 * a.gait - (0.285 * a.windup + 0.28 * a.serve) * a.gaze + 0.017 * @sin(time * 1.379) + a.turn;
+    const twist = 0.162 * a.gait - (0.285 * a.windup + 0.28 * a.serve) * a.gaze + 0.017 * @sin(time * 1.379);
     const body = base.move(hip[0], hip[1] + 0.021 * breath, hip[2] - 0.217 * a.windup - 0.113 * a.serve).yaw(twist).pitch(lean).roll(a.tilt);
     legs(base, hip, a.gait, a.legs, plates[id]);
     mantle(body, id, a.gait, a.sit, time);
@@ -396,7 +377,7 @@ fn materialize(first: u32, base: T, id: usize, age: f32) void {
     const glow = r.colors[id];
     const reveal = d.ease(age / 0.39);
     const height = 5.87 - 6.22 * reveal;
-    for (d.out.vertices[first..d.out.count]) |*vertex| {
+    for (d.scene.out.vertices[first..d.scene.out.count]) |*vertex| {
         const delta = height - (vertex.p[1] - base.p[1]);
         if (delta < -0.29) continue;
         vertex.kind = fl(@backingInt(d.Mat.lit));
@@ -411,43 +392,30 @@ fn materialize(first: u32, base: T, id: usize, age: f32) void {
     }
 }
 
-fn watch(g: *const r.Game) V {
-    if (g.phase == .aim or g.phase == .rolling) return g.bodies[g.player].pos();
-    if (g.phase == .setting) for (0..r.shardWidths.len) |i| {
-        const time = g.time - r.propTime(i);
-        if (time < -2.23 or time > 0) continue;
-        const item = staging.pose(g, r.shardStart + i, g.time).?;
-        return item.p * s(d.ease((time + 2.23) / 0.37) * d.ease(-time / 0.34));
-    };
-    return d.zero;
-}
-
 // Hold the contact fixed as the moving crest leaves the hand. The host's
 // turn time starts at zero, irrespective of each client's time in the lobby.
-var contactPoint: V = d.zero;
-var tension: f32 = 0;
-var raise: f32 = 0;
-var previousAim: f32 = 0;
-pub fn actors(g: *const r.Game) void {
+pub const Windup = struct {
+    contactPoint: V = d.zero,
+    tension: f32 = 0,
+    raise: f32 = 0,
+};
+pub fn actors(g: *r.Game, dt: f32) void {
     switch (g.phase) {
         .arrive, .setting, .aim, .rolling, .settle, .finish, .returning => {},
         else => return,
     }
-    const target = watch(g);
+    const target = if (g.phase == .aim or g.phase == .rolling) g.bodies[g.player].pos() else d.zero;
     if (g.phase == .aim and g.player != g.localPlayer()) {
-        const dt = g.time - previousAim;
-        previousAim = g.time;
         if (g.power > 0) {
-            contactPoint = target + g.strike + v(0, 0.116, 0);
-            tension = g.power;
+            g.windup.contactPoint = target + g.strike + v(0, 0.116, 0);
+            g.windup.tension = g.power;
         }
-        raise = d.clamp(raise + (if (g.power > 0) dt else -dt) / 0.225);
+        g.windup.raise = d.clamp(g.windup.raise + (if (g.power > 0) dt else -dt) / 0.225);
     } else {
-        previousAim = 0;
-        if (g.phase != .rolling or g.time >= 0.486) raise = 0;
+        if (g.phase != .rolling or g.time >= 0.486) g.windup.raise = 0;
     }
     const launch = if (g.phase == .rolling) g.time else 0;
-    const pull = d.ease(raise) * (1 - d.ease((launch - 0.097) / 0.389));
+    const pull = d.ease(g.windup.raise) * (1 - d.ease((launch - 0.097) / 0.389));
     const flick = d.ease(launch / 0.097) * pull;
     const launchDir = d.norm(g.shotVelocity);
     for (0..g.players) |id| {
@@ -458,56 +426,33 @@ pub fn actors(g: *const r.Game) void {
         const home = table.seat(id);
         const back = table.chairBack(g, id);
         const base = approach(home, id, back, age);
-        const camera = d.eye - base.p;
+        const camera = d.scene.eye - base.p;
         if (camera[0] * camera[0] + camera[2] * camera[2] < 2.55 and camera[1] < 5.5) continue;
         const sit = d.ease((age - 1.03) / 0.53);
         const turn = d.dot(base.z, home.z);
         const active = g.player == id;
         const local = localPoint(base, target) * v(1, 0, 1);
         const seat = r.seats[id];
-        const first = d.out.count;
+        const first = d.scene.out.count;
         d.shadow(base.move(0, 0.01, 0), 0.934, 0.735, 95);
         var motion = Motion{
             .gait = 0.63 * @sin(d.tau * d.ease((age - 0.39) / 0.61)),
             .sit = sit,
             .windup = if (active) pull else 0,
             .release = if (active) flick else 0,
-            .charge = tension,
+            .charge = g.windup.tension,
             .push = v(d.dot(launchDir, base.x), 0, d.dot(launchDir, base.z)),
             .gaze = turn * 0.823 * d.norm(local)[0],
-            .finger = localPoint(base, contactPoint),
+            .finger = localPoint(base, g.windup.contactPoint),
             .legs = d.ease((age - 0.935) / 0.34),
-            .ledge = if (id == 2) seat[0] - r.halfW else @abs(seat[2]) - r.halfL,
+            .ledge = if (id >= 2) @abs(seat[0]) - r.halfW else @abs(seat[2]) - r.halfL,
         };
         if (g.phase == .arrive) {
             motion.finial = home.at(v(-0.859, 0.815, -0.969 - back));
             motion.grasp = d.ease((age - 0.11) / 0.22) * (1 - d.ease((age - 0.65) / 0.2));
             motion.gaze += 0.39 * motion.grasp;
             if (age < 1.99) carry(g, base, id, age, &motion);
-            staging.wear(g, id, base, 1 - sit);
-        }
-        motion.gesture = switch (g.phase) {
-            .setting => staging.hand(g, id),
-            .returning => player.nudge(g, id),
-            else => null,
-        };
-        if (motion.gesture) |move| {
-            const to = localPoint(base, move.wrist.p);
-            const planar = to * v(1, 0, 1);
-            const extend = d.ease((to[2] - 0.46) / 1.57);
-            const lift = d.ease((to[1] - 2.57) / 0.83);
-            const far = d.ease((length(planar) - 1.42) / 2.22);
-            const angle = @import("std").math.atan2(to[0], to[2]);
-            // Make room beside the visor on the way up. Beyond a seated
-            // reach, push off the cushion and lead with the right shoulder.
-            const direction = d.norm(planar);
-            const rise = 0.64 * far + 0.102 * lift * extend;
-            motion.shift = v(0.61 * far * direction[0], rise, 0.041 * far * direction[2] - 0.061 * (1 - far)) * s(move.reach);
-            motion.lead = direction * s((0.29 * far + 0.08) * move.reach);
-            motion.turn = (angle + 0.68) * far * move.reach;
-            motion.lean = move.reach * (0.104 + 0.215 * extend - 0.138 * lift + 0.174 * far);
-            motion.tilt = -move.reach * (0.137 * to[0] * (1 - lift) * (1 - far) + 0.132 * lift);
-            motion.gaze += (angle * (0.43 + 0.57 * far) - motion.gaze) * move.reach - motion.turn;
+            staging.wear(id, base, 1 - sit);
         }
         figure(base, id, g.clock, motion);
         if (age < 0.39) materialize(first, base, id, age);
@@ -610,17 +555,110 @@ fn palmOpen(t: T, side: f32, curl: f32) void {
     }
 }
 
-pub fn keeper(base: T, time: f32, buy: f32) void {
-    const reach = d.ease((buy - 0.95) / 0.3);
-    const gather = d.ease((buy - 1.25) / 0.53);
-    const tuck = d.ease((buy - 1.78) / 0.42);
-    const paid = d.ease((buy - 2.41) / 0.28);
-    const pocket = tuck - paid;
-    const collect = reach - gather;
-    const nod = @sin(d.pi * gather);
+const spruce = 0x20665f;
+
+fn pageHead(head: T, blink: bool) void {
+    tube(oval(head.move(0, -0.13, 0), 0.91), 0.351, 0.516, 0.56, 12, face, .flat);
+    cyl(oval(head.move(0, 0.192, 0), 0.93), 0.515, 0.38, 12, face, .flat);
+    cyl(head.move(0, 0.09, -0.18), 0.405, 0.674, 12, hair, .flat);
+    for (r.sides) |side| {
+        const eye = head.move(side * 0.187, 0.014, 0.409).yaw(side * 0.265);
+        const h: f32 = if (blink) 0.025 else 0.124;
+        box(eye, 0.131, h, 0.065, linen, .flat);
+        box(eye.move(-side * 0.018, 0, 0.027), 0.078, h, 0.049, black, .flat);
+        box(eye.move(0, 0.112, 0.012).roll(side * 0.18), 0.202, 0.052, 0.066, umber, .flat);
+        box(eye.move(0.048 * side, -0.143, -0.013), 0.169, 0.068, 0.055, cheek, .flat);
+        box(head.move(0.481 * side, 0.01, 0.022), 0.126, 0.209, 0.187, face, .flat);
+        box(head.move(0.442 * side, 0.147, 0.222), 0.118, 0.383, 0.176, auburn, .flat);
+        box(head.move(0.105 * side, -0.222, 0.358).roll(side * 0.3), 0.111, 0.041, 0.062, umber, .flat);
+    }
+    rect(head, 0, -0.058, 0.461, 0.135, 0.147, 0.133, 0xdd8052, .flat);
+    rect(head, 0, -0.233, 0.383, 0.125, 0.05, 0.048, umber, .flat);
+    for (0..5) |j| {
+        const lock = head.yaw((fl(j) - 2) * 0.418).move(0, 0.31, 0.456).roll(-0.32);
+        box(lock, 0.225, 0.177 + 0.132 * d.rand(j), 0.123, if (j % 2 == 0) auburn else hair, .flat);
+    }
+    // Soft folded cap with a turned band, a brass clasp and a linen sprig.
+    const cap = head.move(0, 0.48, -0.018).roll(0.12);
+    tube(cap, 0.602, 0.558, 0.211, 14, 0x123939, .cloth);
+    cyl(cap.move(0, -0.064, 0), 0.608, 0.033, 14, gold, .brass);
+    tube(cap.move(-0.077, 0.202, -0.052).roll(0.14), 0.664, 0.47, 0.292, 12, spruce, .cloth);
+    cyl(cap.move(-0.284, 0.335, -0.142), 0.306, 0.132, 10, spruce, .cloth);
+    const clasp = cap.move(-0.389, 0.018, 0.466).yaw(-0.65);
+    cyl(clasp.pitch(d.pi / 2), 0.11, 0.075, 8, gold, .brass);
+    for (0..4) |j| {
+        const plume = clasp.roll(0.51 + 0.11 * fl(j));
+        rect(plume, 0, 0.161 + fl(j) * 0.108, -0.066, 0.123, 0.17, 0.047, if (j == 3) gold else linen, .cloth);
+    }
+}
+
+fn servingTray(g: *const r.Game, tray: T) void {
+    tube(tray, 0.845, 1.069, 0.177, 24, umber, .wood);
+    cyl(tray.move(0, 0.083, 0), 1.083, 0.068, 24, gold, .brass);
+    cyl(tray.move(0, 0.12, 0), 0.977, 0.023, 24, 0x772c3b, .cloth);
+    d.arc(tray.move(0, 0.134, 0), 0.915, 0.028, 32, 0xfbc975, .brass, 255, 4);
+    for (0..12) |j| {
+        const panel = tray.yaw(d.tau * fl(j) / 12);
+        rect(panel, 0, 0.133, 1.036, 0.551, 0.073, 0.072, umber, .wood);
+        box(panel.move(0, 0.125, 1.074).roll(0.785), 0.081, 0.081, 0.032, gold, .brass);
+    }
+    for (r.sides) |side| {
+        for (r.sides) |end| rect(tray, 1.099 * side, 0.122, 0.217 * end, 0.226, 0.071, 0.074, gold, .brass);
+        rect(tray, 1.221 * side, 0.12, 0, 0.099, 0.101, 0.484, umber, .leather);
+    }
+    for (0..4) |j| if (g.time < staging.land(g, r.coinIndex(j)) - staging.flight) m.coin(staging.trayCoin(tray, j), j);
+}
+
+pub fn server(g: *const r.Game) void {
+    const pose = staging.service(g, g.time);
+    const root = pose.root;
+    const lean = pose.lean;
+    const sweep = pose.sweep;
+    const reach = @sin(sweep * d.pi);
+    const torso = root.move(0, 3.34 + 0.089 * @abs(pose.step), 0.161 * lean).pitch(0.108 * lean).roll(0.036 * pose.step);
+    for (r.sides) |side| {
+        const stride = side * pose.step;
+        const foot = v(0.33 * side, 0.167 + 0.189 * @max(0, stride), stride * 0.496);
+        const knee = v(0.326 * side, 1.35, 0.166 + stride * 0.271);
+        const hip = v(0.31 * side, 2.76, 0);
+        tube(link(root, knee, hip), 0.236, 0.328, length(hip - knee), 9, 0x363046, .cloth);
+        tube(link(root, foot, knee), 0.194, 0.265, length(knee - foot), 9, umber, .leather);
+        box(root.move(foot[0], foot[1], foot[2] + 0.138), 0.464, 0.331, 0.73, umber, .leather);
+    }
+    tube(oval(torso, 0.736), 0.783, 0.677, 1.67, 12, spruce, .cloth);
+    cyl(oval(torso.move(0, -0.393, 0), 0.789), 0.801, 0.235, 12, umber, .leather);
+    const bib = torso.move(0, -0.096, 0.568);
+    rect(bib, 0, 0.25, 0, 0.811, 0.848, 0.067, linen, .cloth);
+    for (0..5) |i| {
+        const fold = bib.move((fl(i) - 2) * 0.198, -0.832, 0).roll((fl(i) - 2) * 0.063);
+        rect(fold, 0, 0, 0, 0.278, 0.96, 0.081, if (i % 2 == 0) linen else 0xca9565, .cloth);
+        rect(fold, 0, -0.367, 0.044, 0.262, 0.059, 0.037, 0x992d31, .cloth);
+    }
+    rect(bib, 0, -0.297, 0.046, 0.304, 0.212, 0.074, gold, .brass);
+    rect(bib, 0, -0.297, 0.085, 0.182, 0.103, 0.051, umber, .leather);
+    for (r.sides) |side| {
+        const strap = torso.move(0.397 * side, 0.624, 0.491).roll(-side * 0.21);
+        box(strap, 0.117, 0.511, 0.097, umber, .leather);
+        cyl(strap.move(0, -0.13, 0.065).pitch(1.57), 0.061, 0.07, 8, gold, .brass);
+    }
+    cyl(torso.move(0, 0.976, 0), 0.274, 0.52, 10, face, .flat);
+    tube(torso.move(0, 0.902, 0), 0.506, 0.362, 0.254, 12, 0xbd473a, .cloth);
+    box(torso.move(0.224, 0.703, 0.552).roll(0.43), 0.206, 0.519, 0.159, 0xb53932, .cloth);
+    const head = torso.move(0, 1.481, 0.12).yaw(-0.488 + 0.835 * sweep).pitch(-0.16 + 0.376 * reach).scale(1.08);
+    pageHead(head, g.time > 1.27 and g.time < 1.36);
+    const wrist = localPoint(root, pose.tray.at(v(-0.147, -0.203, -0.186)));
+    sleeve(root, localPoint(root, torso.at(v(-0.56, 0.571, 0.13))), v(-0.968, 2.99, 0.71), wrist);
+    palmOpen(pose.tray.move(-0.147, -0.203, -0.186), -1, 0.16);
+    servingTray(g, pose.tray);
+    const hand = v(0.221 + 1.094 * sweep, 3.846 + 0.361 * reach, 1.121 + 0.84 * reach);
+    sleeve(root, localPoint(root, torso.at(v(0.55, 0.561, 0.13))), v(1.017 + 0.28 * sweep, 3.382 + 0.32 * reach, 0.74 + 0.34 * reach), hand);
+    palmOpen(root.move(hand[0], hand[1], hand[2]).roll(-reach * 0.51), 1, 0.41 * (1 - sweep));
+}
+
+pub fn keeper(base: T, time: f32, atTable: bool, reply: f32) void {
+    const nod = @sin(reply * d.pi) * @sin(reply * d.tau);
     const bounce = 0.025 * @sin(time * 2.184);
-    const offer = d.ease((buy - 1.68) / 0.62) - d.ease((buy - 2.47) / 0.57);
-    const torso = base.move(0, 1.923 + bounce, -0.226).pitch(0.045 + collect * 0.064 + 0.062 * offer);
+    const torso = base.move(0, 1.923 + bounce, -0.226).pitch(0.045);
     for (r.sides) |side| {
         box(base.move(side * 0.333, 0.985, -0.205), 0.552, 1.786, 0.524, 0x3e2b32, .cloth);
         box(base.move(side * 0.333, 0.144, -0.125), 0.569, 0.281, 0.815, umber, .leather);
@@ -639,35 +677,21 @@ pub fn keeper(base: T, time: f32, buy: f32) void {
         for (0..4) |j| rect(strap, 0, 0.104 * fl(j) - 0.092, 0.036, 0.022, 0.048, 0.021, linen, .cloth);
     }
     cyl(torso.move(0, 1.403, 0), 0.317, 0.449, 10, face, .flat);
-    const chin = torso.move(0, 1.86, 0.015).yaw(-0.116 + 0.06 * @sin(time * 1.19) + 0.216 * collect + 0.174 * offer).pitch(0.048 + 0.198 * collect + 0.182 * nod - 0.035 * offer);
-    innkeeperFace(chin, time, 0.448 + 0.552 * paid);
+    const chin = torso.move(0, 1.86, 0.015).yaw(-0.116 + 0.06 * @sin(time * 1.19)).pitch(0.048 + 0.182 * nod);
+    innkeeperFace(chin, time, if (atTable) 1 else 0.448);
 
-    // Take the bowl opposite the handle. The player's fingers close on
-    // that handle before the keeper opens his palm and waves them on.
-    const salute = 1 - d.ease((buy - 0.21) / 0.482) + d.ease((buy - 2.77) / 0.63);
+    // A single greeting as the door opens, then a nod at check-in.
+    const salute = d.ease((time - 3.21) / 0.53) * (1 - d.ease((time - 4.62) / 0.74));
     const wave = @sin(4.45 * time) * 0.13 * salute;
-    const hold = d.ease((buy - 1.02) / 0.61) - d.ease((buy - 2.35) / 0.35);
-    const mug = player.handoff(buy);
-    const bowl = localPoint(base, mug.at(v(-0.438, -0.069, -0.141)));
-    const free = v(-1.044 - 0.145 * salute + wave, 3.105 + 0.661 * salute, 0.72 - 0.114 * salute);
-    const wrist = d.mix(free, bowl, hold) + v(-0.233, 0.119, 0) * s(@sin(hold * d.pi));
+    const wrist = v(-1.044 - 0.145 * salute + wave, 3.105 + 0.661 * salute, 0.72 - 0.114 * salute);
     const shoulder = localPoint(base, torso.at(v(-0.821, 1.139, 0.033)));
-    const crook = (shoulder + wrist) * s(0.5) + v(-0.207, -0.055, -0.081);
-    sleeve(base, shoulder, d.mix(v(-1.133, 2.86 + 0.14 * salute, 0.18), crook, hold), wrist);
-    const palm = base.move(wrist[0], wrist[1], wrist[2]).yaw(-0.28 * hold).roll(2.75 + wave * 2.25 - 1.18 * hold).pitch(1.327 * salute);
-    palmOpen(palm, -1, 0.316 * (1 - salute) + 0.524 * hold);
+    sleeve(base, shoulder, v(-1.133, 2.86 + 0.14 * salute, 0.18), wrist);
+    const palm = base.move(wrist[0], wrist[1], wrist[2]).roll(2.75 + wave * 2.25).pitch(1.327 * salute);
+    palmOpen(palm, -1, 0.316 * (1 - salute));
 
-    // Follow the coins back to the lip, then turn the wrist across the apron.
-    // Draw the elbow behind the cuff, leaving the fingers above the oak.
-    const grip = v(0.2, 2.945, 1.368);
-    const idle = v(0.862, 2.934, 0.855);
-    const take = d.mix(idle, grip, reach) + v(0, 0.173 * @sin(reach * d.pi), 0);
-    const sweep = d.mix(take, v(0.13, 3.022, 0.701), gather);
-    const stow = d.mix(sweep, v(0.58, 2.977, 0.692), tuck) + v(0, 0.104, 0.09) * s(@sin(d.pi * tuck));
-    const hand = d.mix(stow, idle, paid);
-    const elbow = v(1.104 - 0.398 * collect, 3.035 + 0.11 * collect, 0.367 + 0.516 * collect - 0.132 * pocket);
-    sleeve(base, localPoint(base, torso.at(v(0.827, 1.14, 0.05))), elbow, hand);
-    palmOpen(base.move(hand[0], hand[1], hand[2]).yaw(-0.208 - 0.48 * pocket).pitch(-0.10 * pocket), 1, 0.433 + 0.511 * (gather - paid));
+    const idle = v(0.862 + 0.24 * @sin(time * 1.4), 2.934 + 0.025 * @cos(time * 2.8) + 0.46 * @sin(reply * d.pi), 0.855 + 0.10 * @cos(time * 1.4));
+    sleeve(base, localPoint(base, torso.at(v(0.827, 1.14, 0.05))), v(1.104, 3.035, 0.367), idle);
+    palmOpen(base.move(idle[0], idle[1], idle[2]).yaw(-0.208), 1, 0.433);
 }
 
 // Bar guests wear travelling clothes. The table silhouettes and heraldry stay unique.

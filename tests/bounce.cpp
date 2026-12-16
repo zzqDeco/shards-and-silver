@@ -73,7 +73,13 @@ int main() {
     const Shot center=play(0),left=play(-.21f),right=play(.21f);
     // At x=.78 the disc clears the barrel (.36 + .392) and clips only the lug.
     const bool mugMoved=placeMug(0,-.24f) && placeMug(.78f,0);
+    physics_clear();
+    for(int i=0;i<65;i++) {
+        int id=body_add(0,float(i),0,0,.2f,.2f,.2f,0,0,.3f,.2f);
+        if(id!=(i==64?-1:i))return 5;
+    }
     physics_close();
+    puts("PASS full body table reports -1 and tears down without an invalid handle");
     for(const Shot &shot:{center,left,right}) {
         if(std::abs(shot.speed-5)>.001f || !shot.steps || shot.coinZ>-.1f) return 1;
         const auto &h=shot.contact;

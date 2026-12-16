@@ -47,17 +47,6 @@ float haze(vec3 light,vec3 view,float dist,float radius){
     float h=radius*radius/(dot(offset,offset)+radius*radius);
     return h*h*smoothstep(-radius,0.,along)*smoothstep(0.,radius,dist-along);
 }
-const vec3 firePoint=vec3(5.32,-.84,-12.74);
-const vec3 backLights[]=vec3[](vec3(-8.25,2.75,-11.15),vec3(-2.25,2.75,-11.15),vec3(-4.06,2.75,12.42),vec3(-4.27,2.31,16.60),vec3(-8.78,2.47,14.29));
-const vec3 barLights[3]=vec3[](vec3(12.6,2.6,-9.5),vec3(12.6,2.6,-3.1),vec3(12.6,2.6,1.8));
-const vec3 porch[2]=vec3[](vec3(7.30,2.23,19.16),vec3(12.66,1.42,18.95));
-const vec3 screenLight=vec3(7.,2.73,8.58);
-const vec3 boothLight=vec3(15.58,2.57,13.61);
-const vec3 panes[]=vec3[](
-    vec3(-11.96,2.,-6.2),vec3(-11.96,2.,2.25),vec3(-11.96,2.,9.6),
-    vec3(17.62,2.,-13.1),vec3(17.62,2.,14.75),
-    vec3(-9.71,2.,-14.14),vec3(9.7,2.,-14.14),
-    vec3(-8.25,2.,17.07),vec3(1.5,2.,17.07));
 float moonlight() {
     float fill=0.;
     for(int i=0;i<panes.length();i++) {
@@ -85,6 +74,11 @@ vec3 surface(vec3 p,vec3 base,float span){
         float pores=hash(floor(a*vec2(3.,56.)))-.5;
         float scratch=step(.43,pores)*step(.03,grain)*.087;
         base*=1.+rings*(.45+.55*detail)+detail*(.13*pores+.035*grain+scratch);
+        if (mat==OAK) {
+            float patina=sin(a.x*2.6+sin(a.y*3.7))+sin(a.x*.82-a.y*5.2);
+            float wear=band(smoothstep(.7,2.1,patina+pores*.58),4.);
+            base*=1.-.17*wear*(.7+.3*detail);
+        }
     } else if(mat==STONE || mat==PLASTER) {
         base*=.96+.17*(hash(floor(uv*6.))-.5)+.12*grain*detail;
     } else if(mat==CLOTH) {
@@ -121,6 +115,7 @@ vec3 varnish(vec3 view,float shadow,float span) {
     float gloss=band(light*(.34+.57*rim+.45*ripple),7.);
     return (gloss*vec3(.34,.19,.072)+rim*rim*vec3(.099,.106,.15))*(1.-shadow*.94);
 }
+#include "street.glsl"
 void main(){
     float span=max(length(dFdx(pos)),length(dFdy(pos)));
     vec3 V=c.eye.xyz-pos;
@@ -128,6 +123,7 @@ void main(){
     vec3 view=V/dist;
     vec3 rgb=tint.rgb;
     float t=c.eye.w;
+    if(mat==PANE){outColor=vec4(village(view),1.);return;}
     if(mat==INK) {outColor=tint;return;}
     // Only obstructing game pieces have translucent surfaces. Keep their
     // footprints and a faint cool edge while leaving the aim line visible.
@@ -145,14 +141,13 @@ void main(){
     if(mat!=LIT){
         vec3 base=surface(pos,tint.rgb,span);
         float fire=lantern(firePoint-pos)*(4.8+.16*sin(t*6.)+.09*sin(t*11.));
-        float bar=lamp(vec3(11.4,1.03,8.3)-pos,1.05);
+        float bar=0.;
         for(int i=0;i<backLights.length();i++)bar+=lantern(backLights[i]-pos);
         for(int i=0;i<barLights.length();i++)bar+=lantern(barLights[i]-pos);
-        float outside=smoothstep(17.85,18.55,pos.z);
-        bar+=.55*lantern(screenLight-pos)+.91*lantern(boothLight-pos);
+        float outside=smoothstep(southWall-.15,southWall+.55,pos.z);
         float table=lamp(c.key.xyz-pos,1.76)*c.key.w+lamp(c.fill.xyz-pos,1.72)*c.fill.w;
         table*=1.+.028*sin(t*6.2)+.019*sin(t*13.3);
-        float crown=lamp(vec3(-1.72,4.88,4.75)-pos,3.);
+        float crown=lamp(wheelPoint-pos,3.)*(1.+.04*sin(t*4.3)+.014*sin(t*9.2));
         float shadow=shade(pos);
         float sky=max(0.,dot(n,normalize(sunlight)));
         float rim=max(0.,dot(n,vec3(.48,.49,-.73)));
@@ -164,8 +159,8 @@ void main(){
         vec3 light=ambient+moon+(hearth+sky*vec3(.44,.42,.5)+candle)*(1.-.78*shadow);
         // Diffuse light bounced up from the waxed bar reaches under the
         // keeper's brim, even where it cuts off the overhead lanterns.
-        vec3 bounce=vec3(9.26,.84,8.32)-pos;
-        light+=vec3(.79,.52,.29)*max(n.z,0.)/(1.+2.*dot(bounce,bounce));
+        vec3 bounce=barBounce-pos;
+        light+=vec3(.79,.52,.29)*max(-n.x,0.)/(1.+.63*dot(bounce,bounce));
         vec3 night=vec3(.104,.195,.338)+vec3(.14,.26,.41)*(.45*sky+.65*rim);
         night+=vec3(1.28,.60,.19)*(lantern(porch[0]-pos)+lantern(porch[1]-pos));
         light=mix(light,night,outside);
@@ -194,9 +189,7 @@ void main(){
     if(c.eye.z>17.) {
         for(int i=0;i<2;i++)aura+=.76*haze(porch[i],view,dist,.86);
     }
-    aura+=.38*haze(screenLight,view,dist,.81)+.54*haze(boothLight,view,dist,.94);
     aura+=1.43*haze(firePoint,view,dist,2.45);
-    aura+=.35*haze(vec3(11.4,1.03,8.3),view,dist,.45);
     rgb+=vec3(.57,.214,.026)*aura*(1.-rgb);
     outColor=vec4(rgb,tint.a);
 }

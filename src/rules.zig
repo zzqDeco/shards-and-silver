@@ -1,3 +1,6 @@
+const ui = @import("ui.zig");
+const shapes = @import("shapes.zig");
+const room = @import("layout.zig");
 const inputDriver = @import("controls.zig");
 const d = @import("draw.zig");
 const v = d.v;
@@ -15,17 +18,16 @@ extern fn body_hits([*]d.Hit) c_int;
 pub extern fn sound(c_int, f32) void;
 pub extern fn sound_mute(c_int) void;
 extern fn printf([*:0]const u8, ...) c_int;
-pub const State = enum(c_int) { welcome, choose, walk, arrive, aim, rolling, settle, finish, buy, wait, opening, returning, setting };
+// Protocol 11 reserves value 8 for the retired counter sequence.
+pub const State = enum(c_int) { welcome, choose, walk, arrive, aim, rolling, settle, finish, wait = 9, opening, returning, setting };
+pub const stepsPerSecond = 120;
 pub const openSeconds = 5.0;
-pub const walkSeconds = 3.35;
+pub const walkSeconds = 1.94;
 pub const placeTime = walkSeconds - 0.32;
-pub const returnSeconds = 5.55;
+pub const returnSeconds = 1.08;
 pub const arriveSeconds = 2.38;
-pub const setSeconds = 10.5;
-pub const sceneScale: f32 = 0.84;
-pub fn propTime(i: usize) f32 {
-    return 2.25 + 2.32 * fl(i);
-}
+pub const setSeconds = 2.54;
+pub const propTime = 1.25;
 pub fn arriveTime(g: *const Game, seat: usize) f32 {
     return 1.67 + 0.32 * fl(arrivalIndex(g, seat));
 }
@@ -36,6 +38,7 @@ pub const Kind = enum { crest, coin, cup, log, shard };
 pub const Body = struct {
     id: c_int,
     kind: Kind,
+    local: usize = 0, // index within the entity group
     dim: V,
     pose: d.Pose,
     alive: bool = true,
@@ -44,140 +47,189 @@ pub const Body = struct {
     }
 };
 pub const sides = [_]f32{ -1, 1 };
-pub const colors = [_]u32{ 0x29d5bc, 0xff694e, 0x8e92ff };
-pub const names = [_][]const u8{ "苍鹿", "赤隼", "暮鸦" };
-pub const counterShift = v(1.8, 0, 1.5);
+pub const colors = [_]u32{ 0x29d5bc, 0xff694e, 0x8e92ff, 0xffbf44 };
+const i18n = @import("i18n.zig");
+// Bar coordinates start on the long worktop opposite the keeper.
+// +X runs towards the front door, +Z faces out into the room.
+pub const bar = room.bar;
+pub const barSeat = room.barSeat;
 pub const radius = 0.36;
-pub const halfW = 7.125;
-pub const halfL = 4.525;
-pub const seats = [_]V{ v(0, -2.46, halfL + 1.32), v(0, -2.46, -halfL - 1.37), v(halfW + 1.12, -2.46, 0) };
-// Physics, input rays and HUD stay in table space. Rotate the room around the local chair.
-pub fn stageYaw(g: *const Game) f32 {
-    return switch (g.localPlayer()) {
-        0 => 0,
-        1 => d.pi,
-        2 => -d.pi * 0.5,
+pub const coinHalf = 0.066;
+pub const crestHalf = 0.1;
+pub const halfW = room.halfW;
+pub const halfL = room.halfL;
+pub const maxPlayers = 4;
+pub const fullMask = (1 << maxPlayers) - 1;
+// South, north, east, west. The first two are opposite in a duel.
+pub const bearings = [maxPlayers]f32{ 0, d.pi, d.pi / 2, -d.pi / 2 };
+fn rotate(p: V, i: usize) V {
+    return switch (i) {
+        0 => p,
+        1 => v(-p[0], p[1], -p[2]),
+        2 => v(p[2], p[1], -p[0]),
+        3 => v(-p[2], p[1], p[0]),
         else => unreachable,
     };
 }
+fn around(p: V) [maxPlayers]V {
+    var a: [maxPlayers]V = undefined;
+    for (&a, 0..) |*q, i| q.* = rotate(p, i);
+    return a;
+}
+const innScene = @import("inn.zig");
+pub const seats = around(v(0, room.floor, innScene.stoolOffset / innScene.tableScale));
+// Preserve the selected physical chair when a queue assigns a logical seat.
+// Physics and input rays stay in the same unscaled board space.
+pub fn stageYaw(g: *const Game) f32 {
+    const yaw = if (g.inn.seat) |seat| seat.yaw else 0;
+    return -yaw - bearings[g.localPlayer()];
+}
 pub fn stage(g: *const Game) d.T {
-    const edge: f32 = if (g.localPlayer() == 2) halfW else halfL;
-    return d.tr(-1.72, -2.46 * (1 - sceneScale), 8.55 - edge * sceneScale).yaw(stageYaw(g)).scale(sceneScale);
+    const desk = innScene.desks[@intFromBool(g.inn.mode == .lan)];
+    return (d.T{ .p = desk.stage.p }).yaw(stageYaw(g)).scale(innScene.tableScale);
 }
 pub fn boardPoint(g: *const Game, p: V) V {
     const t = stage(g);
     const a = p - t.p;
-    return v(d.dot(a, t.x), d.dot(a, t.y), d.dot(a, t.z)) * s(1 / (sceneScale * sceneScale));
+    return v(d.dot(a, t.x), d.dot(a, t.y), d.dot(a, t.z)) * s(1 / (d.dot(t.x, t.x)));
 }
 pub fn launchSpeed(power: f32) f32 {
-    return 0.7 + 11.0 * power;
+    // Leave short and medium strokes alone. Only the last quarter
+    // of travel adds speed, peaking at 12.15 instead of 11.7.
+    const boost = @max(0, (power - 0.75) * 4);
+    return 0.7 + 11.0 * power + 0.45 * boost * boost;
 }
-pub var tracing = false;
+pub fn tracing() bool {
+    const root = @import("root");
+    return @hasDecl(root, "replay") and root.replay;
+}
 pub const coinValues = [_]u8{ 1, 1, 3, 1 };
 pub const coinRadii = [_]f32{ 0.283, 0.283, 0.435, 0.283 };
-pub const coinStart = 3;
-pub const cupStart = coinStart + coinValues.len;
-pub const shardStart = cupStart + 3;
-pub const shardWidths = [_]f32{ 1.52, 1.78, 1.52 };
+pub const coinStart = maxPlayers;
+pub const tokenCount = coinStart + coinValues.len;
+const cupStart = tokenCount;
+pub const shardStart = cupStart + maxPlayers;
+pub const shardWidths: [maxPlayers]f32 = @splat(shapes.shortWidth);
 pub const logStart = shardStart + shardWidths.len;
 pub const bodyCount = logStart + maps[0].timbers.len;
+pub fn groupStart(kind: Kind) usize {
+    return switch (kind) {
+        .crest => 0,
+        .coin => coinStart,
+        .cup => cupStart,
+        .shard => shardStart,
+        .log => logStart,
+    };
+}
+pub fn coinIndex(i: usize) usize {
+    return coinStart + i;
+}
+pub fn propIndex(i: usize) usize {
+    return shardStart + i;
+}
+pub fn timberIndex(i: usize) usize {
+    return logStart + i;
+}
 pub fn cupIndex(i: usize) usize {
     return cupStart + i;
 }
 pub fn cupAngle(table: usize, i: usize) f32 {
-    return switch (i) {
-        0 => if (table == 0) -0.24 else 0.19,
-        1 => 2.65,
-        2 => 1.1,
-        else => unreachable,
-    };
+    return bearings[i] + (if (table == 0) @as(f32, -0.24) else 0.19);
 }
 pub fn cupAnchor(table: usize, i: usize) d.T {
     return (d.T{ .p = maps[table].mugs[i] }).yaw(cupAngle(table, i));
 }
-pub const Timber = struct { p: V, dim: V, yaw: f32 };
-fn timber(p: V, dim: V, yaw: f32) Timber {
-    return .{ .p = p, .dim = dim, .yaw = yaw };
+pub const Joinery = enum { pier, arch, crown, beam, parapet, span };
+pub const Timber = struct { p: V, dim: V, yaw: f32, style: Joinery };
+fn timber(style: Joinery, x: f32, support: f32, z: f32, dim: V, yaw: f32) Timber {
+    return .{ .style = style, .p = v(x, support + dim[1] / 2, z), .dim = dim, .yaw = yaw };
 }
 pub const SeatMap = struct {
-    // Offset from each player's own chair onto the playing surface.
-    start: [3]V,
+    spawnRadius: f32,
     coins: [3][coinValues.len]V,
-    timbers: [12]Timber,
-    shards: [shardWidths.len]V,
-    mugs: [3]V,
+    timbers: [maxPlayers * 3]Timber,
+    shards: [maxPlayers]V,
+    mugs: [maxPlayers]V,
 };
+
+// A complete gate or an oblique span in each approach. Keep a clear line
+// under each bridge to the crown silver. The four banking edges screen
+// adjacent crests along the diagonals, including when chairs are empty.
+fn bridges(style: Joinery, depth: f32, yaw: f32) [maxPlayers * 3]Timber {
+    const h: f32 = if (style == .arch) 0.56 else 0.50;
+    const spacing: f32 = if (style == .arch) 1.03 else 1.23;
+    const offset = v(spacing * @cos(yaw), 0, -spacing * @sin(yaw));
+    const center = v(0, 0, depth);
+    var out: [maxPlayers * 3]Timber = undefined;
+    for (bearings, 0..) |angle, i| {
+        for (sides, 0..) |side, j| {
+            const p = rotate(center + offset * s(side), i);
+            out[3 * i + j] = timber(.pier, p[0], 0, p[2], v(0.46, h, 0.52), yaw + angle);
+        }
+        const p = rotate(center, i);
+        out[3 * i + 2] = timber(style, p[0], h, p[2], v(2 * spacing + 0.78, 0.22, 0.56), yaw + angle);
+    }
+    return out;
+}
+fn bumpers(distance: f32) [maxPlayers]V {
+    var out = around(v(distance / 2, 0, distance / 2));
+    for (&out, bearings) |*p, angle| p.*[1] = angle - d.pi / 4;
+    return out;
+}
+const gateRadius = 5.80;
+const spanRadius = 6.06;
+// Three singles cannot form a complete fourfold orbit. Two opposing
+// diagonals give every chair an equally close outer silver. Keep the extra
+// on a shared bisector too, so no four-seat opening awards an idle crest.
+const crown = v(0, coinHalf, 0);
 pub const maps = [2]SeatMap{
     .{
-        .start = .{ v(-0.55, 0, -2.21), v(-0.48, 0, 2.29), v(-2.07, 0, 0.95) },
+        .spawnRadius = gateRadius,
         .coins = .{
-            .{ v(-5.49, 0.08, -0.39), v(0.92, 0.08, -0.57), v(-0.55, 0.08, -2.05), v(3.44, 0.08, -0.72) },
-            .{ v(5.58, 0.08, 2.70), v(1.343, 0.08, 0.33), v(-1.57, 0.08, -2.19), v(-4.89, 0.08, 1.29) },
-            .{ v(-0.44, 0.08, -1.75), v(4.67, 0.08, -1.37), v(-3.88, 0.08, 1.57), v(1.95, 0.08, 1.29) },
+            .{ v(-4.54, coinHalf, 4.54), v(1.15, coinHalf, 1.15), crown, v(4.54, coinHalf, -4.54) },
+            .{ v(-4.54, coinHalf, -4.54), v(-1.15, coinHalf, -1.15), crown, v(4.54, coinHalf, 4.54) },
+            .{ v(-4.70, coinHalf, -4.70), v(5.70, coinHalf, 5.70), crown, v(4.70, coinHalf, 4.70) },
         },
-        .mugs = .{ v(1.93, 0.485, 3.815), v(-1.76, 0.485, -3.845), v(6.415, 0.485, -1.34) },
-        .shards = .{ v(-2.73, -0.49, 3.34), v(1.65, 0.21, -3.25), v(5.22, 0.63, -2.69) },
-        .timbers = .{
-            // Gatehouse. The lower beam clears the direct lane to the far seat.
-            timber(v(-1.62, 0.28, -0.15), v(0.46, 0.56, 0.56), -0.13),
-            timber(v(0.57, 0.28, 0.23), v(0.47, 0.56, 0.59), -0.23),
-            timber(v(-0.52, 0.67, 0.04), v(3.27, 0.22, 0.61), -0.175),
-            timber(v(-1.55, 0.95, -0.14), v(0.42, 0.34, 0.46), -0.09),
-            timber(v(0.52, 0.95, 0.22), v(0.36, 0.34, 0.45), -0.27),
-            timber(v(-0.71, 1.22, 0.01), v(2.99, 0.20, 0.38), -0.13),
-            // The east tower steps sideways as it rises.
-            timber(v(3.48, 0.15, 1.30), v(0.96, 0.30, 0.67), 0.44),
-            timber(v(4.48, 0.15, 0.84), v(0.85, 0.30, 0.74), 0.34),
-            timber(v(4.00, 0.42, 1.05), v(2.34, 0.24, 0.58), 0.43),
-            timber(v(4.22, 0.675, 0.95), v(1.47, 0.27, 0.51), 0.54),
-            timber(v(3.91, 0.94, 1.10), v(0.48, 0.26, 0.41), 0.62),
-            timber(v(4.61, 0.94, 0.72), v(0.43, 0.26, 0.38), 0.33),
-        },
+        .mugs = around(v(-2.85, shapes.cupBase, 6.41)),
+        .shards = bumpers(gateRadius),
+        .timbers = bridges(.arch, 2.18, 0),
     },
     .{
-        .start = .{ v(0.28, 0, -2.18), v(0.95, 0, 2.31), v(-2.08, 0, -0.74) },
+        .spawnRadius = spanRadius,
         .coins = .{
-            .{ v(5.27, 0.08, 0.87), v(0.05, 0.08, -1.40), v(-2.45, 0.08, -1.39), v(-4.28, 0.08, 1.96) },
-            .{ v(3.137, 0.08, 1.20), v(-4.51, 0.08, 2.19), v(2.23, 0.08, -1.50), v(-0.82, 0.08, -2.25) },
-            .{ v(-0.22, 0.08, -1.69), v(-4.20, 0.08, -1.07), v(4.94, 0.08, 1.32), v(-2.72, 0.08, 2.40) },
+            .{ v(4.49, coinHalf, 4.49), v(1.13, coinHalf, 1.13), crown, v(-4.49, coinHalf, -4.49) },
+            .{ v(4.49, coinHalf, -4.49), v(-1.13, coinHalf, -1.13), crown, v(-4.49, coinHalf, 4.49) },
+            .{ v(4.49, coinHalf, -4.49), v(-4.49, coinHalf, 4.49), crown, v(-1.13, coinHalf, 1.13) },
         },
-        .mugs = .{ v(2.23, 0.485, 3.895), v(-1.41, 0.485, -3.855), v(6.415, 0.485, 1.38) },
-        .shards = .{ v(-2.11, -0.32, 3.69), v(2.84, -0.11, -3.15), v(5.60, 0.34, -2.44) },
-        .timbers = .{
-            // Two oblique spans rest on one common pier. Either side is open.
-            timber(v(-2.34, 0.25, 1.12), v(0.52, 0.50, 0.64), 0.75),
-            timber(v(0.04, 0.25, -0.37), v(0.94, 0.50, 0.55), 0.03),
-            timber(v(-1.48, 0.60, 0.535), v(3.10, 0.20, 0.58), 0.60),
-            timber(v(2.50, 0.25, 0.71), v(0.49, 0.50, 0.57), -0.35),
-            timber(v(1.586, 0.60, 0.29), v(3.05, 0.20, 0.61), -0.43),
-            timber(v(-2.27, 0.83, 1.08), v(0.83, 0.26, 0.42), -0.90),
-            timber(v(0.05, 0.83, -0.22), v(0.99, 0.26, 0.55), -0.08),
-            timber(v(2.40, 0.83, 0.66), v(0.96, 0.26, 0.41), 1.12),
-            // A broken landing on the far bank.
-            timber(v(-4.56, 0.19, -1.85), v(0.88, 0.38, 0.49), -1.16),
-            timber(v(-3.57, 0.19, -2.22), v(0.79, 0.38, 0.52), -1.31),
-            timber(v(-4.02, 0.51, -2.04), v(2.18, 0.26, 0.62), 0.36),
-            timber(v(-3.64, 0.765, -2.17), v(0.96, 0.25, 0.40), 0.17),
-        },
+        .mugs = around(v(-3.05, shapes.cupBase, 6.60)),
+        .shards = bumpers(spanRadius),
+        .timbers = bridges(.span, 2.37, 0.32),
     },
 };
 pub fn spawn(table: usize, i: usize) V {
-    const position = seats[i] + maps[table].start[i];
-    return v(position[0], 0.11, position[2]);
+    return rotate(v(0, crestHalf, maps[table].spawnRadius), i);
 }
 pub const Game = struct {
+    failure: ?[*:0]const u8 = null,
+    camera: @import("camera.zig").State = .{},
+    effects: @import("effects.zig").State = .{},
+    inn: @import("inn.zig").State = .{},
+    training: bool = false,
+    practiceSeat: usize = 0,
+    windup: @import("knights.zig").Windup = .{},
+    net: @import("online.zig").State = .{},
     role: u8 = 0, // 0 at the bar, otherwise seat + 1
-    players: usize = 3,
+    players: usize = maxPlayers,
     phase: State = .opening,
     time: f32 = 0,
     clock: f32 = 0,
     table: usize = 0,
     round: usize = 0,
     player: usize = 0,
-    shots: [3]u8 = .{ 0, 0, 0 },
-    scores: [3]u8 = .{ 0, 0, 0 },
+    shots: [maxPlayers]u8 = @splat(0),
+    scores: [maxPlayers]u8 = @splat(0),
     awarded: [coinValues.len]i32 = @splat(-1),
-    gains: [3]u8 = .{ 0, 0, 0 },
+    gains: [maxPlayers]u8 = @splat(0),
     bodies: [bodyCount]Body = undefined,
     n: usize = 0,
     tick: f32 = 0,
@@ -187,6 +239,7 @@ pub const Game = struct {
     power: f32 = 0,
     help: bool = false,
     muted: bool = false,
+    language: ?i18n.Language = null,
     hit: f32 = 0,
     drop: f32 = 0,
     lost: usize = 0,
@@ -204,23 +257,24 @@ pub const Game = struct {
     nextTable: usize = 0,
     totalShots: usize = 0,
     pub fn localPlayer(g: *const Game) usize {
-        return if (g.role == 0) 0 else g.role - 1;
+        return if (g.training) g.practiceSeat else if (g.role == 0) 0 else g.role - 1;
     }
-    pub fn turningBack(g: *const Game) bool {
-        return g.leftFrom == .walk and g.leftAt < placeTime;
+    pub fn locale(g: *const Game) i18n.Language {
+        return g.language orelse .en;
     }
-    pub fn returnDuration(g: *const Game) f32 {
-        return if (g.turningBack()) g.leftAt + 1.13 else returnSeconds;
+    pub fn words(g: *const Game) *const i18n.Copy {
+        return g.locale().copy();
     }
     pub fn enter(g: *Game, state: State) void {
         if (state == .welcome) {
-            g.* = .{ .phase = .welcome, .clock = g.clock, .muted = g.muted, .nextTable = g.nextTable };
+            g.* = .{ .inn = if (g.phase == .returning) g.inn.standing() else if (g.phase == .opening) .{} else g.inn, .net = g.net, .phase = .welcome, .clock = g.clock, .muted = g.muted, .language = g.language, .nextTable = g.nextTable };
             return;
         }
         if (state == .returning) {
             g.leftFrom = g.phase;
             g.leftAt = g.time;
         }
+        g.camera.enter(g, state);
         g.phase = state;
         g.help = false;
         g.controls.reset();
@@ -233,6 +287,9 @@ pub const Game = struct {
         g.power = 0;
         g.aim = d.zero;
     }
+    fn remote(g: *const Game) bool {
+        return g.role >= 2 or g.net.mode == .guest;
+    }
     fn add(g: *Game, kind: Kind, p: V, size: V, yaw: f32, mass: f32, fr: f32, re: f32) void {
         const shape: c_int = switch (kind) {
             .crest, .coin => 1,
@@ -240,64 +297,64 @@ pub const Game = struct {
             .shard => 3,
             else => 0,
         };
-        const id: c_int = if (g.role >= 2) @intCast(g.n + 1) else body_add(shape, p[0], p[1], p[2], size[0], size[1], size[2], yaw, mass, fr, re);
-        g.bodies[g.n] = .{ .id = id, .kind = kind, .dim = size, .pose = .{ .x = p[0], .y = p[1], .z = p[2], .qx = 0, .qy = @sin(yaw * 0.5), .qz = 0, .qw = @cos(yaw * 0.5), .speed = 0 } };
+        const id: c_int = if (g.remote()) @intCast(g.n + 1) else body_add(shape, p[0], p[1], p[2], size[0], size[1], size[2], yaw, mass, fr, re);
+        if (id < 0) g.failure = "Jolt could not create a game piece";
+        g.bodies[g.n] = .{ .id = id, .kind = kind, .local = g.n - groupStart(kind), .dim = size, .pose = .{ .x = p[0], .y = p[1], .z = p[2], .qx = 0, .qy = @sin(yaw * 0.5), .qz = 0, .qw = @cos(yaw * 0.5), .speed = 0 } };
         g.n += 1;
     }
     fn addCup(g: *Game, i: usize) void {
-        g.add(.cup, maps[g.table].mugs[i], v(0.392, 0.97, 0.392), cupAngle(g.table, i), 0.98, 0.45, 0.26);
+        g.add(.cup, maps[g.table].mugs[i], v(shapes.cupRadius, 2 * shapes.cupBase, shapes.cupRadius), cupAngle(g.table, i), 0.98, 0.45, 0.26);
     }
     pub fn prepare(g: *Game) void {
-        if (g.role < 2) physics_clear();
+        if (!g.remote()) physics_clear();
         g.n = 0;
         g.placed = 0;
         g.tick = 0;
         g.drop = 0;
         g.hit = 0;
         g.contactCount = 0;
-        g.shots = .{ 0, 0, 0 };
-        g.player = g.round % g.players;
-        g.gains = .{ 0, 0, 0 };
+        g.shots = @splat(0);
+        g.player = if (g.training) g.localPlayer() else g.round % g.players;
+        g.gains = @splat(0);
         g.awarded = @splat(-1);
-        if (g.role < 2) _ = body_add(0, 0, -0.20, 0, halfW * 2, 0.40, halfL * 2, 0, 0, 0.34, 0.02);
+        if (!g.remote() and body_add(0, 0, -0.20, 0, halfW * 2, 0.40, halfL * 2, 0, 0, 0.34, 0.02) < 0) g.failure = "Jolt could not create the table";
         const map = maps[g.table];
-        for (0..3) |i| g.add(.crest, spawn(g.table, i), v(radius, 0.20, radius), 0, 1.15, 0.195, 0.53);
+        for (0..maxPlayers) |i| g.add(.crest, spawn(g.table, i), v(radius, 2 * crestHalf, radius), 0, 1.15, 0.195, 0.53);
         for (map.coins[g.round], coinRadii) |p, rad| {
-            g.add(.coin, p, v(rad, 0.132, rad), 0, 0.50 * rad * rad / (0.283 * 0.283), 0.29, 0.42);
+            g.add(.coin, p, v(rad, 2 * coinHalf, rad), 0, 0.50 * rad * rad / (0.283 * 0.283), 0.29, 0.42);
         }
-        for (0..3) |i| g.addCup(i);
-        for (map.shards, 0..) |p, i| g.add(.shard, v(p[0], 0.095, p[2]), v(shardWidths[i], 0.19, 0.32), p[1], 0, 0.17, 0.91);
+        for (0..maxPlayers) |i| g.addCup(i);
+        for (map.shards, 0..) |p, i| g.add(.shard, v(p[0], shapes.height / 2, p[2]), v(shardWidths[i], shapes.height, shapes.depth), p[1], 0, 0.17, 0.91);
         for (map.timbers) |wood| {
             const size = wood.dim;
             const volume = size[0] * size[1] * size[2];
             g.add(.log, wood.p, size, wood.yaw, volume * 2.0, 0.48, 0.25);
         }
-        if (g.role >= 2) return;
-        for (0..180) |_| {
-            if (physics_step() == 0) break;
-        }
-        g.refresh();
     }
     // Preserve network body indices while removing both shapes of the empty seat.
     fn leaveEmpty(g: *Game) void {
-        if (g.players == 2) {
-            for ([_]usize{ 2, cupIndex(2) }) |i| {
+        for (0..maxPlayers) |id| {
+            if (if (g.training) id == g.localPlayer() else id < g.players) continue;
+            for ([_]usize{ id, cupIndex(id) }) |i| {
                 const body = &g.bodies[i];
-                if (g.role < 2) body_drop(body.id);
+                if (!g.remote() and body.id >= 0) body_drop(body.id);
                 body.alive = false;
             }
         }
     }
     pub fn beginMatch(g: *Game, count: usize) void {
+        // The lobby never borrows a body from a local warm-up.
         g.players = count;
+        g.prepare();
         g.leaveEmpty();
+        g.putDown(g.localPlayer());
         g.enter(.arrive);
         sound(5, 0.42);
     }
     pub fn layout(g: *Game) void {
         g.prepare();
         g.leaveEmpty();
-        for (0..g.players) |i| g.putDown(i);
+        if (g.training) g.putDown(g.localPlayer()) else for (0..g.players) |i| g.putDown(i);
     }
     pub fn restart(g: *Game) void {
         g.table = 1 - g.table;
@@ -309,7 +366,7 @@ pub const Game = struct {
         g.enter(.setting);
     }
     pub fn reset(g: *Game, table: usize) void {
-        g.* = .{ .clock = g.clock, .role = g.role, .table = table, .nextTable = 1 - table, .muted = g.muted, .players = g.players };
+        g.* = .{ .inn = g.inn, .net = g.net, .clock = g.clock, .role = g.role, .table = table, .nextTable = 1 - table, .muted = g.muted, .language = g.language, .players = g.players };
         g.prepare();
         g.enter(.walk);
     }
@@ -320,13 +377,13 @@ pub const Game = struct {
         const cup = &g.bodies[cupIndex(i)];
         const at = maps[g.table].mugs[i];
         const yaw = cupAngle(g.table, i);
-        if (g.role < 2) {
+        if (!g.remote() and cup.id >= 0) {
             body_place(cup.id, at[0], at[1], at[2], yaw);
             body_read(cup.id, &cup.pose);
         }
         g.placed |= @as(u32, 1) << @intCast(i);
         const delta = cup.pos() - at;
-        if (tracing) _ = printf("cup landing table=%d seat=%d body=%d positionError=%.6f yaw=%.3f\n", @as(c_int, @intCast(g.table)), @as(c_int, @intCast(i)), cup.id, @as(f64, @sqrt(d.dot(delta, delta))), @as(f64, yaw));
+        if (tracing()) _ = printf("cup landing table=%d seat=%d body=%d positionError=%.6f yaw=%.3f\n", @as(c_int, @intCast(g.table)), @as(c_int, @intCast(i)), cup.id, @as(f64, @sqrt(d.dot(delta, delta))), @as(f64, yaw));
     }
     fn refresh(g: *Game) void {
         for (g.bodies[0..g.n], 0..) |*b, i| {
@@ -343,9 +400,21 @@ pub const Game = struct {
             }
         }
     }
+    pub fn coins(g: *const Game) []const Body {
+        return g.bodies[coinStart..cupStart];
+    }
+    pub fn editCoins(g: *Game) []Body {
+        return g.bodies[coinStart..cupStart];
+    }
+    pub fn props(g: *const Game) []const Body {
+        return g.bodies[shardStart..logStart];
+    }
+    pub fn timbers(g: *const Game) []const Body {
+        return g.bodies[logStart..];
+    }
     pub fn nearest(g: *const Game, coin: usize) i32 {
-        if (!g.bodies[coinStart + coin].alive) return -1;
-        const p = g.bodies[coinStart + coin].pos();
+        if (!g.coins()[coin].alive) return -1;
+        const p = g.coins()[coin].pos();
         var best: f32 = 1.0e8;
         var result: i32 = -1;
         for (g.bodies[0..g.players], 0..) |b, i| {
@@ -360,10 +429,15 @@ pub const Game = struct {
         return result;
     }
     pub fn anyCoin(g: *const Game) bool {
-        for (g.bodies[coinStart..cupStart]) |b| if (b.alive) return true;
+        for (g.coins()) |b| if (b.alive) return true;
         return false;
     }
     pub fn advance(g: *Game) void {
+        if (g.training) {
+            if (!g.bodies[g.player].alive or !g.anyCoin()) g.layout();
+            g.enter(.aim);
+            return;
+        }
         // Spent crests still contest silver. Count those on the table, not turns.
         var survivors: usize = 0;
         for (g.bodies[0..g.players]) |b| survivors += @intFromBool(b.alive);
@@ -386,17 +460,25 @@ pub const Game = struct {
         }
         g.enter(.settle);
         sound(5, 0.75);
-        if (tracing) _ = printf("round %d shots=%d/%d/%d awards=%d,%d,%d,%d totals=%d/%d/%d\n", @as(c_int, @intCast(g.round + 1)), @as(c_int, g.shots[0]), @as(c_int, g.shots[1]), @as(c_int, g.shots[2]), g.awarded[0], g.awarded[1], g.awarded[2], g.awarded[3], @as(c_int, g.scores[0]), @as(c_int, g.scores[1]), @as(c_int, g.scores[2]));
+        if (tracing()) _ = printf("round %d shots=%d/%d/%d/%d awards=%d,%d,%d,%d totals=%d/%d/%d/%d\n", @as(c_int, @intCast(g.round + 1)), @as(c_int, g.shots[0]), @as(c_int, g.shots[1]), @as(c_int, g.shots[2]), @as(c_int, g.shots[3]), g.awarded[0], g.awarded[1], g.awarded[2], g.awarded[3], @as(c_int, g.scores[0]), @as(c_int, g.scores[1]), @as(c_int, g.scores[2]), @as(c_int, g.scores[3]));
+    }
+    pub fn rankedActive(g: *const Game) bool {
+        return g.net.matchID != 0 and g.phase != .finish;
+    }
+    pub fn forfeited(g: *const Game, i: usize) bool {
+        return g.net.receipt[3] & (@as(u32, 1) << @intCast(i)) != 0;
     }
     pub fn highScore(g: *const Game) u8 {
         var high: u8 = 0;
-        for (g.scores[0..g.players]) |score| high = @max(high, score);
+        for (g.scores[0..g.players], 0..) |score, i| {
+            if (!g.forfeited(i)) high = @max(high, score);
+        }
         return high;
     }
     pub fn winner(g: *const Game) i32 {
         const high = g.highScore();
         var win: i32 = -1;
-        for (g.scores[0..g.players], 0..) |val, i| if (val == high) {
+        for (g.scores[0..g.players], 0..) |val, i| if (!g.forfeited(i) and val == high) {
             if (win >= 0) return -1;
             win = @intCast(i);
         };
@@ -404,21 +486,27 @@ pub const Game = struct {
     }
     pub fn fire(g: *Game, velocity: V) void {
         const b = g.bodies[g.player];
-        g.shots[g.player] += 1;
-        g.totalShots += 1;
+        if (!g.training) {
+            g.shots[g.player] += 1;
+            g.totalShots += 1;
+        }
         body_launch(b.id, velocity[0], velocity[2], g.strike[0], g.strike[2]);
         g.shotVelocity = velocity;
         g.velocity = velocity;
         g.focus = b.pos();
         sound(1, 0.44 + @sqrt(d.dot(velocity, velocity)) * 0.041);
         g.enter(.rolling);
-        if (tracing) _ = printf("launch player=%d serial=%d contact=(%.3f,%.3f) speed=%.3f\n", @as(c_int, @intCast(g.player)), @as(c_int, @intCast(g.totalShots)), @as(f64, g.strike[0]), @as(f64, g.strike[2]), @as(f64, @sqrt(d.dot(velocity, velocity))));
+        if (tracing()) _ = printf("launch player=%d serial=%d contact=(%.3f,%.3f) speed=%.3f\n", @as(c_int, @intCast(g.player)), @as(c_int, @intCast(g.totalShots)), @as(f64, g.strike[0]), @as(f64, g.strike[2]), @as(f64, @sqrt(d.dot(velocity, velocity))));
     }
     pub fn move(g: *Game, dt: f32) void {
         g.tick += dt;
-        while (g.tick >= 1.0 / 120.0) {
-            g.tick -= 1.0 / 120.0;
+        while (g.tick >= 1.0 / @as(f32, stepsPerSecond)) {
+            g.tick -= 1.0 / @as(f32, stepsPerSecond);
             const active = physics_step();
+            if (active < 0) {
+                g.failure = "Jolt could not finish the physics step";
+                return;
+            }
             g.refresh();
             const p = g.bodies[g.player].pose;
             g.velocity = v(p.vx, p.vy, p.vz);
@@ -435,7 +523,7 @@ pub const Game = struct {
                     g.hit = weight;
                 }
             }
-            if (active == 0 and g.time > 0.16) {
+            if (active == 0) {
                 g.tick = 0;
                 g.advance();
                 return;
@@ -443,24 +531,21 @@ pub const Game = struct {
         }
     }
 };
-pub fn inside(input: d.Input, x: f32, y: f32, w: f32, h: f32) bool {
-    const px = if (input.pressed != 0) input.pressX else input.x;
-    const py = if (input.pressed != 0) input.pressY else input.y;
-    return @abs(px - x) < w / 2 and @abs(py - y) < h / 2;
-}
+pub const resultsAt = 1.7;
+
 pub fn toolbar(g: *Game, input: d.Input) bool {
     const press = input.pressed != 0;
     if (g.help) {
         if (press or input.keys & 11 != 0) g.help = false;
         return true;
     }
-    const volume = press and inside(input, 1216, 54, 60, 56);
+    const volume = press and ui.mute.hot(input);
     if (input.keys & 4 != 0 or volume) {
         g.muted = !g.muted;
         sound_mute(@intFromBool(g.muted));
         if (volume) return true;
     }
-    if (input.keys & 8 != 0 or (press and inside(input, 1146, 54, 61, 56))) {
+    if (input.keys & 8 != 0 or (press and ui.help.hot(input))) {
         g.help = true;
         if (g.phase == .aim and g.player == g.localPlayer()) inputDriver.cancel(g);
         sound(0, 0.5);
@@ -470,10 +555,6 @@ pub fn toolbar(g: *Game, input: d.Input) bool {
 }
 fn crossed(g: *const Game, dt: f32, time: f32) bool {
     return g.time >= time and g.time - dt < time;
-}
-fn footsteps(g: *const Game, dt: f32, start: f32, end: f32) void {
-    const step = (g.time - start) / 0.46;
-    if (step >= 0 and g.time < end and @floor(step) > @floor(step - dt / 0.46)) sound(16, 0.43);
 }
 pub fn update(g: *Game, input: d.Input) void {
     const dt = input.dt;
@@ -488,24 +569,24 @@ pub fn update(g: *Game, input: d.Input) void {
             if (crossed(g, dt, 1.18)) sound(12, 0.6);
             if (crossed(g, dt, 1.32)) sound(13, 0.52);
             if (crossed(g, dt, 2.38) or crossed(g, dt, 4.95)) sound(14, 0.44);
-            if (crossed(g, dt, 4.03)) sound(15, 0.54);
+
             if (g.time >= openSeconds) g.enter(.welcome);
         } else {
-            const duration = g.returnDuration();
-            if ((!g.turningBack() and crossed(g, dt, 0.4)) or crossed(g, dt, duration - 0.91)) sound(15, 0.52);
-            footsteps(g, dt, if (g.turningBack()) 0 else 2.20, duration - 1.13);
-            if (g.time >= duration) g.enter(.welcome);
+            if (crossed(g, dt, 0.36)) sound(15, 0.52);
+            if (g.time >= returnSeconds) g.enter(.welcome);
         }
         return;
     }
     if (g.phase == .setting) {
+        // The practice board already shows its toolbar during setup.
+        if (g.training and toolbar(g, input)) return;
         g.time += dt;
         for (g.bodies[0..g.n], 0..) |b, i| {
-            if (!b.alive or b.kind == .cup or !crossed(g, dt, @import("staging.zig").land(i))) continue;
+            if (!b.alive or b.kind == .cup or !crossed(g, dt, @import("staging.zig").land(g, i))) continue;
             switch (b.kind) {
-                .shard => sound(11, 0.75),
+                .shard => if (b.local == 0) sound(11, 0.85),
                 .coin => sound(2, 0.46),
-                .log => sound(3, 0.26),
+                .log => if (b.local == 0 or b.local == 5 or b.local == maps[g.table].timbers.len - 1) sound(3, 0.31),
                 .crest => sound(9, 0.40),
                 .cup => unreachable,
             }
@@ -516,15 +597,15 @@ pub fn update(g: *Game, input: d.Input) void {
         }
         return;
     }
-    const menu = g.phase != .buy and g.phase != .choose;
+    const menu = g.phase != .choose;
     if (menu and toolbar(g, input)) return;
-    const changedView = inputDriver.view(g, input);
-    if (!changedView and (input.keys & 1 != 0 or (g.phase != .welcome and menu and press and inside(input, 76, 54, 100, 55)))) {
+    const cancelled = inputDriver.cancelRequested(g, input);
+    if (!g.rankedActive() and !cancelled and (input.keys & 1 != 0 or (g.phase != .welcome and g.phase != .finish and menu and press and ui.back.hot(input)))) {
         if (g.phase == .welcome) {
-            d.out.quit = 1;
+            g.inn.back();
             return;
         }
-        g.enter(if (g.phase == .buy or g.phase == .choose) .welcome else .returning);
+        g.enter(if (g.phase == .choose) .welcome else .returning);
         sound(0, 0.55);
         return;
     }
@@ -534,25 +615,15 @@ pub fn update(g: *Game, input: d.Input) void {
     switch (g.phase) {
         .opening, .returning, .setting => unreachable,
         .welcome => {
-            if (press and inside(input, 155, 530, 200, 56)) {
-                g.nextTable = 1 - g.nextTable;
+            if (press and ui.language.hot(input)) {
+                g.language = g.locale().other();
                 sound(0, 0.48);
                 return;
             }
-            g.joining = press and inside(input, 442, 614, 170, 62);
-            if (g.joining or confirm or (press and inside(input, 196, 614, 282, 72))) {
-                g.enter(.buy);
-                sound(0, 0.54);
-            }
-        },
-        .buy => {
-            for ([_]f32{ 0.79, 0.89, 0.96, 1.04, 1.53 }) |t| if (crossed(g, dt, t)) sound(7, 0.54);
-            if (g.time >= 2.39 and g.time - dt < 2.39) sound(8, 0.30);
-            if (g.time >= 3.85) g.enter(.choose);
+            @import("inn.zig").tick(g, input);
         },
         .choose, .wait => {}, // Only the network layer can assign a seat or start a match.
         .walk => {
-            footsteps(g, dt, 0.39, walkSeconds - 0.94);
             if (crossed(g, dt, walkSeconds - 0.9)) sound(15, 0.54);
             if (crossed(g, dt, placeTime)) {
                 g.putDown(g.localPlayer());
@@ -572,13 +643,13 @@ pub fn update(g: *Game, input: d.Input) void {
             if (g.time >= arriveSeconds) g.enter(.setting);
         },
         .aim => {
-            if (g.player == g.localPlayer() and !changedView and inputDriver.update(g, input)) {
+            if (g.player == g.localPlayer() and !cancelled and inputDriver.update(g, input)) {
                 g.fire(g.aim * s(launchSpeed(g.power)));
             }
         },
         .rolling => g.move(dt),
         .settle => {
-            if (g.time > 1.7 and (confirm or (press and inside(input, 640, 541, 310, 72)))) {
+            if (g.time >= resultsAt and (confirm or (press and ui.next.hot(input)))) {
                 if (g.round == 2) {
                     g.enter(.finish);
                     sound(5, 0.85);
@@ -591,10 +662,10 @@ pub fn update(g: *Game, input: d.Input) void {
             }
         },
         .finish => {
-            if (confirm or (press and inside(input, 640, 520, 320, 70))) {
+            if (confirm or (press and ui.rematch.hot(input))) {
                 g.restart();
                 sound(0, 0.8);
-            } else if (press and inside(input, 640, 595, 260, 60)) {
+            } else if (press and ui.leave.hot(input)) {
                 g.enter(.returning);
                 sound(0, 0.45);
             }

@@ -2,7 +2,7 @@
 
 ## Everyday changes
 
-Use GitButler and a short-lived branch such as `feat/lan-table`, `fix/touch-cancel` or `refactor/physics`. The only long-lived development branch is `main`. Write commit messages in the form `type(scope): description`.
+Use GitButler and a short-lived branch such as `feat/lan-table`, `fix/touch-cancel` or `refactor/physics`. Keep one playable version on one short-lived branch. Push follow-up fixes to the same pull request while players try the build. The only long-lived development branch is `main`. Write commit messages in the form `type(scope): description`.
 
 Leave SDKs, build products, signing teams, certificates, device identifiers and private configuration out of commits.
 

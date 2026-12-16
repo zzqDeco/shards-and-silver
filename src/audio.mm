@@ -10,22 +10,12 @@
 namespace {
 struct Voice {float freq, amp, decay, noise, bend, delay, t;};
 struct Event {int id; float amp;};
-Event events[64];
-std::atomic_uint writer{0}, reader{0};
-std::atomic_bool muted{false};
-std::atomic<float> sampleRate{48000}, openness{0};
-Voice notes[32];
-unsigned nextVoice=0;
-uint32_t rng=70013;
 constexpr float tau=6.2831853f;
 
-float random01() {
-    rng=rng*1664525u+1013904223u;
-    return float(rng>>8)/16777216.f;
-}
+float random01();
 float noise() { return random01()*2-1; }
 
-// A damped resonator. Only syllable onsets and friction grains retune it.
+// Damped resonances for the door hinge and chair legs.
 struct Resonance {
     float a=0, b=0, u=0, v=0;
     void tune(float hz,float width,float dt) {
@@ -41,75 +31,9 @@ struct Resonance {
     }
 };
 
-// Fragments of conversation from different tables. Each speaker phrases
-// two to six soft vowels, varying the pitch and breath from pulse to pulse.
-struct Talker {
-    float base, rest, age=0, duration=0, pitch=0, pulse=0, slope=0, stress=0;
-    int left=0;
-    Resonance mouth{}, throat{};
-    float tick(float dt) {
-        if(rest>0){rest-=dt;return 0;}
-        if(age>=duration) {
-            if(!left) {
-                left=2+int(random01()*5);
-                rest=.17f+random01()*.97f;
-                return 0;
-            }
-            constexpr float vowels[][2]={{460,870},{590,1470},{355,1100},{730,1210},{460,1870}};
-            const auto &vowel=vowels[int(random01()*5)];
-            const float size=.84f+.0011f*base+.08f*noise();
-            throat.tune(vowel[0]*size,128,dt);
-            mouth.tune(vowel[1]*size,215,dt);
-            age=0;
-            duration=.096f+.167f*random01();
-            pitch=base*(1+.12f*noise());
-            slope=--left ? base*noise()*.22f : -base*.17f;
-            stress=.52f+.48f*random01();
-        }
-        const float env=std::min({1.f,age*31,(duration-age)*19});
-        float excite=.083f*noise();
-        pulse-=(pitch+slope*age/duration)*dt;
-        if(pulse<=0) {
-            pulse+=1+.048f*noise();
-            excite+=.58f+.12f*noise();
-        }
-        age+=dt;
-        return env*stress*(throat.tick(excite)+.35f*mouth.tick(excite));
-    }
-};
-
-struct Room {
-    Talker voices[7]={{104,0},{135,.13f},{185,.21f},{117,.37f},{161,.54f},{202,.67f},{92,.8f}};
-    float reflection[4096]{};
-    unsigned at=0;
-    float open=0, air=0, draft=0, flame=0, pop=0, nextPop=.57f, pressure=0;
-    float tick(float door,float dt) {
-        open+=(door-open)*dt*36;
-        air+=(noise()-air)*dt*1740;
-        draft+=(air-draft)*dt*229;
-        flame+=(noise()-flame)*dt*3410;
-        nextPop-=dt;
-        if(nextPop<=0){
-            nextPop=.038f+random01()*.69f;
-            pop=.007f+.012f*random01();
-        }
-        pop*=1-155*dt;
-        const float night=.016f*(air-draft);
-        const float hearth=.006f*flame+pop*noise();
-        float crowd=0;
-        for(auto &v:voices)crowd+=v.tick(dt);
-        const float early=reflection[(at+1651)%4096];
-        const float late=reflection[at];
-        reflection[at]=crowd+.21f*early;
-        at=(at+1)%4096;
-        const float conversation=.011f*(.70f*crowd+.47f*early+.38f*late);
-        // Remove the slow offset of the vocal pulses. A trace of the crowd
-        // carries through the door even before the latch is lifted.
-        pressure+=(conversation-pressure)*dt*410;
-        return (1-open)*night+(.06f+.94f*open)*(conversation-pressure)+open*hearth;
-    }
-} room;
-
+}
+#include "ambience.h"
+namespace {
 // A heavy hinge sticks and releases in uneven grains. A chair leg produces
 // a shorter, rougher scrape with a separate thud as the weight settles.
 struct Friction {
@@ -132,10 +56,26 @@ struct Friction {
         }
         return gain*arc*(wood.tick(drive)+.36f*hinge.tick(drive));
     }
-} friction;
+};
+struct Mixer {
+    Room room;
+    Friction friction;
+    Event events[64];
+    std::atomic_uint writer{0}, reader{0};
+    std::atomic_bool muted{false};
+    std::atomic<float> sampleRate{48000}, openness{0};
+    Voice notes[32];
+    unsigned nextVoice=0;
+    uint32_t rng=70013;
+} mixer;
+
+float random01() {
+    mixer.rng=mixer.rng*1664525u+1013904223u;
+    return float(mixer.rng>>8)/16777216.f;
+}
 
 void note(float hz,float gain,float decay,float noise,float slide=0,float delay=0) {
-    notes[nextVoice++%32]={hz,gain,decay,noise,slide,delay,0};
+    mixer.notes[mixer.nextVoice++%32]={hz,gain,decay,noise,slide,delay,0};
 }
 void trigger(Event e){
     const float a=e.amp*.102f;
@@ -156,12 +96,6 @@ void trigger(Event e){
             note(330,a,7,.08,-325); note(114,a,14,.38,0,.21); break;
         case 5:
             note(392,a,6,.012); note(494,a*.77,5,0,0,.13); note(587,a,6,0,0,.24); break;
-        case 6: // sabatons
-            note(88,a,19,.47); note(527,a*.41,36,.075,0,.053); break;
-        case 7: // the innkeeper's two coins
-            note(1568,a*.78,12,.06); note(2396,a*.43,18,.09);
-            note(1976,a*.85,10,.03,0,.082); note(2964,a*.4,17,.05,0,.082);
-            note(134,a*.5,44,.53,0,.113); break;
         case 8: // hollow tankard, then a glug
             note(108*pitch,a,16,.22,-70); note(515*pitch,a*.69,23,.09);
             note(327,a*.5,24,.18,1343,.048); note(439,a*.29,39,.3,2077,.089); break;
@@ -177,13 +111,13 @@ void trigger(Event e){
             note(186,a*.75,28,.43,-411); note(987,a*.43,23,.17,37,.034);
             note(370,a*.49,29,.39,-267,.103); break;
         case 13:
-            friction={0,0,a*.43f,false};
+            mixer.friction={0,0,a*.43f,false};
             note(121,a*.29,16,.18,-60); break;
         case 14: // oak against the doorstop
             note(86,a,11,.11,-53); note(181,a*.76,17,.23,-188);
             note(280,a*.28,24,.37,-142,.065); break;
         case 15:
-            friction={0,0,a*.34f,true};
+            mixer.friction={0,0,a*.34f,true};
             note(125,a*.28,20,.3,-98); note(93,a*.77,14,.13,-71,.519);
             note(183,a*.46,19,.22,-22,.568); note(311,a*.19,33,.45,11,.69); break;
         case 16: { // leather heel, then toe
@@ -194,41 +128,60 @@ void trigger(Event e){
     }
 }
 void mix(float *out,int frames,int channels){
-    auto r=reader.load();
-    while(r!=writer.load()){trigger(events[r]);r=(r+1)%64;}
-    reader.store(r);
-    const bool silent=muted.load();
-    const float dt=1/sampleRate.load(), door=openness.load();
+    auto r=mixer.reader.load();
+    while(r!=mixer.writer.load()){trigger(mixer.events[r]);r=(r+1)%64;}
+    mixer.reader.store(r);
+    const bool silent=mixer.muted.load();
+    const float dt=1/mixer.sampleRate.load(), door=mixer.openness.load();
+    mixer.room.prepare(dt,frames);
     for(int i=0;i<frames;i++){
-        float sum=room.tick(door,dt)+friction.tick(dt);
-        for(auto &n:notes){
+        const Stereo bed=mixer.room.tick(door,dt);
+        float sum=mixer.friction.tick(dt);
+        for(auto &n:mixer.notes){
             if(n.amp<.00008f)continue;
             if(n.delay>0){n.delay-=dt;continue;}
             const float tone=sinf(tau*(n.freq+n.bend*n.t*.5f)*n.t);
             sum+=n.amp*(tone+noise()*n.noise)*std::min(1.f,n.t*720);
             n.amp*=1-n.decay*dt; n.t+=dt;
         }
-        for(int c=0;c<channels;c++)out[i*channels+c]=silent?0.f:std::clamp(sum,-.4f,.4f);
+        for(int c=0;c<channels;c++){
+            const float room=channels==1?.5f*(bed.l+bed.r):(c==0?bed.l:bed.r);
+            out[i*channels+c]=silent?0.f:std::clamp(sum+room,-.4f,.4f);
+        }
     }
 }
 }
-extern "C" void sound_room(float amount){openness=amount;}
-void sound_mute(int m){muted=m!=0;}
+extern "C" void sound_door(float open){mixer.openness=open;}
+extern "C" void sound_source(int id,const uint8_t *pcm,int frames,float gain,float pan,float clarity){
+    auto &source=mixer.room.sources[id];
+    if(!source.pcm.load(std::memory_order_relaxed)){
+        source.length=frames-1;
+        source.interval=3.5f+id*2.4f;
+        source.seed=uint32_t(id)*112097u;
+        source.pcm.store(pcm,std::memory_order_release);
+    }
+    source.volume=gain;
+    source.pan=pan;
+    source.clarity=clarity;
+}
+void sound_mute(int m){mixer.muted=m!=0;}
 void sound(int id,float amp){
-    unsigned i=writer.load();
-    if((i+1)%64==reader.load())return;
-    events[i]={id,amp};writer.store((i+1)%64);
+    unsigned i=mixer.writer.load();
+    if((i+1)%64==mixer.reader.load())return;
+    mixer.events[i]={id,amp};mixer.writer.store((i+1)%64);
 }
 void sound_init(){
-    saudio_desc desc{};desc.sample_rate=48000;desc.buffer_frames=512;desc.num_channels=1;
+    saudio_desc desc{};desc.sample_rate=48000;desc.buffer_frames=512;desc.num_channels=2;
     desc.stream_cb=mix;
     saudio_setup(&desc);
     if(!saudio_isvalid()){
         fprintf(stderr,"Shards audio: sokol_audio could not open an output device.\n");
         return;
     }
-    sampleRate=float(saudio_sample_rate());
+    mixer.sampleRate=float(saudio_sample_rate());
     printf("sokol_audio valid=1 sample_rate=%d\n",saudio_sample_rate());
 }
 void sound_close(){saudio_shutdown();}
-extern "C" void sound_offline(float* data,int count){mix(data,count,1);}
+#ifdef SHARDS_TEST
+extern "C" void sound_offline(float* data,int count){mix(data,count,2);}
+#endif

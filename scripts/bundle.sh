@@ -8,7 +8,11 @@ app="$stage/Shards & Silver.app"
 base="$app/Contents"
 mkdir -p "$base"/{MacOS,Frameworks,Resources}
 cp macos/Info.plist "$base/"
+if [[ -n ${SHARDS_ONLINE_URL:-} ]]; then
+    plutil -insert ShardsOnlineURL -string "$SHARDS_ONLINE_URL" "$base/Info.plist"
+fi
 cp macos/Crest.icns "$base/Resources/"
+cp -R ios/{en,zh-Hans}.lproj "$base/Resources/"
 cp build/macosx/Shards "$base/MacOS/"
 cp LICENSE ThirdPartyNotices.txt "$base/Resources/"
 if [[ $(cat build/macosx/driver.txt) == kosmic ]]; then

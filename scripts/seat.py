@@ -10,7 +10,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 POINTER = ("down", "move", "up", "click")
-COMMANDS = ("start", "view", *POINTER, "overhead", "cancel", "fire", "keypad", "quit")
+COMMANDS = ("start", "view", *POINTER, "cancel", "fire", "keypad", "quit")
 
 
 def commands(action, values):
@@ -24,7 +24,7 @@ def commands(action, values):
             raise ValueError("请在桌号输入页使用 keypad 加九位数字")
         keys = [10 if digit == "0" else int(digit) - 1 for digit in values[0]]
         keys.append(11)  # Join
-        return [f"click {476 + k % 3 * 164} {320 + k // 3 * 74}" for k in keys]
+        return [f"digit {k} 0" for k in keys]
     if values:
         raise ValueError(f"{action} 不接受额外参数")
     return ["view" if action == "start" else action]
@@ -83,7 +83,7 @@ def main():
         parser.error("座位名只允许英文字母、数字、下划线和连字符")
     try:
         actions = commands(args.action, args.values)
-        desk = ROOT / "build/v4/desks" / args.seat
+        desk = ROOT / "build/v5/desks" / args.seat
         desk.mkdir(parents=True, exist_ok=True)
         # The desk protocol has one outstanding request per seat.
         with (desk / "client").open("a+") as client:

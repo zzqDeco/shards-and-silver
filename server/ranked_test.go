@@ -1,0 +1,718 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"math"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+)
+
+// Each loopback listener represents a different already-identified player.
+// Values exist in memory only and have no economic meaning.
+type sampleAccounts struct {
+	mu         sync.Mutex
+	names      map[string]string
+	gifts      map[string]uint64
+	admissions int
+	period     uint64
+}
+
+func (a *sampleAccounts) identify(r *http.Request) string {
+	return a.names[r.Context().Value(http.LocalAddrContextKey).(interface{ String() string }).String()]
+}
+func (a *sampleAccounts) status(id string, layout byte) profile {
+	p := profile{period: a.period, offer: uint64(layout) + 51, balance: "80", gift: "7", fee: "3", eligible: true}
+	if a.gifts[id] == p.period {
+		p.claimed = true
+		p.balance = "87"
+	}
+	return p
+}
+func (a *sampleAccounts) view(_ context.Context, id string, layout byte) (profile, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.status(id, layout), nil
+}
+func (a *sampleAccounts) claim(_ context.Context, id string, layout byte, period uint64) (profile, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if period != a.period {
+		return profile{}, errors.New("expired period")
+	}
+	a.gifts[id] = period
+	return a.status(id, layout), nil
+}
+func (a *sampleAccounts) authorize(_ context.Context, match uint64, layout byte, ids [seats]string, offers [seats]uint64) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for i, id := range ids {
+		if a.status(id, layout).offer != offers[i] {
+			return errors.New("expired offer")
+		}
+	}
+	a.admissions++
+	return nil
+}
+
+type arena struct {
+	*testing.T
+	ctx      context.Context
+	l        *league
+	a        *sampleAccounts
+	urls     [seats + 1]string
+	sessions [seats + 1]string
+	offers   [seats]uint64
+}
+
+func isolated(t *testing.T, worker string) *arena {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	b, err := loadStandings(filepath.Join(t.TempDir(), "standings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &sampleAccounts{names: map[string]string{}, gifts: map[string]uint64{}, period: 14}
+	s := &arena{T: t, ctx: ctx, a: a, l: newLeague(ctx, a, b, worker)}
+	handler := tableRoutes(ctx, &floor{}, s.l)
+	for i := range s.urls {
+		h := httptest.NewServer(handler)
+		t.Cleanup(h.Close)
+		a.names[h.Listener.Addr().String()] = strconv.Itoa(i)
+		s.urls[i] = strings.Replace(h.URL, "http:", "ws:", 1) + playPath
+	}
+	t.Cleanup(cancel)
+	return s
+}
+func (s *arena) open(i int, op byte, layout byte, order uint64) *websocket.Conn {
+	s.Helper()
+	var opt websocket.DialOptions
+	if token := s.sessions[i]; token != "" {
+		opt.HTTPHeader = http.Header{"Authorization": {"Bearer " + token}, "X-Shards-Results": {"2"}}
+	}
+	url := s.urls[i]
+	if op != 'S' {
+		url = strings.TrimSuffix(url, playPath) + rankedPath
+	}
+	c, _, err := websocket.Dial(s.ctx, url, &opt)
+	if err != nil {
+		s.Fatal(err)
+	}
+	s.Cleanup(func() { c.CloseNow() })
+	msg := []byte{'S', op, protocolVersion, layout}
+	if op != 'S' && op != 'P' {
+		msg = le.AppendUint64(msg, order)
+	}
+	s.send(c, msg)
+	return c
+}
+func (s *arena) send(c *websocket.Conn, msg []byte) {
+	s.Helper()
+	if err := c.Write(s.ctx, websocket.MessageBinary, msg); err != nil {
+		s.Fatal(err)
+	}
+}
+func (s *arena) read(c *websocket.Conn) []byte {
+	s.Helper()
+	ctx, cancel := context.WithTimeout(s.ctx, 4*time.Second)
+	defer cancel()
+	_, b, err := c.Read(ctx)
+	if err != nil {
+		s.Fatal(err)
+	}
+	return b
+}
+func (s *arena) until(c *websocket.Conn, kind byte) []byte {
+	s.Helper()
+	for range 128 {
+		b := s.read(c)
+		if b[0] == kind {
+			return b
+		}
+		if b[0] != 'W' && b[0] != 'P' && len(b) != snapshotBytes {
+			s.Fatalf("unexpected packet %v", b)
+		}
+	}
+	s.Fatalf("missing %c", kind)
+	return nil
+}
+
+func TestGiftAndIsolation(t *testing.T) {
+	b := local(t)
+	c, _, err := websocket.Dial(b.ctx, strings.Replace(b.s.URL, "https:", "wss:", 1)+playPath, &websocket.DialOptions{HTTPClient: b.s.Client()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.CloseNow()
+	b.send(c, []byte{'S', 'P', protocolVersion, 0})
+	b.expect(c, 'U')
+	s := isolated(t, "")
+	query := func(i int, op byte, order uint64) []byte {
+		c := s.open(i, op, 0, order)
+		defer c.CloseNow()
+		return s.read(c)
+	}
+	v := query(0, 'P', 0)
+	if len(v) != 98 || v[1] != 2 || le.Uint32(v[22:]) != 0 {
+		t.Fatal(v)
+	}
+	if query(0, 'G', 13)[0] != 'U' || query(0, 'R', 2)[0] != 'X' {
+		t.Fatal("old offer")
+	}
+	claim := query(0, 'G', 14)
+	if claim[1] != 3 || string(claim[26:28]) != "87" || !bytes.Equal(claim, query(0, 'G', 14)) ||
+		!bytes.Equal(claim, query(0, 'P', 0)) || !bytes.Equal(v, query(1, 'P', 0)) {
+		t.Fatal("claim deduplication")
+	}
+	for i := range seats {
+		c := s.open(i, 'S', 0, 0)
+		got := s.read(c)
+		if i < seats-1 && got[0] != 'W' || i == seats-1 && got[0] != 'S' {
+			t.Fatal(got)
+		}
+	}
+	if s.a.admissions != 0 || s.l.book.Next != 0 || len(s.l.book.Ratings) != 0 {
+		t.Fatal("casual touched ranked")
+	}
+}
+
+func withWorker(t *testing.T) *arena {
+	path := os.Getenv("SHARDS_REFEREE")
+	if path == "" {
+		t.Skip("set SHARDS_REFEREE to a locally built worker")
+	}
+	s := isolated(t, path)
+	s.l.tick = 2 * time.Millisecond
+	return s
+}
+func (s *arena) seat(layout byte) ([seats]*websocket.Conn, uint64) {
+	s.Helper()
+	var c [seats]*websocket.Conn
+	var id uint64
+	for i := range c {
+		offer := s.offers[i]
+		if offer == 0 {
+			offer = 51 + uint64(layout)
+		}
+		c[i] = s.open(i, 'R', layout, offer)
+		if i < seats-1 {
+			if msg := s.until(c[i], 'W'); msg[1] != byte(i+1) {
+				s.Fatal("premature start or wrong queue count")
+			}
+		}
+		if i == 0 && s.read(s.open(0, 'R', layout, offer))[0] != 'X' {
+			s.Fatal("duplicate entrant")
+		}
+	}
+	for i, p := range c {
+		msg := s.until(p, 'S')
+		if len(msg) != 10 || msg[1] != byte(i+1) || i > 0 && id != le.Uint64(msg[2:]) {
+			s.Fatal("seat mismatch", msg)
+		}
+		id = le.Uint64(msg[2:])
+	}
+	return c, id
+}
+func TestRankedNativeMatch(t *testing.T) {
+	for layout := byte(0); layout < 2; layout++ {
+		s := withWorker(t)
+		c, id := s.seat(layout)
+		// Even seat 1 cannot submit a client-simulated finish.
+		bad := make([]byte, snapshotBytes)
+		bad[28] = 7
+		bad[64] = 18
+		s.send(c[0], bad)
+		s.until(c[1], 'P')
+		s.until(c[2], 'P')
+		s.until(c[3], 'P')
+		if s.read(s.open(seats, 'U', layout, id))[0] != 'X' || s.read(s.open(0, 'U', layout, id+1))[0] != 'X' {
+			t.Fatal("seat stolen")
+		}
+		c[0] = s.open(0, 'U', layout, id)
+		s.until(c[0], 'S')
+		for _, p := range c {
+			s.until(p, 'P')
+		}
+		for i, p := range c {
+			move := make([]byte, moveBytes)
+			move[0], move[4], move[8] = byte(i+1), layout, 4
+			s.send(p, move)
+		}
+		var last uint32
+		var rejected bool
+		var settled [3]bool
+		for {
+			b := s.read(c[0])
+			if b[0] == 'T' {
+				var final [seats]uint32
+				for i, p := range c {
+					if i != 0 {
+						b = s.read(p)
+					}
+					if len(b) != 13 || b[0] != 'T' {
+						t.Fatal("no receipt")
+					}
+					frame := s.read(p)
+					if len(frame) != snapshotBytes || frame[28] != 7 {
+						t.Fatal("no final")
+					}
+					var scores [seats]uint32
+					for j := range scores {
+						scores[j] = le.Uint32(frame[64+4*j:])
+					}
+					if i != 0 && scores != final {
+						t.Fatal("split final")
+					}
+					final = scores
+					if le.Uint32(b[5:]) != s.l.book.lookup(strconv.Itoa(i)).LP {
+						t.Fatal("LP not committed")
+					}
+				}
+				if !rejected || settled != [3]bool{true, true, true} || s.a.admissions != 1 || len(s.l.book.Receipts) != 1 || s.l.book.Receipts[id].Result.Scores != final {
+					t.Fatal("bad result", settled, final)
+				}
+				c[1].CloseNow()
+				// A seat can fetch the last receipt again without another settlement.
+				until := time.Now().Add(time.Second)
+				for {
+					s.l.mu.Lock()
+					missing := s.l.active.peers[1] == nil
+					s.l.mu.Unlock()
+					if missing {
+						break
+					}
+					if time.Now().After(until) {
+						t.Fatal("seat did not leave")
+					}
+					time.Sleep(time.Millisecond)
+				}
+				rejoined := s.open(1, 'U', layout, id)
+				s.until(rejoined, 'S')
+				received := s.until(rejoined, 'T')
+				if le.Uint32(received[9:]) != s.l.book.lookup("1").Played || s.read(rejoined)[28] != 7 || len(s.l.book.Receipts) != 1 {
+					t.Fatal("duplicate settlement")
+				}
+				t.Logf("layout %d shots %d server totals %v", layout, last, final)
+				break
+			}
+			for i := 1; i < seats; i++ {
+				x := s.read(c[i])
+				// The server rewrites the recipient seat, never the simulation.
+				if len(x) != snapshotBytes || x[roleOffset] != byte(i+1) || !bytes.Equal(x[:roleOffset], b[:roleOffset]) || !bytes.Equal(x[roleOffset+4:], b[roleOffset+4:]) {
+					t.Fatal("seat routing", i, len(x))
+				}
+			}
+			if b[28] == 6 {
+				settled[b[36]] = true
+			}
+			if b[28] != 4 {
+				continue
+			}
+			serial := le.Uint32(b[32:])
+			if serial < last {
+				continue
+			}
+			if serial != last {
+				t.Fatal("non-unit serial advance")
+			}
+			m := bytes.Clone(b[20:64])
+			m[0] = b[12] + 1
+			le.PutUint32(m[20:], math.Float32bits(1))
+			le.PutUint32(m[24:], 0)
+			le.PutUint32(m[28:], math.Float32bits(.36))
+			le.PutUint32(m[32:], 0)
+			le.PutUint32(m[36:], math.Float32bits(.55))
+			m[40] = 1
+			if !rejected {
+				// No progress with a malformed power value.
+				le.PutUint32(m[36:], math.Float32bits(2))
+				s.send(c[b[12]], m)
+				rejected = true
+				continue
+			}
+			s.send(c[b[12]], m)
+			last++
+			s.send(c[b[12]], m) // repeat the same serial
+		}
+	}
+}
+
+func TestLegacyTimeout(t *testing.T) {
+	s := withWorker(t)
+	s.l.grace = 50 * time.Millisecond
+	c, id := s.seat(0)
+	c[1].CloseNow()
+	s.until(c[0], 'D')
+	if s.read(s.open(1, 'U', 0, id))[0] != 'X' || s.l.book.Receipts[id].Forfeits != 2 {
+		t.Fatal("timeout not final")
+	}
+}
+
+// Hold the fourth writer at the actual outbound queue. Kernel socket buffers
+// vary by platform and would make a fixed sleep an unreliable regression test.
+func TestRankedSlowSeat(t *testing.T) {
+	s := withWorker(t)
+	c := [seats - 1]*websocket.Conn{}
+	for i := range c {
+		c[i] = s.open(i, 'R', 0, 51)
+		s.until(c[i], 'W')
+	}
+	slow := &player{account: "3", offer: 51, out: make(chan []byte, 32)}
+	if !s.l.queue(slow, 0) {
+		t.Fatal("fourth seat refused")
+	}
+	welcome := s.until(c[0], 'S')
+	id := le.Uint64(welcome[2:])
+	s.until(c[1], 'S')
+	s.until(c[2], 'S')
+	if b := <-slow.out; len(b) != 10 || b[1] != seats || le.Uint64(b[2:]) != id {
+		t.Fatal("lost seating")
+	}
+	ready := make([]byte, moveBytes)
+	ready[8] = 4
+	for i, p := range c {
+		ready[0] = byte(i + 1)
+		s.send(p, ready)
+	}
+	ready[0] = seats
+	if !s.l.move(slow, ready) {
+		t.Fatal("ready refused")
+	}
+	for tick := range 4 * cap(slow.out) {
+		for i, p := range c {
+			b := s.read(p)
+			if len(b) != snapshotBytes || b[roleOffset] != byte(i+1) || b[28] != 4 {
+				t.Fatalf("seat %d lost live play on tick %d (packet %d)", i+1, tick, b[0])
+			}
+		}
+		if tick >= 64 && tick%8 == 0 {
+			if b := <-slow.out; len(b) != snapshotBytes || b[roleOffset] != seats {
+				t.Fatal("slow reader lost its seat")
+			}
+		}
+	}
+	s.l.leave(slow)
+	for _, p := range c {
+		if s.until(p, 'P')[1] != 1 {
+			t.Fatal("disconnect did not pause")
+		}
+	}
+	back := s.open(3, 'U', 0, id)
+	if b := s.until(back, 'S'); b[1] != seats || le.Uint64(b[2:]) != id {
+		t.Fatal("resumed a different seat or table")
+	}
+	for _, p := range []*websocket.Conn{c[0], c[1], c[2], back} {
+		if s.until(p, 'P')[1] != 0 || len(s.read(p)) != snapshotBytes {
+			t.Fatal("did not resume physics")
+		}
+	}
+	if s.a.admissions != 1 {
+		t.Fatal("charged again")
+	}
+}
+
+func TestRankedBacklogKeepsControlOrder(t *testing.T) {
+	p := &player{out: make(chan []byte, 32)}
+	game := contest{frame: make([]byte, snapshotBytes)}
+	game.peers[0] = p
+	for range 100 {
+		game.sendFrame(0)
+	}
+	game.notify(1)
+	game.notify(0)
+	game.finished = time.Now()
+	game.receipt.After[0].Played = 1
+	game.frame[28] = 7
+	game.sendFrame(0)
+	close(p.out)
+	var control [][]byte
+	for b := range p.out {
+		if len(b) != snapshotBytes || b[28] == 7 {
+			control = append(control, b)
+		}
+	}
+	if len(control) != 4 || !bytes.Equal(control[0], []byte{'P', 1}) || !bytes.Equal(control[1], []byte{'P', 0}) ||
+		len(control[2]) != 13 || control[2][0] != 'T' || le.Uint32(control[2][9:]) != 1 ||
+		len(control[3]) != snapshotBytes || control[3][28] != 7 {
+		t.Fatal("backlog swallowed pause, resume, receipt or final frame")
+	}
+}
+
+func TestRankedControlOverflowIsLocal(t *testing.T) {
+	stopped := false
+	slow := &player{out: make(chan []byte, 32), stop: func() { stopped = true }}
+	fast := &player{out: make(chan []byte, 32)}
+	game := contest{frame: make([]byte, snapshotBytes), finished: time.Now()}
+	game.peers[0], game.peers[1] = slow, fast
+	game.frame[28] = 7
+	// A burst of pause/resume notices left one slot, too few for the pair.
+	for i := range cap(slow.out) - 1 {
+		slow.control([]byte{'P', byte(i % 2)})
+	}
+	game.sendFrame(0)
+	game.sendFrame(1)
+	if !stopped || len(slow.out) != cap(slow.out)-1 {
+		t.Fatal("blocked seat received a partial result")
+	}
+	if len(fast.out) != 2 || (<-fast.out)[0] != 'T' || (<-fast.out)[28] != 7 {
+		t.Fatal("blocked seat interrupted its neighbor")
+	}
+}
+
+func TestMacReplay(t *testing.T) {
+	name := os.Getenv("SHARDS_RANKED_CAPTURE")
+	if name == "" {
+		t.Skip("set SHARDS_RANKED_CAPTURE for a local four-client replay")
+	}
+	worker := os.Getenv("SHARDS_REFEREE")
+	if worker == "" {
+		t.Skip("set SHARDS_REFEREE")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	a := testHouse(t, demoRules)
+	l := newLeague(ctx, a, a.book, worker)
+	router := tableRoutes(ctx, &floor{}, l)
+	// Each loopback-only test listener carries one isolated account.
+	// Sessions never enter the child process, captures or command line.
+	var urls [seats]string
+	for i, name := range []string{"apple", "berry", "cherry", "date"} {
+		_, auth := fixtureUser(t, a, name)
+		h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			r.Header.Set("Authorization", "Bearer "+auth.Session)
+			router.ServeHTTP(w, r)
+		}))
+		defer h.Close()
+		urls[i] = strings.Replace(h.URL, "http:", "ws:", 1) + playPath
+	}
+	cmd := exec.CommandContext(ctx, "scripts/replay.py", "--ranked", "--bilingual", "--out", "captures/"+name)
+	cmd.Dir = ".."
+	cmd.Env = append(os.Environ(), "SHARDS_FIXTURES="+strings.Join(urls[:], ","))
+	// Drop one observing seat mid-shot. The real client must rejoin this
+	// match to complete the replay, without submitting another admission.
+	dropped := make(chan struct{})
+	go func() {
+		poll := time.NewTicker(25 * time.Millisecond)
+		defer poll.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-poll.C:
+			}
+			l.mu.Lock()
+			table := l.active
+			if table != nil && table.frame != nil && table.frame[28] == 5 && table.peers[1] != nil {
+				table.peers[1].stop()
+				l.mu.Unlock()
+				close(dropped)
+				return
+			}
+			l.mu.Unlock()
+		}
+	}()
+	data, err := cmd.CombinedOutput()
+	select {
+	case <-dropped:
+	default:
+		t.Errorf("missed the rolling disconnect")
+	}
+	if err != nil {
+		t.Fatalf("%v %s", err, data)
+	}
+	book := a.book
+	book.mu.Lock()
+	defer book.mu.Unlock()
+	if len(book.Ledger.Admissions) != 1 || len(book.Receipts) != 1 {
+		t.Fatal("duplicate or missing admission/result")
+	}
+	entry := book.Receipts[1]
+	if entry.Forfeits != 0 || entry.Awards != prizes(1, demoRules.Entry, entry.Result.Scores, 0) {
+		t.Fatal("incorrect awards after rejoin")
+	}
+	for i, id := range entry.Result.Players {
+		w := book.Ledger.Players[id]
+		if w.Claimed == 0 || w.Balance != demoRules.Initial+demoRules.Daily-demoRules.Entry+entry.Awards[i] {
+			t.Fatalf("incorrect grant or payout for seat %d", i+1)
+		}
+	}
+	t.Log("prizes by seat", entry.Awards)
+	t.Log(string(data))
+}
+
+func TestRollingReconnect(t *testing.T) {
+	s := withWorker(t)
+	s.l.tick = 10 * time.Millisecond
+	c, id := s.seat(0)
+	for i, p := range c {
+		move := make([]byte, moveBytes)
+		move[0], move[8] = byte(i+1), 4
+		s.send(p, move)
+	}
+	s.until(c[0], seats)
+	move := make([]byte, moveBytes)
+	move[0], move[8], move[40] = 1, 4, 1
+	le.PutUint32(move[20:], math.Float32bits(1))
+	le.PutUint32(move[28:], math.Float32bits(.36))
+	le.PutUint32(move[36:], math.Float32bits(.55))
+	s.send(c[0], move)
+	for {
+		if s.read(c[0])[28] == 5 {
+			break
+		}
+	}
+	c[1].CloseNow()
+	if s.until(c[0], 'P')[1] != 1 {
+		t.Fatal("not paused")
+	}
+	if s.read(s.open(1, 'U', 1, id))[0] != 'X' || s.read(s.open(0, 'U', 0, id))[0] != 'X' {
+		t.Fatal("wrong layout or occupied seat")
+	}
+	snapshot := func() []byte {
+		s.l.mu.Lock()
+		defer s.l.mu.Unlock()
+		return bytes.Clone(s.l.active.frame)
+	}
+	time.Sleep(30 * time.Millisecond)
+	before := snapshot()
+	time.Sleep(50 * time.Millisecond)
+	if !bytes.Equal(before, snapshot()) || before[28] != 5 || before[32] != 1 {
+		t.Fatal("physics advanced while disconnected")
+	}
+	c[1] = s.open(1, 'U', 0, id)
+	msg := s.until(c[1], 'S')
+	if msg[1] != 2 || le.Uint64(msg[2:]) != id || s.until(c[1], 'P')[1] != 0 {
+		t.Fatal("wrong rejoin")
+	}
+	before[roleOffset] = 2
+	if !bytes.Equal(s.read(c[1]), before) {
+		t.Fatal("lost exact pose")
+	}
+	if b := s.read(c[1]); bytes.Equal(b, before) || b[32] != 1 {
+		t.Fatal("clock did not resume or shot repeated")
+	}
+}
+
+// Same identity, ledger and referee used by -players, with only the clock
+// accelerated. Exercise a cancelled match followed by a completed one.
+func TestPaidTable(t *testing.T) {
+	path := os.Getenv("SHARDS_REFEREE")
+	if path == "" {
+		t.Skip("set SHARDS_REFEREE")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	a := testHouse(t, demoRules)
+	l := newLeague(ctx, a, a.book, path)
+	l.grace = 150 * time.Millisecond
+	l.tick = 2 * time.Millisecond
+	h := httptest.NewServer(tableRoutes(ctx, &floor{}, l))
+	defer h.Close()
+	s := &arena{T: t, ctx: ctx, l: l}
+	var ids [seats]string
+	for i, name := range []string{"apple", "berry", "cherry", "date"} {
+		id, auth := fixtureUser(t, a, name)
+		ids[i] = id
+		s.urls[i] = strings.Replace(h.URL, "http:", "ws:", 1) + playPath
+		s.sessions[i] = auth.Session
+		profile := s.open(i, 'P', 0, 0)
+		s.offers[i] = le.Uint64(s.read(profile)[10:])
+		profile.CloseNow()
+	}
+	// A queued player may leave for free.
+	queue := s.open(0, 'R', 0, s.offers[0])
+	s.until(queue, 'W')
+	queue.CloseNow()
+	until := time.Now().Add(2 * time.Second)
+	for {
+		l.mu.Lock()
+		empty := len(l.lines[0]) == 0
+		l.mu.Unlock()
+		if empty {
+			break
+		}
+		if time.Now().After(until) {
+			t.Fatal("queue did not drain")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	balances(t, a.book, ids, [seats]int64{10, 10, 10, 10})
+	c, _ := s.seat(0)
+	balances(t, a.book, ids, [seats]int64{5, 5, 5, 5})
+	for _, client := range c {
+		client.CloseNow()
+	}
+	until = time.Now().Add(3 * time.Second)
+	for {
+		l.mu.Lock()
+		empty := l.active == nil
+		l.mu.Unlock()
+		if empty {
+			break
+		}
+		if time.Now().After(until) {
+			t.Fatal("empty table did not clear")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	balances(t, a.book, ids, [seats]int64{10, 10, 10, 10})
+	c, id := s.seat(0)
+	for i, client := range c {
+		m := make([]byte, moveBytes)
+		m[0], m[8] = byte(i+1), 4
+		s.send(client, m)
+	}
+	var serial uint32
+	for {
+		b := s.read(c[0])
+		if b[0] == 'T' {
+			if le.Uint32(b[9:]) != 1 {
+				t.Fatal("placement missing")
+			}
+			for i, client := range c {
+				if i != 0 {
+					s.until(client, 'T')
+				}
+				if s.read(client)[28] != 7 {
+					t.Fatal("no final")
+				}
+			}
+			break
+		}
+		for _, p := range c[1:] {
+			s.read(p)
+		}
+		if b[28] != 4 || le.Uint32(b[32:]) != serial {
+			continue
+		}
+		m := bytes.Clone(b[20:64])
+		m[0], m[40] = b[12]+1, 1
+		le.PutUint32(m[20:], math.Float32bits(1))
+		le.PutUint32(m[28:], math.Float32bits(.36))
+		le.PutUint32(m[36:], math.Float32bits(.55))
+		s.send(c[b[12]], m)
+		serial++
+	}
+	entry := a.book.Receipts[id]
+	want := prizes(id, 5, entry.Result.Scores, 0)
+	for i := range want {
+		want[i] += 5
+	}
+	balances(t, a.book, ids, want)
+	restored := reopen(t, filepath.Dir(a.book.path), demoRules)
+	if restored.book.Ledger.Admissions[id].Status != "distributed" || len(restored.book.Receipts) != 1 || restored.book.lookup(ids[0]).Played != 1 {
+		t.Fatal("non-atomic game result")
+	}
+	t.Logf("four authenticated players, dropped table refunded, %d shots, one paid result persisted", serial)
+}

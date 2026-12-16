@@ -11,26 +11,38 @@
 		431B4A3682CB93BEA345604B /* physics.cpp in Sources */ = {isa = PBXBuildFile; fileRef = D33DB17C7ACF520172F9AB88 /* physics.cpp */; };
 		4D2E1F61E6786C244D27BB91 /* ThirdPartyNotices.txt in Resources */ = {isa = PBXBuildFile; fileRef = E26EB166E75339BD8495A677 /* ThirdPartyNotices.txt */; };
 		6A37E36FEA137B273F4E64D1 /* LICENSE in Resources */ = {isa = PBXBuildFile; fileRef = 3BE69E09A914F677C880758D /* LICENSE */; };
+		6AC3C0D1303FAE2EBEC9EE72 /* language.mm in Sources */ = {isa = PBXBuildFile; fileRef = 0B5C3F1EB3950967C8F12C94 /* language.mm */; };
 		879E9906C09FAAAB5D5E240C /* lan.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 50C0196DE8CFE4E7E69B53CE /* lan.cpp */; };
 		8FAF44B353284F3F5F894ADD /* main.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 7C441A4D675CFA05131B6D46 /* main.cpp */; };
+		97D0C0C7E9E5D2179FB19D40 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = A4184A914907E87B34CDE4C3 /* InfoPlist.strings */; };
+		B1447B0B00AD2961DB045DD1 /* GameScene.mm in Sources */ = {isa = PBXBuildFile; fileRef = E04C730DF2B7C34EB327EE5D /* GameScene.mm */; };
+		B1B489CC7B417729F347E919 /* relay.mm in Sources */ = {isa = PBXBuildFile; fileRef = C51EE54A54AE02F57F5E3B54 /* relay.mm */; };
 		B44D8869D701362325B60928 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 6F1085702AEFFDA44BE2F6BE /* Assets.xcassets */; };
 		C9484E45E8F019CEF750F201 /* vk.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 52FAA4FC4A200A3493FF2F69 /* vk.cpp */; };
 		ED3CBF993957E2799BDD2DE0 /* audio.mm in Sources */ = {isa = PBXBuildFile; fileRef = B62E5900696B5019BFBB7E00 /* audio.mm */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		0B5C3F1EB3950967C8F12C94 /* language.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = language.mm; sourceTree = "<group>"; };
+		1C35EE5676BBD44EEEB8D6A4 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
+		227467EB68CE11DD4F8B432E /* fingers.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = fingers.h; sourceTree = "<group>"; };
 		3023B6BAD755AB696C54CE10 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 		3BE69E09A914F677C880758D /* LICENSE */ = {isa = PBXFileReference; path = LICENSE; sourceTree = "<group>"; };
 		50C0196DE8CFE4E7E69B53CE /* lan.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = lan.cpp; sourceTree = "<group>"; };
+		52AFDB585E24DE02F301C7F0 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		52FAA4FC4A200A3493FF2F69 /* vk.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = vk.cpp; sourceTree = "<group>"; };
+		682485E74CBFE2FDDE355D44 /* ambience.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ambience.h; sourceTree = "<group>"; };
 		6F1085702AEFFDA44BE2F6BE /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		7ACF96FBBE6C1C87DAFA7275 /* Shards.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Shards.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		7C441A4D675CFA05131B6D46 /* main.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = main.cpp; sourceTree = "<group>"; };
 		80649BAAA199718F42ED0405 /* bridge.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = bridge.h; sourceTree = "<group>"; };
 		82C111E5A883D1E0C85822E7 /* font.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = font.cpp; sourceTree = "<group>"; };
+		93FFD4900DB8BB7095DE56E9 /* font.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = font.h; sourceTree = "<group>"; };
 		97FADA334F278E15798A822C /* vk.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = vk.h; sourceTree = "<group>"; };
 		B62E5900696B5019BFBB7E00 /* audio.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = audio.mm; sourceTree = "<group>"; };
+		C51EE54A54AE02F57F5E3B54 /* relay.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = relay.mm; sourceTree = "<group>"; };
 		D33DB17C7ACF520172F9AB88 /* physics.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = physics.cpp; sourceTree = "<group>"; };
+		E04C730DF2B7C34EB327EE5D /* GameScene.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = GameScene.mm; sourceTree = "<group>"; };
 		E26EB166E75339BD8495A677 /* ThirdPartyNotices.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = ThirdPartyNotices.txt; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -46,12 +58,17 @@
 		B890691162AC1DC826D59A2F /* src */ = {
 			isa = PBXGroup;
 			children = (
+				682485E74CBFE2FDDE355D44 /* ambience.h */,
 				B62E5900696B5019BFBB7E00 /* audio.mm */,
 				80649BAAA199718F42ED0405 /* bridge.h */,
+				227467EB68CE11DD4F8B432E /* fingers.h */,
 				82C111E5A883D1E0C85822E7 /* font.cpp */,
+				93FFD4900DB8BB7095DE56E9 /* font.h */,
 				50C0196DE8CFE4E7E69B53CE /* lan.cpp */,
+				0B5C3F1EB3950967C8F12C94 /* language.mm */,
 				7C441A4D675CFA05131B6D46 /* main.cpp */,
 				D33DB17C7ACF520172F9AB88 /* physics.cpp */,
+				C51EE54A54AE02F57F5E3B54 /* relay.mm */,
 				52FAA4FC4A200A3493FF2F69 /* vk.cpp */,
 				97FADA334F278E15798A822C /* vk.h */,
 			);
@@ -73,7 +90,9 @@
 			isa = PBXGroup;
 			children = (
 				6F1085702AEFFDA44BE2F6BE /* Assets.xcassets */,
+				E04C730DF2B7C34EB327EE5D /* GameScene.mm */,
 				3023B6BAD755AB696C54CE10 /* Signing.xcconfig */,
+				A4184A914907E87B34CDE4C3 /* InfoPlist.strings */,
 			);
 			path = ios;
 			sourceTree = "<group>";
@@ -120,6 +139,7 @@
 			knownRegions = (
 				Base,
 				en,
+				"zh-Hans",
 			);
 			mainGroup = C51019837425241F72115EFA;
 			minimizedProjectReferenceProxies = 1;
@@ -139,6 +159,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				B44D8869D701362325B60928 /* Assets.xcassets in Resources */,
+				97D0C0C7E9E5D2179FB19D40 /* InfoPlist.strings in Resources */,
 				6A37E36FEA137B273F4E64D1 /* LICENSE in Resources */,
 				4D2E1F61E6786C244D27BB91 /* ThirdPartyNotices.txt in Resources */,
 			);
@@ -173,16 +194,31 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				B1447B0B00AD2961DB045DD1 /* GameScene.mm in Sources */,
 				ED3CBF993957E2799BDD2DE0 /* audio.mm in Sources */,
 				1A299E1A245BC1975C76796C /* font.cpp in Sources */,
 				879E9906C09FAAAB5D5E240C /* lan.cpp in Sources */,
+				6AC3C0D1303FAE2EBEC9EE72 /* language.mm in Sources */,
 				8FAF44B353284F3F5F894ADD /* main.cpp in Sources */,
 				431B4A3682CB93BEA345604B /* physics.cpp in Sources */,
+				B1B489CC7B417729F347E919 /* relay.mm in Sources */,
 				C9484E45E8F019CEF750F201 /* vk.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXVariantGroup section */
+		A4184A914907E87B34CDE4C3 /* InfoPlist.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				52AFDB585E24DE02F301C7F0 /* en */,
+				1C35EE5676BBD44EEEB8D6A4 /* zh-Hans */,
+			);
+			name = InfoPlist.strings;
+			sourceTree = "<group>";
+		};
+/* End PBXVariantGroup section */
 
 /* Begin XCBuildConfiguration section */
 		23133FE87D2723210B413ABD /* Debug */ = {
@@ -326,7 +362,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 12;
 				GCC_PREPROCESSOR_DEFINITIONS = "$(inherited) NDEBUG JPH_OBJECT_LAYER_BITS=16 JPH_OBJECT_STREAM JPH_USE_CPU_COMPUTE";
 				GENERATE_INFOPLIST_FILE = NO;
 				HEADER_SEARCH_PATHS = (
@@ -342,7 +378,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.1.0;
+				MARKETING_VERSION = 0.2.5;
 				OTHER_LDFLAGS = "$(inherited) -Wl,-exported_symbol,_vkGetInstanceProcAddr \"$(SRCROOT)/build/$(PLATFORM_NAME)/game.o\" \"$(SRCROOT)/build/$(PLATFORM_NAME)/jolt/libJolt.a\" \"$(SRCROOT)/build/$(PLATFORM_NAME)/sdl/libSDL2main.a\" \"$(SRCROOT)/build/$(PLATFORM_NAME)/sdl/libSDL2.a\" \"$(SRCROOT)/build/$(PLATFORM_NAME)/libMoltenVK.a\" -framework UIKit -framework Foundation -framework CoreGraphics -framework CoreText -framework QuartzCore -framework CoreAudio -framework CoreVideo -framework AudioToolbox -framework AVFoundation -framework GameController -framework Metal -framework IOSurface -framework CoreMedia -framework VideoToolbox -framework MetalKit -lz -lc++";
 				PRODUCT_BUNDLE_IDENTIFIER = games.emberhall.shardsandsilver.demo;
 				PRODUCT_NAME = Shards;
@@ -357,7 +393,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 12;
 				GCC_PREPROCESSOR_DEFINITIONS = "$(inherited) NDEBUG JPH_OBJECT_LAYER_BITS=16 JPH_OBJECT_STREAM JPH_USE_CPU_COMPUTE";
 				GENERATE_INFOPLIST_FILE = NO;
 				HEADER_SEARCH_PATHS = (
@@ -373,7 +409,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.1.0;
+				MARKETING_VERSION = 0.2.5;
 				OTHER_LDFLAGS = "$(inherited) -Wl,-exported_symbol,_vkGetInstanceProcAddr \"$(SRCROOT)/build/$(PLATFORM_NAME)/game.o\" \"$(SRCROOT)/build/$(PLATFORM_NAME)/jolt/libJolt.a\" \"$(SRCROOT)/build/$(PLATFORM_NAME)/sdl/libSDL2main.a\" \"$(SRCROOT)/build/$(PLATFORM_NAME)/sdl/libSDL2.a\" \"$(SRCROOT)/build/$(PLATFORM_NAME)/libMoltenVK.a\" -framework UIKit -framework Foundation -framework CoreGraphics -framework CoreText -framework QuartzCore -framework CoreAudio -framework CoreVideo -framework AudioToolbox -framework AVFoundation -framework GameController -framework Metal -framework IOSurface -framework CoreMedia -framework VideoToolbox -framework MetalKit -lz -lc++";
 				PRODUCT_BUNDLE_IDENTIFIER = games.emberhall.shardsandsilver.demo;
 				PRODUCT_NAME = Shards;

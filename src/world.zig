@@ -1,3 +1,4 @@
+const layout = @import("layout.zig");
 const std = @import("std");
 const d = @import("draw.zig");
 const r = @import("rules.zig");
@@ -17,7 +18,7 @@ fn piece(g: *const r.Game, index: usize, a: d.T, landed: bool) void {
                 const shade = d.clamp(1 - (a.p[1] - b.dim[1] * 0.5) * 0.72);
                 if (shade > 0) d.shadow(foot, b.dim[0] + 0.048, b.dim[0] + 0.048, @intFromFloat(shade * 109));
             },
-            .log => if (a.p[1] < 0.34) {
+            .log => if (b.pose.y < 0.34) {
                 const print = foot.yaw(std.math.atan2(-a.x[2], a.x[0]));
                 d.shadow(print, b.dim[0] * 0.53, b.dim[2] * 0.61, 73);
             },
@@ -26,27 +27,25 @@ fn piece(g: *const r.Game, index: usize, a: d.T, landed: bool) void {
     }
     switch (b.kind) {
         .crest => m.crest(a, index),
-        .coin => m.coin(a, index - r.coinStart),
+        .coin => m.coin(a, b.local),
         .cup => m.mug(a),
-        .log => @import("timber.zig").draw(a, b.dim, index - r.logStart, g.table),
-        .shard => m.shard(a, index - r.shardStart, landed),
+        .log => @import("timber.zig").draw(a, r.maps[g.table].timbers[b.local], g.table == 1),
+        .shard => m.shard(a, b.local, landed),
     }
 }
 
 fn room(g: *const r.Game) void {
-    const buy: f32 = switch (g.phase) {
-        .opening, .welcome, .returning => 0,
-        .buy => g.time,
-        else => 3.85,
-    };
     hall.room(g);
-    knights.keeper(.{ .p = d.v(7.35, -2.46, 5.2) + r.counterShift }, g.clock, buy);
+    knights.keeper(layout.keeper, g.clock, g.phase != .opening and g.phase != .welcome and g.phase != .returning, if (g.phase == .welcome) g.inn.reply else 0);
     hall.overhead(g.clock);
+    if (g.phase != .opening or d.scene.eye[2] < 19) {
+        for (0..@import("inn.zig").desks.len) |i| @import("table.zig").lobby(i);
+    }
 }
 
-pub fn draw(g: *const r.Game) void {
+pub fn draw(g: *r.Game, dt: f32) void {
     switch (g.phase) {
-        .opening, .welcome, .buy, .choose => {
+        .opening, .welcome, .choose => {
             room(g);
             player.draw(g);
             return;
@@ -60,11 +59,11 @@ pub fn draw(g: *const r.Game) void {
     const boardCamera = d.enterRoom(stage);
     room(g);
     d.exitRoom(stage, boardCamera);
-    const start = d.out.count;
+    const start = d.scene.out.count;
     defer d.toRoom(start, stage);
-    @import("table.zig").table(g);
     player.draw(g);
-    knights.actors(g);
+    if (!g.training) knights.actors(g, dt);
+    if (g.phase == .setting) knights.server(g);
 
     const returning = g.phase == .returning;
     const phase = if (returning) g.leftFrom else g.phase;
@@ -73,13 +72,13 @@ pub fn draw(g: *const r.Game) void {
     for (g.bodies[0..g.n], 0..) |b, i| {
         if (!b.alive) continue;
         if (b.kind == .cup) {
-            const id = i - r.cupStart;
-            if (!g.seated(id) or (returning and id == g.localPlayer())) continue;
+            const id = b.local;
+            if (!g.seated(id)) continue;
         } else switch (phase) {
             .walk, .wait, .arrive => continue,
             .setting => {
                 const a = staging.pose(g, i, elapsed) orelse continue;
-                piece(g, i, a, elapsed >= staging.land(i));
+                piece(g, i, a, elapsed >= staging.land(g, i));
                 continue;
             },
             else => {},
@@ -92,10 +91,10 @@ pub fn draw(g: *const r.Game) void {
     }
     @import("effects.zig").world(g, .{});
     // Blend occluders over the selected crest and predicted path.
-    const first = d.out.count;
+    const first = d.scene.out.count;
     while (blockers != 0) : (blockers &= blockers - 1) {
         const i = @ctz(blockers);
         piece(g, i, d.rigid(g.bodies[i].pose), true);
     }
-    for (d.out.vertices[first..d.out.count]) |*vertex| vertex.rgba = (vertex.rgba & 0xffffff) | (36 << 24);
+    for (d.scene.out.vertices[first..d.scene.out.count]) |*vertex| vertex.rgba = (vertex.rgba & 0xffffff) | (36 << 24);
 }

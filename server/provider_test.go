@@ -1,0 +1,181 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+)
+
+// The test authority recognizes a fixed marker with no value outside this
+// in-process fixture. Never read an account from a client-supplied label.
+func TestPrivateAuthority(t *testing.T) {
+	dir, err := os.MkdirTemp("", "ss-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, "auth.sock")
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var q request
+		if json.NewDecoder(r.Body).Decode(&q) != nil || r.Header.Get("X-Player") != "" {
+			w.WriteHeader(400)
+			return
+		}
+		var v response
+		switch r.URL.Path {
+		case "/identify":
+			if r.Header.Get("Authorization") != "Bearer fixture" || q.Account != "" {
+				w.WriteHeader(401)
+				return
+			}
+			v.Account = "registered"
+		case "/view", "/claim":
+			if r.Header.Get("Authorization") != "" {
+				w.WriteHeader(400)
+				return
+			}
+			v.Account = "registered"
+			v.Balance = "4.25"
+			v.Period = 7
+			v.Claimed = r.URL.Path == "/claim" && q.Period == v.Period
+		case "/authorize":
+			v.Authorized = q.Match == 11 && q.Layout == 1 && len(q.Players) == seats && len(q.Offers) == seats
+		default:
+			w.WriteHeader(404)
+			return
+		}
+		json.NewEncoder(w).Encode(v)
+	})}
+	go s.Serve(ln)
+	defer s.Close()
+	a := localProvider(path)
+	defer a.client.CloseIdleConnections()
+	req := httptest.NewRequest(http.MethodGet, playPath+"?account=not-me", nil)
+	req.Header.Set("X-Player", "not-me")
+	req.Header.Set("X-Forwarded-User", "not-me")
+	if a.identify(req) != "" {
+		t.Fatal("identity from client fields")
+	}
+	req.Header.Set("Authorization", "Bearer not-me")
+	if a.identify(req) != "" {
+		t.Fatal("unverified identity")
+	}
+	req.Header.Set("Authorization", "Bearer fixture")
+	who := a.identify(req)
+	if who != "registered" {
+		t.Fatal("trusted subject not used")
+	}
+	req.Header.Add("Authorization", "Bearer fixture")
+	if a.identify(req) != "" {
+		t.Fatal("ambiguous identity")
+	}
+	ctx := context.Background()
+	if _, err := a.view(ctx, "another", 0); err == nil {
+		t.Fatal("unrelated profile")
+	}
+	if v, err := a.view(ctx, who, 0); err != nil || v.balance != "4.25" || v.claimed {
+		t.Fatal("bad profile")
+	}
+	if v, err := a.claim(ctx, who, 0, 7); err != nil || !v.claimed {
+		t.Fatal("claim not confirmed")
+	}
+	ids := [seats]string{"a", "b", "c", "d"}
+	offers := [seats]uint64{23, 43, 159, 173}
+	if a.authorize(ctx, 11, 1, ids, offers) != nil || a.authorize(ctx, 10, 1, ids, offers) == nil {
+		t.Fatal("invalid admission decision")
+	}
+	s.Close()
+	if a.identify(httptest.NewRequest("GET", playPath, nil)) != "" {
+		t.Fatal("no identity authority")
+	}
+}
+
+// Run two independent service processes against the same private season.
+// The parent retains no in-memory ratings between starts.
+func TestSeasonRestart(t *testing.T) {
+	if phase := os.Getenv("SHARDS_SEASON_PHASE"); phase != "" {
+		path := os.Getenv("SHARDS_SEASON_TEST_FILE")
+		book, err := loadStandings(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		match := result{[seats]string{"a", "b", "c", "d"}, [seats]uint32{9, 6, 3}}
+		if phase == "write" {
+			for range 6 {
+				id, err := book.allocate()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err = book.record(id, match); err != nil {
+					t.Fatal(err)
+				}
+			}
+			id, err := book.allocate()
+			if err != nil {
+				t.Fatal(err)
+			}
+			match.Players = [seats]string{"e", "f", "g", "h"}
+			if _, err = book.record(id, match); err != nil {
+				t.Fatal(err)
+			}
+			return
+		}
+		r := book.lookup("a")
+		if r.Played != 6 || r.LP == 0 || r.MMR <= 1500 || r.RD >= 200 || r != book.Receipts[6].After[0] || book.Next != 7 {
+			t.Fatal("rank not restored", r)
+		}
+		provisional := book.lookup("e")
+		if provisional.Played != 1 || provisional.LP != 0 || provisional.MMR <= 1500 || provisional != book.Receipts[7].After[0] {
+			t.Fatal("placement not restored")
+		}
+		if _, err := book.record(6, match); err != nil || r != book.lookup("a") {
+			t.Fatal("duplicate after restart")
+		}
+		if id, err := book.allocate(); err != nil || id != 8 {
+			t.Fatal("match ID reused")
+		}
+		return
+	}
+	path := filepath.Join(t.TempDir(), "season.json")
+	for _, phase := range []string{"write", "read"} {
+		proc := exec.Command(os.Args[0], "-test.run=^TestSeasonRestart$")
+		proc.Env = append(os.Environ(), "SHARDS_SEASON_PHASE="+phase, "SHARDS_SEASON_TEST_FILE="+path)
+		if out, err := proc.CombinedOutput(); err != nil {
+			t.Fatalf("%s: %s %v", phase, out, err)
+		}
+	}
+}
+
+func TestStorageFailure(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "season.json")
+	if err := os.WriteFile(p, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadStandings(p); err == nil {
+		t.Fatal("invalid data silently reset")
+	}
+	book, err := loadStandings(filepath.Join(dir, "valid.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := book.allocate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	book.path = filepath.Join(dir, "missing", "season.json")
+	_, err = book.record(id, result{[seats]string{"a", "b", "c", "d"}, [seats]uint32{8, 6, 4}})
+	if err == nil || book.lookup("a").Played != 0 || len(book.Receipts) != 0 || len(book.Ratings) != 0 {
+		t.Fatal("uncommitted result visible")
+	}
+}

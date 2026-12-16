@@ -1,4 +1,6 @@
-const lan = @import("online.zig");
+const std = @import("std");
+const format = std.fmt.bufPrint;
+const ui = @import("ui.zig");
 const d = @import("draw.zig");
 const r = @import("rules.zig");
 const m = @import("models.zig");
@@ -15,15 +17,33 @@ const paper: u32 = 0xffefd0;
 const faded: u32 = 0xd0aa83;
 extern fn glyph(u32) c_int;
 fn next(str: []const u8, i: *usize) u32 {
-    const first: u32 = str[i.*];
+    const start = i.*;
     i.* += 1;
-    if (first < 128) return first;
-    if (first < 224) {
-        i.* += 1;
-        return ((first & 31) << 6) | (str[i.* - 1] & 63);
+    const len = std.unicode.utf8ByteSequenceLength(str[start]) catch return 0xfffd;
+    if (len > str.len - start) return 0xfffd;
+    const code = std.unicode.utf8Decode(str[start..][0..len]) catch return 0xfffd;
+    i.* = start + len;
+    return code;
+}
+fn decimal(n: usize, buffer: *[20]u8) []const u8 {
+    var value = n;
+    var from = buffer.len;
+    while (true) {
+        from -= 1;
+        buffer[from] = @intCast(value % 10);
+        value /= 10;
+        if (value == 0) return buffer[from..];
     }
-    i.* += 2;
-    return ((first & 15) << 12) | (@as(u32, str[i.* - 2] & 63) << 6) | (str[i.* - 1] & 63);
+}
+test "HUD scalar boundaries and score width" {
+    var pos: usize = 0;
+    const sample = "酒🍺A\xf0\x9f";
+    for ([_]u32{ 0x9152, 0x1f37a, 'A', 0xfffd, 0xfffd }) |c| try std.testing.expectEqual(c, next(sample, &pos));
+    try std.testing.expectEqual(sample.len, pos);
+    var buffer: [20]u8 = undefined;
+    try std.testing.expectEqualSlices(u8, &.{0}, decimal(0, &buffer));
+    try std.testing.expectEqualSlices(u8, &.{ 1, 0, 0, 0 }, decimal(1000, &buffer));
+    try std.testing.expectEqualSlices(u8, &.{ 1, 8, 4, 4, 6, 7, 4, 4, 0, 7, 3, 7, 0, 9, 5, 5, 1, 6, 1, 5 }, decimal(std.math.maxInt(usize), &buffer));
 }
 fn adv(code: u32) f32 {
     return if (code == 32) 0.41 else if (code < 128) 0.695 else 1.073;
@@ -47,6 +67,10 @@ pub fn text(x: f32, y: f32, size: f32, c: u32, str: []const u8) void {
         px += gap;
     }
 }
+pub fn fitted(x: f32, y: f32, size: f32, width: f32, c: u32, str: []const u8) void {
+    const measured = textWidth(size, str);
+    text(x, y, if (measured > width) size * width / measured else size, c, str);
+}
 // Seven-pixel figures use a constant advance so a moving meter never jitters.
 const digits = [10][7]u8{
     .{ 14, 17, 17, 17, 17, 17, 14 },
@@ -62,11 +86,11 @@ const digits = [10][7]u8{
 };
 pub fn num(x: f32, y: f32, size: f32, c: u32, n: usize) void {
     const unit = @round(size / 8);
-    const places = [_]usize{ n / 100, n / 10 % 10, n % 10 };
-    const first: usize = if (n >= 100) 0 else if (n >= 10) 1 else 2;
-    const start = @round(x - (fl(places.len - first) * 6 - 1) * unit * 0.5);
+    var buffer: [20]u8 = undefined;
+    const places = decimal(n, &buffer);
+    const start = @round(x - (fl(places.len) * 6 - 1) * unit * 0.5);
     const top = @round(y - 3.5 * unit);
-    for (places[first..], 0..) |digit, i| {
+    for (places, 0..) |digit, i| {
         const left = start + fl(i) * 6 * unit;
         for (digits[digit], 0..) |bits, row| for (0..5) |col| {
             if (bits & (@as(u8, 1) << @intCast(4 - col)) != 0) fill(left + fl(col) * unit, top + fl(row) * unit, unit, unit, c, 255);
@@ -95,7 +119,6 @@ fn stamp(x: f32, y: f32, rows: [11]u16, size: f32, c: u32) void {
 pub fn icon(x: f32, y: f32, id: usize, size: f32, c: u32) void {
     stamp(x, y, m.emblems[id], size, c);
 }
-const layoutNames = [_][]const u8{ "门楼", "双跨桥" };
 const layouts = [_][11]u16{
     .{ 0, 0b10100000101, 0b11101010111, 0b11101110111, 0b11111111111, 0b11011111011, 0b11110001111, 0b11100000111, 0b11100000111, 0b11100000111, 0 },
     .{ 0, 0, 0b10000100001, 0b11111111111, 0b01010101010, 0b11111111111, 0b11001110011, 0b10000100001, 0b10000100001, 0b11001110011, 0 },
@@ -117,7 +140,7 @@ fn letter(ch: u8) [9]u8 {
         else => unreachable,
     };
 }
-fn sign(x: f32, y: f32, word: []const u8, step: f32, gold: bool) void {
+pub fn sign(x: f32, y: f32, word: []const u8, step: f32, gold: bool) void {
     const left = x - (fl(word.len) * 8 - 1) * step / 2;
     for (0..3) |pass| for (word, 0..) |ch, idx| {
         const rows = letter(ch);
@@ -134,7 +157,7 @@ fn sign(x: f32, y: f32, word: []const u8, step: f32, gold: bool) void {
         };
     };
 }
-fn filigree(x: f32, y: f32, w: f32) void {
+pub fn filigree(x: f32, y: f32, w: f32) void {
     diamond(x, y, 2.6, honey);
     diamond(x, y, 1.2, ink);
     for (r.sides) |dir| {
@@ -146,7 +169,7 @@ fn filigree(x: f32, y: f32, w: f32) void {
 }
 
 // Brass hanging signs for the actions. Let the wood, people and fire show through gaps.
-fn plaque(x: f32, y: f32, w: f32, h: f32, edge: u32) void {
+pub fn plaque(x: f32, y: f32, w: f32, h: f32, edge: u32) void {
     cut(x, y + 2, w + 4, h + 5, ink, 176);
     cut(x, y, w, h, edge, 234);
     cut(x, y, w - 4, h - 4, navy, 255);
@@ -166,8 +189,12 @@ fn folio(y: f32, w: f32, h: f32) void {
     };
 }
 
-fn button(in: d.Input, x: f32, y: f32, w: f32, h: f32, title: []const u8) void {
-    const hot = r.inside(in, x, y, w, h);
+pub fn button(in: d.Input, area: ui.Rect, title: []const u8) void {
+    const x = area.x;
+    const y = area.y;
+    const w = area.w;
+    const h = area.h;
+    const hot = area.hot(in);
     const cy = y + if (hot and in.down != 0) @as(f32, 3) else 0;
     cut(x, cy + 4, w + 6, h - 1, ink, 220);
     cut(x, cy + 4, w, h - 8, 0x8f401e, 255);
@@ -182,61 +209,200 @@ fn button(in: d.Input, x: f32, y: f32, w: f32, h: f32, title: []const u8) void {
         diamond(px, cy, 2.4, 0x803d21);
         diamond(px, cy, 1.1, 0xffefb2);
     }
-    text(x, cy + 1, 27, 0xffdf86, title);
-    text(x, cy - 1, 27, 0x392126, title);
+    fitted(x, cy + 1, 27, w - 78, 0xffdf86, title);
+    fitted(x, cy - 1, 27, w - 78, 0x392126, title);
+}
+
+const epoch = @import("std").time.epoch;
+const clock = struct {
+    extern fn time(t: ?*isize) isize;
+};
+
+fn calendar(g: *const r.Game, in: d.Input) void {
+    const p = &g.inn.profile;
+    const w = g.words();
+    // Use the server's reset period. Before sign-in, preview today's
+    // calendar using the inn's 04:00 UTC+8 reset, without granting anything.
+    const day: u64 = if (p.period != 0) p.period else @intCast(@divFloor(clock.time(null) + 4 * 3600, 86400));
+    const year = (epoch.EpochDay{ .day = @intCast(day) }).calculateYearDay();
+    const date = year.calculateMonthDay();
+    const offset = (day + 3 - date.day_index) % 7;
+    var buf: [96]u8 = undefined;
+    const cx = ui.checkIn.x;
+    cut(cx, 392, 543, 562, ink, 190);
+    cut(cx, 384, 538, 559, brass, 255);
+    cut(cx, 384, 532, 553, 0x2d1c26, 253);
+    cut(cx, 384, 517, 538, 0x211924, 250);
+    for (r.sides) |side| {
+        diamond(cx + 244 * side, 132, 5, honey);
+        diamond(cx + 244 * side, 636, 5, honey);
+    }
+    text(cx, 158, 34, honey, w.daily);
+    filigree(cx, 192, 419);
+    text(cx, 219, 23, paper, format(&buf, "{d} / {d:0>2}", .{ year.year, @backingInt(date.month) }) catch unreachable);
+    for (w.weekdays, 0..) |name, i| text(cx + (fl(i) - 3) * 65, 257, 19, honey, name);
+    const count = epoch.getDaysInMonth(year.year, date.month);
+    for (0..count) |i| {
+        const pos = offset + i;
+        const x = cx + (fl(pos % 7) - 3) * 65;
+        const y = 296 + fl(pos / 7) * 39;
+        const today = i == date.day_index;
+        const confirmed = today and p.status == .ready and p.claimed;
+        if (today) cut(x, y, 54, 35, if (confirmed) 0x266758 else honey, 255);
+        if (confirmed) {
+            line(x - 11, y, x - 3, y + 8, 5, 0xfff1ba, 255);
+            line(x - 3, y + 8, x + 12, y - 9, 5, 0xfff1ba, 255);
+        } else {
+            text(x, y, 22, if (today) ink else paper, format(&buf, "{d}", .{i + 1}) catch unreachable);
+        }
+    }
+    const note = switch (p.status) {
+        .ready => format(&buf, "+{s}     {s}   {s}", .{ p.amount(1), w.balance, p.amount(0) }) catch unreachable,
+        .unavailable => w.giftHint,
+        else => w.dialing,
+    };
+    fitted(cx, 531, 20, 458, paper, note);
+    if (p.status == .ready and p.claimed) {
+        text(cx, ui.checkIn.y, 25, 0xa4e5b1, w.claimed);
+    } else if (!p.loading()) {
+        button(in, ui.checkIn, switch (p.status) {
+            .ready => w.claim,
+            else => w.retryGift,
+        });
+    }
 }
 
 fn welcome(g: *const r.Game, in: d.Input) void {
-    sign(172.5, 31, "SHARDS", 5, true);
-    sign(172.5, 86, "& SILVER", 3, false);
-    const glint = @round(4 * @max(0, @sin(g.clock * 1.83)));
-    fill(63 - glint, 29, glint * 2 + 6, 2, 0xffffe0, 222);
-    fill(65, 26 - glint, 2, glint * 2 + 8, 0xffffe0, 222);
-    const select = r.inside(in, 155, 530, 200, 56);
-    plaque(155, 530, 198, 49, if (select) honey else bronze);
-    stamp(116, 530, layouts[g.nextTable], 2.5, honey);
-    text(173, 529, 21, if (select) honey else paper, layoutNames[g.nextTable]);
-    for (r.sides) |side| {
-        const x = 155 + side * 81;
-        for (r.sides) |dy| line(x, 530, x - side * 7, 530 + dy * 7, 3, brass, 255);
+    if (g.inn.mode == .menu) {
+        sign(172.5, 31, "SHARDS", 5, true);
+        sign(172.5, 86, "& SILVER", 3, false);
+        const glint = @round(4 * @max(0, @sin(g.clock * 1.83)));
+        fill(63 - glint, 29, glint * 2 + 6, 2, 0xffffe0, 222);
+        fill(65, 26 - glint, 2, glint * 2 + 8, 0xffffe0, 222);
     }
-    button(in, 196, 614, 282, 72, "开 始 匹 配");
-    const hot = r.inside(in, 442, 614, 170, 62);
-    plaque(442, 614, 166, 53, if (hot) honey else bronze);
-    text(442, 613, 23, if (hot) honey else paper, "加入好友");
-    if (lan.errorHint.len != 0) {
-        cut(640, 520, textWidth(21, lan.errorHint) + 56, 54, ink, 235);
-        text(640, 520, 21, 0xffb588, lan.errorHint);
+    const lang = ui.language;
+    plaque(lang.x, lang.y, lang.w - 6, lang.h - 11, if (lang.hot(in)) honey else bronze);
+    text(lang.x, lang.y - 1, 21, paper, g.locale().other().copy().language);
+    const w = g.words();
+    const a = g.inn;
+    if (g.net.errorHint) |hint| {
+        cut(640, 139, 640, 47, ink, 215);
+        fitted(640, 139, 21, 600, 0xffb588, hint.text(g.locale()));
     }
+    switch (a.mode) {
+        .menu => {
+            if (in.touch != 0) folio(360, 478, 330) else folio(395, 478, 416);
+            text(640, 254, 33, honey, w.menu);
+            filigree(640, 292, 210);
+            button(in, ui.resumeWalk, w.resumeWalk);
+            if (in.touch == 0) button(in, ui.quit, w.quit);
+            button(in, ui.account, w.signOut);
+        },
+        .floor => {
+            if (a.nearby()) |seat| {
+                button(in, ui.interact, seat.prompt(w));
+            }
+            if (in.touch != 0) {
+                const pause = ui.pause;
+                plaque(pause.x, pause.y, pause.w - 8, pause.h - 10, if (pause.hot(in)) honey else bronze);
+                for (r.sides) |dir| fill(pause.x + dir * 8 - 4, pause.y - 12, 8, 24, honey, 255);
+                const stick = @import("inn.zig").movement(in);
+                const x = if (in.stickHeld != 0) in.stickStartX else 139;
+                const y = if (in.stickHeld != 0) in.stickStartY else 569;
+                for (0..24) |i| {
+                    const p = d.circle(fl(i) * d.tau / 24);
+                    const q = d.circle(fl(i + 1) * d.tau / 24);
+                    line(x + p[0] * 67, y + p[2] * 67, x + q[0] * 67, y + q[2] * 67, 3, honey, 153);
+                }
+                diamond(x + stick[0] * 57, y + stick[2] * 57, 9, honey);
+            }
+        },
+        .sitting, .rising => {},
+        .stool, .gift => {
+            if (a.mode == .gift) calendar(g, in);
+            button(in, ui.stand, w.stand);
+        },
+        .entry => {
+            const profile = &a.profile;
+            folio(365, 756, 462);
+            closeTable(in, w.back);
+            text(640, 200, 33, honey, w.ranked);
+            filigree(640, 243, 252);
+            var buf: [128]u8 = undefined;
+            if (profile.status == .ready) {
+                fitted(640, 290, 29, 600, paper, profile.rank.label(w, &buf));
+                fitted(640, 357, 23, 650, honey, format(&buf, "{s}  {s}       {s}  {s}", .{ w.balance, profile.amount(0), w.entryFee, profile.amount(2) }) catch unreachable);
+                fitted(640, 423, 20, 637, faded, if (profile.canQueue()) w.searchInfo else w.ineligible);
+            } else fitted(640, 348, 23, 625, paper, if (profile.loading()) w.dialing else w.noRank);
+            if (!profile.loading()) button(in, ui.host, if (profile.canQueue()) w.confirmRanked else w.practice);
+        },
+        .online, .lan => {
+            const lan = a.mode == .lan;
+            folio(365, 756, 462);
+            closeTable(in, w.close);
+            text(640, 200, 33, honey, if (lan) w.tableTwo else w.tableOne);
+            if (lan) {
+                fitted(640, 265, 22, 437, paper, w.nearby);
+                if (g.net.foundCount > 4) {
+                    const page = ui.page;
+                    plaque(page.x, page.y, page.w, page.h, if (page.hot(in)) honey else brass);
+                    num(page.x - 22, page.y, 19, honey, g.net.offset / 4 + 1);
+                    text(page.x, page.y, 19, faded, "/");
+                    num(page.x + 22, page.y, 19, honey, (g.net.foundCount + 3) / 4);
+                }
+                if (g.net.foundCount == 0) fitted(640, 340, 21, 640, faded, if (g.net.discoveryFailed) w.useCode else w.looking);
+                for (g.net.visibleTables(), 0..) |code, i| {
+                    const area = ui.found(i);
+                    plaque(area.x, area.y, area.w, area.h, if (area.hot(in)) honey else bronze);
+                    var n = code;
+                    for (0..9) |j| {
+                        num(area.x + 80 - fl(j) * 18 - fl(j / 3) * 8, area.y, 22, honey, n % 10);
+                        n /= 10;
+                    }
+                }
+            } else {
+                fitted(640, 286, 23, 654, paper, if (@import("online.zig").configured()) w.matchmaking else w.offline);
+                fitted(640, 342, 21, 634, faded, if (@import("online.zig").configured()) w.rankHint else w.noRank);
+            }
+            const select = ui.layout.hot(in);
+            plaque(ui.layout.x, ui.layout.y, ui.layout.w, ui.layout.h - 5, if (select) honey else bronze);
+            stamp(ui.layout.x - 69, ui.layout.y, layouts[g.nextTable], 2.5, honey);
+            fitted(ui.layout.x + 19, ui.layout.y, 21, 142, if (select) honey else paper, w.layouts[g.nextTable]);
+            button(in, ui.host, if (lan) w.host else w.casual);
+            button(in, ui.join, if (lan) w.manual else w.ranked);
+        },
+    }
+}
+
+fn closeTable(in: d.Input, caption: []const u8) void {
+    const area = ui.closeTable;
+    const hot = area.hot(in);
+    plaque(area.x, area.y, area.w, area.h - 4, if (hot) honey else brass);
+    for (r.sides) |signY| line(area.x - 45, area.y - signY * 8, area.x - 29, area.y + signY * 8, 3, honey, 255);
+    fitted(area.x + 13, area.y, 21, area.w - 52, if (hot) honey else paper, caption);
 }
 
 fn back(in: d.Input, caption: []const u8) void {
-    const hot = r.inside(in, 76, 54, 100, 56);
-    plaque(76, 54, 94, 45, if (hot) honey else bronze);
-    for (r.sides) |signY| line(45, 54, 53, 54 + signY * 8, 3, honey, 255);
-    text(84, 53, 20, paper, caption);
+    const hot = ui.back.hot(in);
+    plaque(ui.back.x, ui.back.y, ui.back.w - 6, ui.back.h - 11, if (hot) honey else bronze);
+    for (r.sides) |signY| line(ui.back.x - 31, ui.back.y, ui.back.x - 23, ui.back.y + signY * 8, 3, honey, 255);
+    fitted(ui.back.x + 8, ui.back.y - 1, 20, 62, paper, caption);
 }
 
 fn controls(g: *const r.Game, in: d.Input) void {
-    if (g.phase != .welcome) back(in, "酒馆");
-    if (g.phase == .aim or g.phase == .rolling) {
-        const x: f32 = 1070;
-        const hot = r.inside(in, x, 54, 60, 56);
-        plaque(x, 54, 60, 45, if (hot or g.controls.top) honey else bronze);
-        text(x, 53, 19, if (g.controls.top) honey else paper, if (g.controls.top) "桌边" else "俯视");
-    }
-    plaque(1146, 54, 46, 45, if (r.inside(in, 1146, 54, 60, 56)) honey else bronze);
-    text(1146, 53, 26, honey, "?");
-    plaque(1216, 54, 46, 45, if (r.inside(in, 1216, 54, 60, 56)) honey else bronze);
-    fill(1203, 49, 6, 10, honey, 255);
-    fill(1209, 46, 4, 16, honey, 255);
-    fill(1213, 43, 3, 22, honey, 255);
+    if (!g.rankedActive() and g.phase != .welcome and g.phase != .finish) back(in, g.words().tavern);
+    plaque(ui.help.x, ui.help.y, 46, 45, if (ui.help.hot(in)) honey else bronze);
+    text(ui.help.x, ui.help.y - 1, 26, honey, "?");
+    plaque(ui.mute.x, ui.mute.y, 46, 45, if (ui.mute.hot(in)) honey else bronze);
+    fill(ui.mute.x - 13, ui.mute.y - 5, 6, 10, honey, 255);
+    fill(ui.mute.x - 7, ui.mute.y - 8, 4, 16, honey, 255);
+    fill(ui.mute.x - 3, ui.mute.y - 11, 3, 22, honey, 255);
     if (g.muted) {
-        line(1220, 49, 1229, 59, 3, 0xf88863, 255);
-        line(1229, 49, 1220, 59, 3, 0xf88863, 255);
+        line(ui.mute.x + 4, ui.mute.y - 5, ui.mute.x + 13, ui.mute.y + 5, 3, 0xf88863, 255);
+        line(ui.mute.x + 13, ui.mute.y - 5, ui.mute.x + 4, ui.mute.y + 5, 3, 0xf88863, 255);
     } else {
-        fill(1220, 50, 3, 8, honey, 255);
-        fill(1226, 46, 3, 16, honey, 255);
+        fill(ui.mute.x + 4, ui.mute.y - 4, 3, 8, honey, 255);
+        fill(ui.mute.x + 10, ui.mute.y - 8, 3, 16, honey, 255);
     }
 }
 
@@ -245,7 +411,7 @@ fn cancelTarget(g: *const r.Game, in: d.Input) void {
     const w = gesture.cancelWidth;
     const h = gesture.cancelHeight;
     const locked = g.controls.cancelled;
-    const hot = g.controls.precision and r.inside(in, p.x, p.y, w, h);
+    const hot = g.controls.precision and ui.pad(g.start.x).hot(in);
     const edge: u32 = if (locked) paper else if (hot) honey else 0xe87e59;
     const face: u32 = if (locked) 0xa52b30 else if (hot) 0x732e30 else 0x301b25;
 
@@ -265,47 +431,87 @@ fn cancelTarget(g: *const r.Game, in: d.Input) void {
     }
     const y = if (lift) p.y - h / 2 - 34 else p.y;
     if (lift) plaque(p.x, y, 154, 48, edge);
-    text(if (lift) p.x else p.x + 19, y, if (locked) 25 else 28, paper, if (locked) "松手取消" else "取消");
+    fitted(if (lift) p.x else p.x + 19, y, if (locked) 25 else 28, 95, paper, if (locked) g.words().release else g.words().cancel);
 }
 
-fn keypad(in: d.Input) void {
+fn keypad(g: *const r.Game, in: d.Input) void {
     folio(360, 622, 566);
-    text(640, 136, 29, honey, "输入好友的九位桌号");
-    for (lan.digits, 0..) |ch, i| {
-        const x = 446 + fl(i) * 44 + fl(i / 3) * 18;
+    text(640, 136, 29, honey, g.words().keypad);
+    for (g.net.digits, 0..) |ch, i| {
+        const x = ui.codeSlot(i).x;
+        if (g.net.editing == i) cut(x, 209, 42, 58, 0x834925, 248);
         fill(x - 17, 236, 34, 2, if (ch != ' ') honey else bronze, 255);
         if (ch != ' ') num(x, 208, 32, paper, ch - '0');
     }
-    const ready = lan.digits[8] != ' ';
+    const ready = g.net.digits[8] != ' ';
     for (0..12) |i| {
-        const x = 476 + fl(i % 3) * 164;
-        const y = 320 + fl(i / 3) * 74;
-        const hot = r.inside(in, x, y, 148, 66);
+        const key = ui.key(i);
+        const x = key.x;
+        const y = key.y;
+        const hot = key.hot(in);
         plaque(x, y, 145, 61, if (i == 11 and ready or hot) honey else bronze);
         switch (i) {
-            9 => text(x, y, 22, if (lan.digits[0] != ' ') paper else bronze, "删除"),
-            11 => text(x, y, 22, if (ready) honey else bronze, "加入"),
+            9 => text(x, y, 22, if (g.net.digits[0] != ' ') paper else bronze, g.words().erase),
+            11 => text(x, y, 22, if (ready) honey else bronze, g.words().enter),
             else => num(x, y, 27, paper, if (i == 10) 0 else i + 1),
         }
     }
-    text(640, 604, 19, faded, "请与房主连接同一局域网");
+    if (g.net.errorHint) |hint| fitted(640, 604, 19, 567, 0xffb588, hint.text(g.locale())) else text(640, 604, 19, faded, g.words().network);
 }
 
 fn playerLabel(g: *const r.Game, id: usize) []const u8 {
-    if (g.localPlayer() == id) return ([_][]const u8{ "苍鹿  你", "赤隼  你", "暮鸦  你" })[id];
-    return if (id == 0) "苍鹿  房主" else r.names[id];
+    if (g.localPlayer() == id) return g.words().self[id];
+    return if (id == 0 and g.net.matchID == 0) g.words().owner else g.words().names[id];
 }
 
-fn scoreboard(g: *const r.Game) void {
-    plaque(194, 54, 109, 45, bronze);
-    text(166, 53, 19, paper, "第");
-    num(194, 53, 20, honey, g.round + 1);
-    text(222, 53, 19, paper, "轮");
-    if (g.controls.precision) {
-        cut(640, 53, 478, 45, ink, 214);
-        text(640, 53, 19, paper, "左右调向 · 上下调力 · 空格弹出 · 右键取消");
-        return;
+fn fineAim(g: *const r.Game, in: d.Input) void {
+    const ring = ui.rim;
+    const color = r.colors[g.player];
+    cut(646, 98, 804, 168, ink, 236);
+    const right = gesture.dialRight();
+    const forward = d.cross(d.Y, right);
+    const x = ring.x + ui.dialRadius * d.dot(g.strike, right) / r.radius;
+    const y = ring.y - ui.dialRadius * d.dot(g.strike, forward) / r.radius;
+    // The center is the seat emblem. Only the perimeter accepts a mark.
+    for (0..48) |i| {
+        const dir = d.circle(d.tau * fl(i) / 48);
+        const rx = ring.x + ui.dialRadius * dir[0];
+        const ry = ring.y + ui.dialRadius * dir[2];
+        const n: f32 = if (i % 6 == 0) 8 else 4;
+        line(rx, ry, rx + n * dir[0], ry + n * dir[2], 3, if (i % 6 == 0) honey else bronze, 255);
     }
+    icon(ring.x, ring.y, g.player, 4, color);
+    diamond(x, y, 5, ink);
+    diamond(x, y, 4, honey);
+    diamond(x, y, 2, color);
+
+    const bar = ui.powerBar;
+    const left = bar.x - bar.w / 2;
+    const mark = left + bar.w * (g.power - 0.04) / 0.96;
+    fitted(565, 51, 22, 94, paper, g.words().powerLabel);
+    num(656, 51, 29, honey, @intFromFloat(@round(100 * g.power)));
+    text(711, 51, 22, honey, "%");
+    fill(left, bar.y - 3, bar.w, 6, bronze, 255);
+    fill(left, bar.y - 3, mark - left, 6, color, 255);
+    for (0..13) |i| {
+        const tick = left + fl(i) * bar.w / 12;
+        fill(tick - 1, bar.y - 9, 2, 18, if (tick < mark) color else brass, 212);
+    }
+    diamond(mark, bar.y, 6, ink);
+    diamond(mark, bar.y, 4.5, honey);
+    for ([_]ui.Rect{ ui.less, ui.more }, 0..) |item, i| {
+        plaque(item.x, item.y, item.w - 10, item.h - 10, if (item.hot(in)) honey else bronze);
+        fill(item.x - 11, item.y - 2, 22, 4, paper, 255);
+        if (i == 1) fill(item.x - 2, item.y - 11, 4, 22, paper, 255);
+    }
+    fitted(640, 154, 18, 500, faded, g.words().precision);
+    button(in, ui.flick, g.words().flick);
+}
+
+fn scoreboard(g: *const r.Game, in: d.Input) void {
+    plaque(194, 54, 109, 45, bronze);
+    fitted(194, 53, 19, 90, paper, g.words().rounds[g.round]);
+    if (g.controls.precision) return fineAim(g, in);
     for (0..g.players) |i| {
         const x = 640 + (2 * fl(i) + 1 - fl(g.players)) * 81;
         const alive = g.bodies[i].alive;
@@ -318,48 +524,18 @@ fn scoreboard(g: *const r.Game) void {
         }
         icon(x - 51, 48, i, 3, c);
         num(x + 48, 47, 25, if (active) honey else paper, g.scores[i]);
-        text(x - 5, 40, 19, if (active) paper else 0xe0ccae, if (g.localPlayer() == i) "你" else r.names[i]);
+        fitted(x - 5, 40, 19, 62, if (active) paper else 0xe0ccae, if (g.localPlayer() == i) g.words().you else g.words().names[i]);
         if (alive) {
             for (0..3) |j| diamond(x - 22 + fl(j) * 17, 61, 1.65, if (j + g.shots[i] < 3) c else 0x644851);
-        } else text(x - 5, 61, 16, 0xef8159, "出局");
+        } else text(x - 5, 61, 16, 0xef8159, g.words().out);
     }
 }
 
-fn waiting(g: *const r.Game, in: d.Input) void {
-    // The two counts differ while a connected player is walking to their seat.
-    plaque(640, 86, 456, 116, brass);
-    text(471, 65, 23, honey, "桌号");
-    fill(520, 48, 2, 34, bronze, 255);
-    for (lan.digits, 0..) |ch, i| num(549 + fl(i) * 32 + fl(i / 3) * 16, 65, 34, paper, ch - '0');
-    stamp(454, 114, layouts[g.table], 2, honey);
-    text(516, 114, 19, paper, layoutNames[g.table]);
-    diamond(569, 114, 1.1, brass);
-    text(711, 114, 19, faded, "同一局域网输入桌号加入");
-
-    const host = g.role == 1;
-    if (host and lan.canStartDuo) button(in, 640, 594, 280, 64, "双人开局");
-    const status: []const u8 = if (lan.canStartDuo)
-        (if (host) "三人自动开局" else "等待房主开局")
-    else if (lan.ready < lan.connected or lan.ready == 2)
-        "等待好友入座"
-    else if (lan.ready == 3)
-        "三人已入座"
-    else
-        "等待好友加入";
-    const me = g.localPlayer();
-    cut(640, 663, 592, 52, ink, 224);
-    icon(377, 663, me, 2.5, r.colors[me]);
-    text(423, 663, 20, paper, r.names[me]);
-    diamond(469, 663, 1.1, brass);
-    text(530, 663, 19, paper, "已连接");
-    num(583, 663, 21, honey, lan.connected);
-    text(654, 663, 19, paper, "已入座");
-    num(707, 663, 21, honey, lan.ready);
-    diamond(749, 663, 1.1, brass);
-    text(839, 663, 19, honey, status);
-}
-
 fn arrived(g: *const r.Game) void {
+    if (g.time < 1.6) {
+        cut(640, 54, 421, 50, ink, 205);
+        fitted(640, 54, 22, 394, honey, g.words().matched);
+    }
     for (0..g.players) |i| {
         if (i == g.localPlayer()) continue;
         const age = g.time + 1.35 - r.arriveTime(g, i);
@@ -368,7 +544,7 @@ fn arrived(g: *const r.Game) void {
         const y = 646 + @round(18 * (1 - d.ease(age / 0.24)));
         cut(x, y, 144, 50, ink, 190);
         icon(x - 31, y, i, 3, r.colors[i]);
-        text(x + 23, y, 22, paper, r.names[i]);
+        fitted(x + 23, y, 22, 76, paper, g.words().names[i]);
     }
 }
 
@@ -376,7 +552,7 @@ fn results(g: *const r.Game, in: d.Input) void {
     folio(355, 560, 550);
     filigree(640, 131, 298);
     if (g.phase == .settle) {
-        text(640, 168, 32, honey, ([3][]const u8{ "第一轮结算", "第二轮结算", "第三轮结算" })[g.round]);
+        text(640, 168, 32, honey, g.words().results[g.round]);
         for (r.coinValues, 0..) |amount, i| {
             const y = 222 + fl(i) * 54;
             const win = g.awarded[i];
@@ -385,10 +561,10 @@ fn results(g: *const r.Game, in: d.Input) void {
             cut(455, y - 1, diameter, diameter, 0xe5e7e7, 255);
             cut(455, y - 1, diameter - 6, diameter - 6, 0xa3bfd4, 255);
             num(455, y - 1, 23, ink, amount);
-            if (win < 0) text(683, y, 22, faded, if (g.bodies[r.coinStart + i].alive) "银币无主" else "银币出界") else {
+            if (win < 0) text(683, y, 22, faded, if (g.bodies[r.coinIndex(i)].alive) g.words().ownerless else g.words().lost_coin) else {
                 const id: usize = @intCast(win);
                 icon(556, y, id, 3, r.colors[id]);
-                text(657, y, 23, paper, playerLabel(g, id));
+                fitted(668, y, 23, 167, paper, playerLabel(g, id));
                 text(798, y, 22, honey, "+");
                 num(829, y, 26, honey, amount);
             }
@@ -396,86 +572,134 @@ fn results(g: *const r.Game, in: d.Input) void {
         fill(416, 425, 448, 2, bronze, 255);
         for (0..g.players) |i| {
             const x = 640 + (2 * fl(i) + 1 - fl(g.players)) * 79;
-            text(x - 20, 465, 21, r.colors[i], r.names[i]);
+            text(x - 20, 465, 21, r.colors[i], g.words().names[i]);
             num(x + 42, 465, 24, paper, g.scores[i]);
         }
-        if (g.role != 1) text(640, 541, 23, honey, "等待房主继续") else button(in, 640, 541, 310, 72, if (g.round == 2) "查看总成绩" else "下一轮");
+        if (g.net.matchID != 0) text(640, 541, 22, honey, g.words().automatic) else if (g.role != 1) text(640, 541, 23, honey, g.words().wait_next) else button(in, ui.next, if (g.round == 2) g.words().totals else g.words().next);
     } else {
         const win = g.winner();
-        text(640, 190, 37, honey, if (win < 0) "并列夺魁" else ([3][]const u8{ "苍鹿获胜", "赤隼获胜", "暮鸦获胜" })[@intCast(win)]);
+        text(640, 190, 37, honey, if (win < 0) g.words().tie else g.words().winners[@intCast(win)]);
         const best = g.highScore();
         for (0..g.players) |i| {
             const y = 339 + (2 * fl(i) + 1 - fl(g.players)) * 33;
-            if (g.scores[i] == best) cut(640, y, 440, 58, 0x553329, 162);
+            if (!g.forfeited(i) and g.scores[i] == best) cut(640, y, 440, 58, 0x553329, 162);
             icon(478, y, i, 3, r.colors[i]);
-            text(607, y, 23, paper, playerLabel(g, i));
+            fitted(607, y, 23, 185, paper, playerLabel(g, i));
             num(754, y, 28, honey, g.scores[i]);
-            text(806, y, 19, faded, "分");
+            fitted(815, y, 19, 95, faded, if (g.forfeited(i)) g.words().forfeit else g.words().points);
         }
-        if (g.role == 1) {
-            button(in, 640, 520, 320, 70, "再来一局");
+        if (g.net.matchID != 0) {
+            const rank = g.inn.profile.rank;
+            const delta = @as(i64, rank.lp) - g.net.receipt[0];
+            var buf: [128]u8 = undefined;
+            var detail: [164]u8 = undefined;
+            const title = rank.label(g.words(), &buf);
+            const tied = g.net.receipt[3] == 0 and g.scores[0] == g.scores[1] and g.scores[1] == g.scores[2] and g.scores[2] == g.scores[3];
+            fitted(640, 484, 24, 446, honey, if (tied) g.words().unscored else if (rank.played <= 5) title else format(&detail, "{s}   ({d})", .{ title, delta }) catch unreachable);
+            if (g.net.receipt[5] != 0) fitted(640, 526, 22, 440, paper, format(&detail, "{s}  +{d}", .{ g.words().prize, g.net.receipt[4] }) catch unreachable);
+        } else if (g.role == 1) {
+            button(in, ui.rematch, g.words().rematch);
         } else {
-            text(640, 520, 23, honey, "等待房主重开");
+            text(640, 520, 23, honey, g.words().wait_rematch);
         }
-        const hot = r.inside(in, 640, 595, 260, 60);
-        plaque(640, 593, 238, 45, if (hot) honey else bronze);
-        text(640, 592, 21, if (hot) honey else paper, "返回酒馆");
+        const hot = ui.leave.hot(in);
+        plaque(ui.leave.x, ui.leave.y, ui.leave.w - 22, ui.leave.h - 15, if (hot) honey else bronze);
+        fitted(ui.leave.x, ui.leave.y - 1, 21, ui.leave.w - 18, if (hot) honey else paper, g.words().leave);
     }
 }
 
-fn guide(touch: bool) void {
-    folio(360, 814, 620);
-    text(640, 111, 33, honey, "弹射规则");
+fn guide(g: *const r.Game, touch: bool) void {
+    const t = g.words();
+    folio(360, 958, 620);
+    text(640, 111, 33, honey, t.guide);
     filigree(640, 153, 330);
-    const actions = [_][]const u8{
-        if (touch) "按住家徽反向回拉，松手弹出。拉得越远，力度越大。" else "左键按住家徽反向回拉，松手弹出。偏心击打会旋转。",
-        if (touch) "按下的位置就是击点。按在中心两侧会产生不同方向的旋转。" else "拖入「取消」或拖回起点松手。右键或 Esc 也能取消。",
-        if (touch) "拖回起点松手可取消。滑进「取消」后，移开也不会弹出。" else "单击家徽精调。左右键调向，上下键或滚轮调力，空格或回车弹出。",
-        if (touch) "拖动空处观察。点「俯视」看全桌，点「桌边」返回。" else "精调时点「取消」或空处退出。拖动空处观察，V 切换俯视。",
-    };
-    for (actions, 0..) |msg, i| text(640, 200 + fl(i) * 40, 21, if (i == 0) honey else paper, msg);
+    const actions = if (touch) t.touch else t.mouse;
+    for (actions, 0..) |msg, i| fitted(640, 200 + fl(i) * 40, 21, 882, if (i == 0) honey else paper, msg);
     fill(330, 363, 620, 2, bronze, 227);
-    const rules = [_][]const u8{
-        "点「开始匹配」开桌，好友在同一局域网输入九位桌号加入。",
-        "吧台可选布置，重开自动切换。两人可开局，三人到齐自动开始。",
-        "三轮轮换先手，每人每轮最多三弹。用完仍在场，出界才退场。",
-        "从上次落点继续，可借碎剑反弹。三枚小币各一分，大币三分。",
-        "彩边预示归属。轮末银币归最近的家徽，等距或掉下桌无人得。",
-        "停稳只剩一枚家徽就结算，独得桌上银币。三轮总分最高者胜。",
-    };
-    for (rules, 0..) |msg, i| text(640, 395 + fl(i) * 36, 21, paper, msg);
-    text(640, 619, 20, honey, "轻点任意位置继续");
+    for (t.rules, 0..) |msg, i| fitted(640, 395 + fl(i) * 36, 21, 882, paper, msg);
+    text(640, 619, 20, honey, t.resumeText);
+}
+
+fn practice(g: *const r.Game, in: d.Input) void {
+    const w = g.words();
+    if (g.controls.precision) fineAim(g, in) else {
+        if (g.inn.mode == .online) {
+            plaque(640, 55, 503, 55, brass);
+            text(506, 54, 21, honey, if (g.inn.ranked) w.ranked else w.casual);
+            switch (g.net.queue) {
+                .off => fitted(722, 54, 21, 255, paper, w.solo),
+                .connecting => fitted(722, 54, 21, 255, paper, w.dialing),
+                .unavailable => fitted(722, 54, 21, 277, paper, w.unavailable),
+                .waiting => {
+                    fitted(680, 54, 21, 180, paper, w.queueing);
+                    num(798, 53, 23, honey, g.net.connected);
+                    text(826, 53, 21, faded, "/4");
+                },
+            }
+        } else {
+            plaque(640, 54, 636, 57, brass);
+            fitted(445, 53, 21, 218, honey, w.warmup);
+            for (g.net.digits, 0..) |ch, i| num(583 + fl(i) * 29 + fl(i / 3) * 12, 53, 28, paper, ch - '0');
+            num(891, 53, 23, honey, g.net.connected);
+            text(916, 53, 21, faded, "/4");
+        }
+        if (!g.drag) {
+            if (g.net.canStartShort) button(in, ui.duo, if (g.net.connected == 3) w.trio else w.duo);
+            if (g.phase != .setting) button(in, ui.reset, w.fresh);
+        }
+    }
+    if (g.phase == .aim and (g.drag or g.controls.precision)) cancelTarget(g, in);
+    if (g.net.paused and g.phase != .finish) {
+        plaque(640, 140, 620, 60, brass);
+        fitted(640, 140, 23, 585, honey, if (g.net.elapsed > 0) g.words().resuming else g.words().paused);
+    }
+    controls(g, in);
 }
 
 pub fn draw(g: *const r.Game, in: d.Input) void {
     d.ui();
-    if (g.help) return guide(in.touch != 0);
+    if (g.help) return guide(g, in.touch != 0);
+    if (g.training) return practice(g, in);
     switch (g.phase) {
-        .opening, .buy, .setting, .returning => return,
-        .welcome => welcome(g, in),
+        .opening, .setting, .returning => return,
+        .welcome => {
+            if (g.inn.mode == .floor and in.touch == 0) {
+                if (g.inn.nearby()) |seat| {
+                    var buf: [90]u8 = undefined;
+                    plaque(640, 624, 320, 62, brass);
+                    fitted(640, 623, 24, 290, honey, format(&buf, "E   {s}", .{seat.prompt(g.words())}) catch unreachable);
+                }
+                return;
+            }
+            welcome(g, in);
+        },
         .choose => {
-            if (lan.mode == .entering) {
-                keypad(in);
-            } else if (lan.mode == .joining) {
-                plaque(640, 360, 296, 70, brass);
-                text(640, 360, 25, honey, "正在连接好友");
+            if (g.net.mode == .entering) {
+                keypad(g, in);
+            } else if (g.net.mode == .joining) {
+                plaque(640, 360, 324, 70, brass);
+                text(640, 360, 25, honey, g.words().connecting);
             } else return;
-            back(in, "返回");
+            back(in, g.words().back);
             return;
         },
         .walk => {},
-        .wait => waiting(g, in),
+        .wait => unreachable, // A waiting lobby displays its own practice board.
         .arrive => arrived(g),
-        .aim => if (lan.live) {
-            scoreboard(g);
+        .aim => if (g.net.live) {
+            scoreboard(g, in);
             if (g.player == g.localPlayer() and (g.drag or g.controls.precision)) cancelTarget(g, in);
         } else {
             cut(640, 54, 224, 48, ink, 220);
-            text(640, 54, 22, honey, "等待全员入座");
+            text(640, 54, 22, honey, g.words().wait_seats);
         },
-        .rolling => scoreboard(g),
-        .settle => if (g.time < 1.5) scoreboard(g) else results(g, in),
+        .rolling => scoreboard(g, in),
+        .settle => if (g.time < r.resultsAt) scoreboard(g, in) else results(g, in),
         .finish => results(g, in),
+    }
+    if (g.net.paused and g.phase != .finish) {
+        plaque(640, 140, 620, 60, brass);
+        fitted(640, 140, 23, 585, honey, if (g.net.elapsed > 0) g.words().resuming else g.words().paused);
     }
     controls(g, in);
 }

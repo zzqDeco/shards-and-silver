@@ -22,7 +22,7 @@ targets:
     platform: iOS
     sources:
       - path: src
-        excludes: ["*.zig", "*.inl"]
+        excludes: ["*.zig", "*.inl", "sound"]
       - path: LICENSE
         buildPhase: resources
       - path: ThirdPartyNotices.txt
@@ -44,8 +44,8 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         INFOPLIST_FILE: ios/Info.plist
         GENERATE_INFOPLIST_FILE: NO
-        MARKETING_VERSION: 0.1.0
-        CURRENT_PROJECT_VERSION: 1
+        MARKETING_VERSION: 0.2.5
+        CURRENT_PROJECT_VERSION: 12
         HEADER_SEARCH_PATHS:
           - $(SRCROOT)/.deps
           - $(SRCROOT)/.deps/MoltenVK/MoltenVK/include

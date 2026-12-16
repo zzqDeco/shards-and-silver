@@ -26,6 +26,8 @@ def play(out, args):
     def start(name, *flags):
         seat = out / name
         seat.mkdir()
+        if args.bilingual:
+            flags += ("-ShardsLanguage", "zh" if name == "red" else "en")
         if args.leave:
             flags += ("--leave",)
         if args.film:
@@ -35,7 +37,20 @@ def play(out, args):
         else:
             cmd = [MAC, "--out", seat]
         with (seat / "play.log").open("wb") as log:
-            clients[name] = sp.Popen([*cmd, *flags], stdout=log, stderr=sp.STDOUT)
+            if args.relay:
+                flags += ("--relay",)
+                if args.relay_loss:
+                    flags += ("--relay-loss",)
+                if args.second and name != "host":
+                    flags += ("--second",)
+            client_env = env.copy()
+            if args.ranked:
+                flags += ("--ranked",)
+                url = os.environ["SHARDS_FIXTURES"].split(",")[len(clients)]
+                if not re.fullmatch(r"ws://127\.0\.0\.1:\d+/shards/v1/play", url):
+                    raise ValueError("Ranked replay requires isolated loopback accounts")
+                client_env["SHARDS_ONLINE_URL"] = url
+            clients[name] = sp.Popen([*cmd, *flags], stdout=log, stderr=sp.STDOUT, env=client_env)
 
     def wait_for(name, marker, timeout):
         deadline = time.monotonic() + timeout
@@ -48,13 +63,30 @@ def play(out, args):
             time.sleep(.10)
         raise RuntimeError(f"{name} missing {marker!r}, see {log}")
 
+    service = None
+    env = dict(os.environ)
+    env.pop("SHARDS_ONLINE_URL", None)
     try:
-        start("host", "--host", *(f"--{k}" for k in ("duo", "second", "rematch") if getattr(args, k)))
-        wait_for("host", b"LAN table=", 70)
-        start("red", "--touch")
-        if not args.duo:
-            wait_for("red", b"LAN table=", 70)
-            start("blue", "--touch")
+        if args.relay and not args.ranked:
+            service = sp.Popen([ROOT / "build/relay", "-listen", "127.0.0.1:0"], stdout=sp.PIPE, text=True)
+            addr = service.stdout.readline().strip().removeprefix("Listening on ")
+            assert re.fullmatch(r"127\.0\.0\.1:\d+", addr)
+            env["SHARDS_ONLINE_URL"] = f"ws://{addr}/shards/v1/play"
+        marker = b"Online queued" if args.relay else b"LAN table="
+        start("host", "--host", *(f"--{k}" for k in ("duo", "trio", "second", "rematch") if getattr(args, k)))
+        wait_for("host", marker, 70)
+        if args.relay_loss:
+            service.terminate()
+            service.wait(timeout=10)
+            wait_for("host", b"Online unavailable", 30)
+        else:
+            start("red", "--touch")
+        if not args.duo and not args.relay_loss:
+            wait_for("red", marker, 70)
+            start("blue", "--touch", *([] if args.relay else ["--discover"]))
+            if not args.trio:
+                wait_for("blue", marker, 70)
+                start("gold", "--touch", *([] if args.relay else ["--discover"]))
         if phone:
             for marker, key in [(b"10-both.ppm", "arrival"), (b"11-seat.ppm", "turn")]:
                 wait_for(phone, marker, 150)
@@ -65,6 +97,9 @@ def play(out, args):
             if name != phone and child.wait(timeout=10):
                 raise RuntimeError(f"{name} failed")
     finally:
+        if service and service.poll() is None:
+            service.terminate()
+            service.wait(timeout=10)
         if phone in clients and clients[phone].poll() is None:
             simctl("terminate", BUNDLE)
             clients[phone].wait(timeout=10)
@@ -77,7 +112,7 @@ def play(out, args):
         seat = out / name
         source = seat
         if name == phone:
-            source = Path(simctl("get_app_container", BUNDLE, "data")) / "Library/Application Support/Ember/Shards/v4"
+            source = Path(simctl("get_app_container", BUNDLE, "data")) / "Library/Application Support/Ember/Shards/v5"
         log = (seat / "play.log").read_text()
         # The local output directory is new. During a film a still is copied
         # from its numbered frame, so only the frame number appears in the log.
@@ -100,15 +135,30 @@ def verify(seats, args):
     n = len(logs)
     tolerance = 1e-5
     mask = (1 << n) - 1
-    assert f"LAN begin players={n} table={int(args.second)}" in host
-    assert host.count(f"LAN all seated mask={mask} placed={mask}") == 1 + int(args.rematch)
-    rounds = re.findall(r"^round [123] shots=.*", host, re.M)
+    assert "launch player=0 serial=0" in host, "host did not practice before admission"
+    if args.relay_loss:
+        assert "Online table=" not in host and "Journey complete" in host
+        assert host.index("Online unavailable") < host.index("launch player=0 serial=0")
+        return "PASS queue disconnected, practice continued, returned to bar"
+    if args.relay:
+        assert all("LAN table=" not in log and "LAN discovered" not in log for log in logs)
+    else:
+        assert "Retry after rejection on same keypad" in logs[1]
+        if n >= 3:
+            assert "LAN discovered table 001123456" in logs[2]
+        assert f"LAN begin players={n} table={int(args.second)}" in host
+    if args.ranked:
+        rounds = re.findall(r"^LAN guest (round [123] shots=.*?) nearest=", host, re.M)
+    else:
+        assert host.count(f"LAN all seated mask={mask} placed={mask}") == 1 + int(args.rematch)
+        rounds = re.findall(r"^round [123] shots=.*", host, re.M)
     assert len(rounds) == 3
-    scores = [0, 0, 0]
+    scores = [0] * 4
     total = 0
     for line in rounds:
         shots, awards, totals = (re.split(r"[,/]", part.split("=")[1]) for part in line.split()[2:])
-        assert all(0 <= int(x) <= 3 for x in shots) and (n == 3 or shots[2] == "0")
+        assert len(shots) == 4 and all(0 <= int(x) <= 3 for x in shots)
+        assert all(x == "0" for x in shots[n:])
         total += sum(map(int, shots))
         assert len(awards) == 4
         for owner, amount in zip(map(int, awards), (1, 1, 3, 1)):
@@ -118,22 +168,32 @@ def verify(seats, args):
         assert scores == list(map(int, totals))
     serials = []
     for seat, log in enumerate(logs):
-        assert f"LAN table={int(args.second)} bodies=25 role={seat+1}" in log
+        prefix = "Online" if args.relay else "LAN"
+        assert f"{prefix} table={int(args.second)} bodies=28 role={seat+1}" in log
         assert f"Cancelled seat={seat} serial={seat}" in log
+        assert f"Escape cancelled seat={seat} serial={seat}" in log
         assert "vkQueuePresentKHR=0" in log and "Journey complete" in log
         assert "restarted=" + str(int(args.rematch)) in log
         assert log.count("Phase=2 ") == 1 and log.count("Phase=12 ") == 1 + int(args.rematch)
-        assert log.count("Phase=11 ") == 1 and (seats[seat] / "23-bar.png").is_file()
+        assert log.count("Phase=11 ") == 1 and (seats[seat] / "23-floor.png").is_file()
         cups = re.findall(r"^cup landing .* positionError=(\S+)", log, re.M)
         assert cups and all(0 <= float(x) < tolerance for x in cups)
         inputs = re.findall(rf"Input release seat={seat} serial=(\d+)", log)
         serials.extend(map(int, inputs))
+        if args.ranked:
+            assert "Profile ready=1 claimed=1 eligible=1" in log
+            assert log.count("Ranked result before=") == 1
+            assert "LAN all seated" not in log
+            assert "LAN guest final=" + "/".join(map(str, scores)) + f" shots={total}" in log
+            assert re.findall(r"^LAN guest (round [123] shots=.*?) nearest=", log, re.M) == rounds
+            assert inputs == re.findall(r"LAN guest confirmed serial=(\d+)", log)
+            continue
         if seat == 0:
             continue
         opening = re.findall(r"^LAN opening positionError=(\S+)", log, re.M)
         assert len(opening) == 1 + int(args.rematch)
         assert all(0 <= float(x) < tolerance for x in opening), (seat, opening)
-        assert f"LAN guest cleared serial={seat} strike=0.0000,0.0000 role={seat+1}" in host
+        assert host.count(f"LAN guest cleared serial={seat} strike=0.0000,0.0000 role={seat+1}") == 2
         shot = rf" serial=(\d+) strike=(\S+) spin=(\S+) role={seat+1}"
         accepted = re.findall("LAN guest shot accepted" + shot, host)
         assert accepted == re.findall("LAN guest confirmed" + shot, log)
@@ -152,7 +212,7 @@ def encode(seat):
     frames = len((seat / "timeline.csv").read_text().splitlines()) - 1
     movie = seat / "gameplay.mp4"
     sp.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-framerate", "30", "-i", sequence / "%05d.ppm",
-            "-f", "f32le", "-ar", "48000", "-ac", "1", "-i", seat / "mix.f32",
+            "-f", "f32le", "-ar", "48000", "-ac", "2", "-i", seat / "mix.f32",
             "-pix_fmt", "yuv420p", "-preset", "veryfast", "-crf", "18", "-c:v", "libx264", "-c:a", "aac",
             "-movflags", "+faststart", movie], check=True)
     count = sp.check_output(["ffprobe", "-v", "error", "-count_frames", "-select_streams", "v:0",
@@ -167,17 +227,36 @@ def encode(seat):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    for option in ("second", "duo", "rematch", "leave", "sim", "film"):
+    for option in ("second", "duo", "trio", "rematch", "leave", "sim", "film"):
         parser.add_argument("--" + option, action="store_true")
+    parser.add_argument("--ranked", action="store_true", help="Use the Go test harness and isolated accounts")
+    parser.add_argument("--relay-loss", action="store_true", help="Stop the local relay during practice")
+    parser.add_argument("--relay", action="store_true", help="Launch the local casual relay and four Mac clients")
+    parser.add_argument("--bilingual", action="store_true",
+                        help="Play with a Chinese Hawk and English Stag, Raven and Wolf")
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--tour", choices=("en","zh"), help="Record the walk, hearth turn and local practice in stereo")
     opt = parser.parse_args()
+    if opt.ranked and (opt.relay_loss or opt.rematch):
+        parser.error("Ranked matches require a new admission each time")
+    if opt.relay_loss or opt.ranked:
+        opt.relay = True
+    if opt.duo and opt.trio:
+        parser.error("Choose either --duo or --trio")
+    if opt.relay and (opt.duo or opt.trio or opt.sim or opt.tour):
+        parser.error("--relay uses four Mac clients at the casual table")
     if opt.leave and not opt.rematch:
         parser.error("--leave exercises guest departure after --rematch")
     if opt.sim and opt.film:
         parser.error("Use --film on Mac and --sim for iPhone screenshots")
-    folder = opt.out or ROOT / "captures/v4" / time.strftime("%Y%m%d-%H%M%S")
+    folder = opt.out or ROOT / "captures/v5" / time.strftime("%Y%m%d-%H%M%S")
     folder.mkdir(parents=True)
     print(folder, flush=True)
+    if opt.tour:
+        sp.run([MAC, "--out", folder, "--tour", "--touch", "-ShardsLanguage", opt.tour], check=True)
+        encode(folder)
+        print(folder / "gameplay.mp4", flush=True)
+        raise SystemExit
     seats = play(folder, opt)
     result = verify(seats, opt)
     print(result, flush=True)

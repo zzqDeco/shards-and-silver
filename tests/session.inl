@@ -7,15 +7,17 @@ bool syntheticTouch;
 constexpr Uint32 replayMouse=0x5353;
 void push(float x,float y,int state){
     SDL_Event e{};
+    const float scale=std::min(view.w/1280.f,view.h/720.f);
+    const float px0=(x-640)*scale+view.w*.5f,py0=(y-360)*scale+view.h*.5f;
     if(syntheticTouch){
         e.type=state==1?SDL_FINGERDOWN:state==2?SDL_FINGERUP:SDL_FINGERMOTION;
-        e.tfinger.x=(left+x*scale)/w;
-        e.tfinger.y=(top+y*scale)/h;
+        e.tfinger.x=px0/view.w;
+        e.tfinger.y=py0/view.h;
         e.tfinger.fingerId=17;
         e.tfinger.touchId=9;
     }else{
         e.type=state==1?SDL_MOUSEBUTTONDOWN:state==2?SDL_MOUSEBUTTONUP:SDL_MOUSEMOTION;
-        int px=int(std::round(left+x*scale)),py=int(std::round(top+y*scale));
+        int px=int(std::round(px0)),py=int(std::round(py0));
         if(state==0){
             e.motion.which=replayMouse;
             e.motion.x=px;e.motion.y=py;
@@ -27,6 +29,7 @@ void push(float x,float y,int state){
     if(SDL_PushEvent(&e)<0)throw std::runtime_error(SDL_GetError());
 }
 void click(float x,float y){push(x,y,1);push(x,y,2);}
+void click(ui::Point p){click(p.x,p.y);}
 void key(SDL_Keycode code){
     SDL_Event e{};
     e.type=SDL_KEYDOWN;
@@ -36,10 +39,12 @@ void key(SDL_Keycode code){
 
 enum Phase { Bar, Code, Walk, Sit, Aim, Roll, Round, Final, Pay, Wait, Door, Return, Setting };
 struct Session {
-    bool touch=TARGET_OS_IPHONE,replay=true,host=false,second=false,duo=false,film=false;
+    bool touch=TARGET_OS_IPHONE,replay=true,host=false,second=false,film=false;
+    int shortRoom=0;
     bool rematch=false,restarted=false,left=false,back=false,first=true,exitGuest=false;
     int age=0,frames=0,previous=-1,oldShot=-1,aimAge=0,keypad=0;
-    int fps=15;
+    int fps=15,practiceAge=0,retryAge=0;
+    bool discover=false,tour=false,ranked=false,relay=false,loss=false;
     float x=0,y=0,dx=0,dy=0;
     std::string dir;
     std::ofstream timeline,audio;
@@ -48,10 +53,16 @@ struct Session {
             std::string arg=argv[i];
             if(arg=="--desk"){replay=false;dir=argv[++i];}
             else if(arg=="--out")dir=argv[++i];
+            else if(arg=="--tour"){tour=true;film=true;host=true;}
+            else if(arg=="--ranked")ranked=true;
+            else if(arg=="--relay")relay=true;
+            else if(arg=="--relay-loss")loss=true;
+            else if(arg=="--discover")discover=true;
             else if(arg=="--host")host=true;
             else if(arg=="--film")film=true;
             else if(arg=="--second")second=true;
-            else if(arg=="--duo")duo=true;
+            else if(arg=="--duo")shortRoom=2;
+            else if(arg=="--trio")shortRoom=3;
             else if(arg=="--touch")touch=true;
             else if(arg=="--rematch")rematch=true;
             else if(arg=="--leave")exitGuest=true;
@@ -64,7 +75,7 @@ struct Session {
 #if TARGET_OS_IPHONE
         auto folder=SDL_GetPrefPath("Ember","Shards");
         if(!folder)throw std::runtime_error(SDL_GetError());
-        dir=std::string(folder)+"v4";
+        dir=std::string(folder)+"v5";
         SDL_free(folder);
 #endif
         if(dir.empty())throw std::runtime_error("Specify --out or --desk");
@@ -75,7 +86,7 @@ struct Session {
         timeline.exceptions(std::ios::failbit|std::ios::badbit);
         audio.exceptions(std::ios::failbit|std::ios::badbit);
         timeline.open(dir+"timeline.csv");
-        timeline<<"frame,seconds,phase,player,round,shots,press,release,power,impact,top,eyeX,eyeY,eyeZ,crestX,crestY,placed\n";
+        timeline<<"frame,seconds,phase,player,round,shots,press,release,power,impact,precision,eyeX,eyeY,eyeZ,crestX,crestY,placed\n";
         audio.open(dir+"mix.f32",std::ios::binary);
     }
     // An image response is generated only for commands, never in idle frames.
@@ -89,13 +100,16 @@ struct Session {
         file>>action;
         if(action=="quit")return true;
         if(action=="view"){}
-        else if(action=="overhead")key(SDLK_v);
         else if(action=="cancel")key(SDLK_ESCAPE);
         else if(action=="fire")key(SDLK_SPACE);
         else {
             float a,b;
             if(!(file>>a>>b))throw std::runtime_error("Expected screen coordinates");
-            if(action=="click")click(a,b);
+            if(action=="digit"){
+                if(!(a>=0 && a<12))throw std::runtime_error("Expected keypad index");
+                click(ui::keys[int(a)]);
+            }
+            else if(action=="click")click(a,b);
             else if(action=="down")push(a,b,1);
             else if(action=="move")push(a,b,0);
             else if(action=="up")push(a,b,2);
@@ -106,16 +120,32 @@ struct Session {
         return false;
     }
     int at(float seconds) const {return int(std::round(seconds*fps));}
-    void aim(const Frame &f){
+    void aim(const ObservedFrame &f){
         ++aimAge;
         if(restarted)return;
-        auto pad=[&]{return x<450?1125:155;};
+        if(!first && f.round==0){
+            if(aimAge==at(1.58f))click(f.pawnX,f.pawnY);
+            if(aimAge==at(1.95f)){
+                if(!f.precision)throw std::runtime_error("Tap missed precision mode");
+                click(ui::rim.x+45,ui::rim.y+16);
+            }
+            if(aimAge==at(2.14f))click(ui::powerBar);
+            if(aimAge==at(2.28f))click(ui::more);
+            if(aimAge==at(2.85f)){
+                if(!f.precision || std::abs(f.power-.53f)>.001f)throw std::runtime_error("Precision trim lost");
+                printf("Input release seat=%d serial=%d power=%.4f precision\n",f.local,f.shots,f.power);
+                click(ui::flick);
+            }
+            if(aimAge>at(6.f))throw std::runtime_error("Precision release not accepted");
+            return;
+        }
+        const auto pad=x<ui::padThreshold?ui::cancelRight:ui::cancelLeft;
         if(first){
             if(aimAge==at(1.9f)){x=f.pawnX;y=f.pawnY;push(x,y,1);}
             if(aimAge==at(2.1f))push(x-36,y+81,0);
             if(aimAge==at(2.65f)){
                 if(f.power==0)throw std::runtime_error("Did not acquire crest");
-                push(pad(),542,0);
+                push(pad.x,pad.y,0);
             }
             if(aimAge==at(3.05f))push(x-36,y+81,0);
             if(aimAge==at(3.24f))push(x-36,y+81,2);
@@ -123,18 +153,29 @@ struct Session {
                 if(f.power!=0)throw std::runtime_error("Cancellation retained power");
                 printf("Cancelled seat=%d serial=%d\n",f.local,f.shots);
             }
+            // Esc and release in one input frame must never leave a guest's
+            // seat or let the host apply a second, unintended shot.
+            if(aimAge==at(3.8f)){x=f.pawnX;y=f.pawnY;push(x,y,1);}
+            if(aimAge==at(3.9f))push(x+22,y+65,0);
+            if(aimAge==at(4.24f)){
+                if(f.power==0)throw std::runtime_error("Missing pull before Escape");
+                key(SDLK_ESCAPE);push(x+22,y+65,2);
+            }
+            if(aimAge==at(4.52f)){
+                if(f.power!=0)throw std::runtime_error("Escape retained power");
+                printf("Escape cancelled seat=%d serial=%d\n",f.local,f.shots);
+            }
         }
         // Reproduce a fixed laboratory gesture. No move selection or
-        // prediction is performed. Subsequent pulls exercise overhead input.
-        if(!first && !f.topView && aimAge==at(.36f))key(SDLK_v);
-        int start=at(first?4.1f:1.55f);
+        // prediction is performed. Subsequent pulls stay at the seat.
+        int start=at(first?4.95f:1.55f);
         int duration=at(first?.78f:.41f);
         if(aimAge==start){
             x=f.pawnX+.22f*f.pawnR;y=f.pawnY;
             dx=0;dy=47;
             if(first&&host){
                 const Camera &c=f.camera;
-                auto project=[&](const float *a){return (second?.04f:.30f)*a[0]-a[2];};
+                auto project=[&](const float *a){return (second?.35f:.30f)*a[0]-a[2];};
                 dx=(x-640)*project(c.front)-360*c.right[3]*project(c.right);
                 dy=(y-360)*project(c.front)+360*c.right[3]*project(c.up);
                 float length=std::hypot(dx,dy);
@@ -157,7 +198,54 @@ struct Session {
         }
         if(aimAge>start+duration+at(5))throw std::runtime_error("Release not accepted");
     }
-    bool before(const Frame &f){
+    // Follow the east aisle to the bar, then walk west past the south seats.
+    // The stick delta takes the entrance heading (-0.88 rad) into account.
+    void approach(bool online){
+        if(age==at(1.f))push(140,530,1);
+        else if(age==at(1.f)+1)push(202,479,0);
+        else if(age==at(1.72f))push(202,479,2);
+        else if(age==at(1.95f))click(ui::interact);
+        else if(ranked&&age==at(3.35f))click(ui::checkIn);
+        else if(age==at(3.95f))click(ui::stand);
+        else if(age==at(4.75f))push(140,530,1);
+        else if(age==at(4.75f)+1)push(89,468,0);
+        else if(age==at(online?5.65f:7.46f))push(89,468,2);
+        else if(age==at(7.75f))click(ui::interact);
+    }
+    bool visit(const ObservedFrame &f){
+        syntheticTouch=true;
+        if(f.state==Bar){
+            if(back)return age>at(.85f);
+            approach(true);
+            // Turn from the desk toward the hearth, then look back at the seat.
+            const int start=at(5.86f),end=at(7.53f);
+            if(age>=start && age<=end){
+                const float u=float(age-start)/(end-start);
+                const float turn=.5f-.5f*std::cos(6.283185f*u);
+                push(583+231*turn,344-53*turn,age==start?1:age==end?2:0);
+            }
+            if(age==at(9.1f)){
+                if(f.inn!=5)throw std::runtime_error("Route to online table blocked");
+                click(ui::join);
+            }
+            if(age==at(10.f))click(ui::host);
+        }
+        if(f.state==Wait && f.range<0)throw std::runtime_error("Local table exposed the LAN lobby");
+        if(f.state==Wait && f.range==Aim){
+            practiceAge++;
+            if(practiceAge==at(.78f)){x=f.pawnX;y=f.pawnY;push(x,y,1);}
+            if(practiceAge>at(.78f)&&practiceAge<at(1.75f)){
+                float k=float(practiceAge-at(.78f))/at(.97f);
+                push(x+30*k,y+176*k,0);
+            }
+            if(practiceAge==at(1.75f))push(x+30,y+176,2);
+            if(practiceAge==at(2.84f))click(ui::back);
+        }
+        if(f.state==Return)back=true;
+        if(frames>at(48))throw std::runtime_error("Tour stalled");
+        return false;
+    }
+    bool before(const ObservedFrame &f){
         if(!replay)return desk();
         if(!frames)return false;
         if(frames>at(480))throw std::runtime_error("Client stalled");
@@ -167,6 +255,8 @@ struct Session {
             printf("Phase=%d seat=%d round=%d turn=%d shots=%d placed=%d\n",f.state,f.local,f.round+1,f.player,f.shots,f.placed);
         }
         age++;
+        if(tour)return visit(f);
+        syntheticTouch=touch || f.state==Bar;
         switch(f.state){
         case Bar:
             if(back){
@@ -174,38 +264,57 @@ struct Session {
                     printf("Journey complete frames=%d restarted=%d\n",frames,restarted);
                     return true;
                 }
-            }else if(host&&second&&age==at(.54f))click(155,530);
-            else if(age==at(1.2f))click(host?196:442,614);
+            }else approach(relay);
+            if(back)break;
+            if(age==at(8.63f)&&(host||relay)&&second)click(ui::layout);
+            else if(age==at(8.8f)&&!discover)click((host||relay)&&!ranked?ui::host:ui::join);
+            else if(ranked&&age==at(9.8f))click(ui::host);
+            else if(discover&&age>=at(8.8f)&&f.rooms>0)click(505,324);
+            if(age==at(7.75f))printf("Approach x=%.2f z=%.2f\n",f.eyeX,f.eyeZ);
+            if(age==at(9.5f))printf("Floor mode=%d rooms=%d\n",f.inn,f.rooms);
+            if(age>at(14))throw std::runtime_error("Table or discovery missing");
             break;
         case Code:
-            if(!host && f.capture==2 && age>3 && keypad<10){
-                const int keys[]={10,10,0,0,1,2,3,4,5,11};
-                int i=keys[keypad++];
-                click(476+(i%3)*164,320+(i/3)*74);
+            if(!host && f.capture==2 && age>3){
+                const int keys[]={10,10,0,0,2,2,3,4,5,11,0,1,11};
+                if(keypad==10 && f.retry){
+                    if(++retryAge<at(.5f))break;
+                    printf("Retry after rejection on same keypad\n");
+                    click(640,208); // Replace only the middle digit.
+                    keypad++;
+                    break;
+                }
+                if(keypad<13)click(ui::keys[keys[keypad++]]);
             }
             break;
         case Wait:
-            if(host&&duo&&f.duo)click(640,594);
+            if(host&&f.range==Aim && practiceAge<3){
+                if(!practiceAge){x=f.pawnX;y=f.pawnY;push(x,y,1);}
+                if(practiceAge==1)push(x+22,y+92,0);
+                if(practiceAge==2)push(x+22,y+92,2);
+                practiceAge++;
+            }
+            if(loss && practiceAge==3 && age>=at(6.f))click(ui::back);
+            if(host&&shortRoom&&f.shortRoom==shortRoom)click(ui::duo);
             if(!film)SDL_Delay(20);
             break;
         case Setting:
-            if(age==at(.65f))click(640,541);
-            if(age==at(.92f))key(SDLK_v);
+            if(age==at(.65f))click(ui::next);
             break;
         case Aim:
             if(restarted){
                 if(!f.live)age=0;
-                if(exitGuest && f.local==1 && age==at(1.4f))click(76,54);
-                if(!exitGuest && host && age==at(1.6f))click(76,54);
+                if(exitGuest && f.local==1 && age==at(1.4f))click(ui::back);
+                if(!exitGuest && host && age==at(1.6f))click(ui::back);
             }else if(f.canShoot)aim(f);
             break;
-        case Round: if(host&&age==at(2.35f))click(640,541);break;
+        case Round: if(host&&age==at(2.35f))click(ui::next);break;
         case Final:
             left=true;
-            if(host&&age==at(2.f))click(640,rematch?520:595);
+            if((host||ranked)&&age==at(2.f))click(rematch?ui::rematch:ui::leave);
             break;
         case Return:
-            if(!left)throw std::runtime_error("Left before settlement");
+            if(!left && !loss)throw std::runtime_error("Left before settlement");
             back=true;
             break;
         }
@@ -215,7 +324,7 @@ struct Session {
         }
         return false;
     }
-    const char* snapshot(const Frame &f) const {
+    const char* snapshot(const ObservedFrame &f) const {
         if(previous!=f.state) {
             if(f.state==Wait)return "09-lobby";
             if(f.state==Roll && f.shots==1)return "13-release";
@@ -227,9 +336,27 @@ struct Session {
             if(age==at(1.26f))return "01-latch";
             if(age==at(1.65f))return "02-push";
             if(age==at(2.18f))return "03-open";
+            if(age==at(2.87f))return "04-turn";
             if(age==at(3.18f))return "04-inside";
+            if(age==at(3.65f))return "04-counter";
+            if(age==at(4.05f))return "04-stools";
+            if(age==at(4.53f))return "04-seat";
             break;
-        case Bar: if(age==at(.75f))return back?"23-bar":"05-bar";break;
+        case Bar:
+            if(age==at(.75f))return back?"23-floor":"05-bar";
+            if(age==at(1.86f))return "05-prompt";
+            if(age==at(3.1f))return "05-calendar";
+            if(ranked&&age==at(3.86f))return "05-claimed";
+            if(ranked&&age==at(9.6f))return "05-rank";
+            if(age==at(8.6f))return relay||tour?"05-online":"05-lan";
+            break;
+        case Code: if(f.retry&&retryAge==1)return "05-retry";break;
+        case Wait:
+            if(age==at(.92f))return "09-page";
+            if(age==at(1.46f))return "09-lay";
+            if(age==at(2.35f))return "09-ready";
+            if(age==at(3.21f))return "09-practice";
+            break;
         case Pay:
             if(age==at(1.04f))return "06-coin";
             if(age==at(2.25f))return "06-grip";
@@ -238,7 +365,7 @@ struct Session {
             if(age==at(3.25f))return "06-lift";
             break;
         case Walk:
-            if(age==at(.78f))return "07-screen";
+            if(age==at(.78f))return "07-rise";
             if(age==at(1.63f))return "07-turn";
             if(age==at(1.92f))return "07-aisle";
             if(age==at(2.42f))return "07-table";
@@ -252,31 +379,30 @@ struct Session {
             if(age==at(2.17f))return "10-both";
             break;
         case Setting:
-            if(left)return age==at(4.3f)?"19-redress":nullptr;
-            for(int i=0;i<3;i++){
-                const char *const poses[][4]={{"10a-belt","10a-grip","10a-raise","10a-set"},
-                                             {"10b-belt","10b-grip","10b-raise","10b-set"},
-                                             {"10c-belt","10c-grip","10c-raise","10c-set"}};
-                float t=i*2.32f;
-                if(age==at(t+.61f))return poses[i][0];
-                if(age==at(t+.99f))return poses[i][1];
-                if(age==at(t+1.54f))return poses[i][2];
-                if(age==at(t+2.27f))return poses[i][3];
+            if(left){
+                if(age==at(.61f))return "19-redraw";
+                if(age==at(2.25f))return "19-redress";
+                if(age==at(3.07f))return "19-rebuild";
+                return nullptr;
             }
-            if(age==at(7.08f))return "10d-open";
-            if(age==at(7.32f))return "10d-red";
-            if(age==at(7.53f))return "10d-blue";
-            if(age==at(7.78f))return "10d-silver";
-            if(age==at(8.56f))return "10e-toss";
-            if(age==at(9.45f))return "10f-wood";
-            if(age==at(10.4f))return "10g-ready";
+            if(age==at(.61f))return "10a-belt";
+            if(age==at(.91f))return "10a-grip";
+            if(age==at(1.54f))return "10b-raise";
+            if(age==at(1.93f))return "10b-reach";
+            if(age==at(2.24f))return "10c-set";
+            if(age==at(2.5f))return "10d-release";
+            if(age==at(2.79f))return "10e-wood";
+            if(age==at(3.16f))return "10e-silver";
+            if(age==at(3.66f))return "10f-crest";
+            if(age==at(4.24f))return "10g-ready";
             break;
         case Aim:
             if(restarted&&age==at(.8f))return "19-rematch";
             if(first&&aimAge==at(1.36f))return "11-seat";
             if(first&&aimAge==at(2.87f))return "11-cancel";
-            if(first&&aimAge==at(4.98f))return "12-aim";
-            if(!first&&aimAge==at(1.4f)&&f.round==0)return "15-map";
+            if(first&&aimAge==at(5.83f))return "12-aim";
+            if(!first&&aimAge==at(1.4f)&&f.round==0)return "15-seat";
+            if(!first&&f.precision&&aimAge==at(2.63f)&&f.round==0)return "15-fine";
             break;
         case Roll:
             if(f.shots==1&&age==at(.2f))return "13-follow";
@@ -286,15 +412,12 @@ struct Session {
         case Final: if(age==at(.85f))return "19-final";break;
         case Return:
             if(age==at(.5f))return "20-rise";
-            if(age==at(1.65f))return "20-stand";
-            if(age==at(2.6f))return "21-aisle";
-            if(age==at(3.7f))return "21-turn";
-            if(age==at(5.1f))return "22-stool";
+            if(age==at(.91f))return "21-stand";
             break;
         }
         return nullptr;
     }
-    void present(const Frame &f,const Input &input){
+    void present(const ObservedFrame &f,const Input &input){
         if(!replay){
             vk_frame(f,answer?(dir+"pending.ppm").c_str():nullptr);
             if(answer){
@@ -304,14 +427,16 @@ struct Session {
             SDL_Delay(14);
             return;
         }
+        // Fast playback must stay within the real relay's frame budget.
+        if(relay && f.state!=Bar && f.state!=Door && f.state!=Walk)SDL_Delay(31);
         auto name=snapshot(f);
         auto still=name?dir+name+".ppm":"";
         if(film && (host || first)){
-            float samples[1600];
+            float samples[3200];
             sound_offline(samples,1600);
             audio.write(reinterpret_cast<const char*>(samples),sizeof(samples));
             timeline<<frames<<','<<frames/30.f<<','<<f.state<<','<<f.player<<','<<f.round+1<<','<<f.shots<<','
-                    <<input.pressed<<','<<input.released<<','<<f.power<<','<<f.contact<<','<<f.topView<<','
+                    <<input.pressed<<','<<input.released<<','<<f.power<<','<<f.contact<<','<<f.precision<<','
                     <<f.eyeX<<','<<f.eyeY<<','<<f.eyeZ<<','<<f.pawnX<<','<<f.pawnY<<','<<f.placed<<'\n';
             char file[48];snprintf(file,sizeof(file),"sequence/%05d.ppm",frames);
             vk_frame(f,(dir+file).c_str());

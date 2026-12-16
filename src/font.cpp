@@ -1,41 +1,82 @@
+#include "font.h"
 #include <cmath>
 #include <CoreText/CoreText.h>
 #include <CoreGraphics/CoreGraphics.h>
-#include <cstdint>
-#include <cstdlib>
 #include <cstdio>
+#include <cstring>
 #include <unordered_map>
 
-// One grayscale coverage atlas. Its only consumer is the Vulkan UI pipeline.
-unsigned char *letters;
-bool dirtyLetters;
-extern "C" int glyph(uint32_t code) {
-    static CTFontRef face=CTFontCreateWithName(CFSTR("PingFangSC-Semibold"),33,nullptr);
-    static CTFontRef latin=CTFontCreateWithName(CFSTR("Georgia-Bold"),32,nullptr);
-    static std::unordered_map<uint32_t,int> map;
-    auto it=map.find(code);
-    if(it!=map.end()) return it->second;
-    int id=int(map.size())+1;
-    if(id>=2500) {
-        std::fputs("Shards UI glyph atlas is full\n",stderr);
-        std::abort();
+namespace ui_font {
+Atlas atlas;
+struct Fonts {
+    CTFontRef face,latin;
+    std::unordered_map<uint32_t,int> indices;
+    bool full=false;
+} fonts;
+
+void open(void *pixels) {
+    fonts.face=CTFontCreateWithName(CFSTR("PingFangSC-Semibold"),33,nullptr);
+    fonts.latin=CTFontCreateWithName(CFSTR("Georgia-Bold"),32,nullptr);
+    atlas={static_cast<unsigned char*>(pixels),2,0};
+    // Tile zero is reserved for solid UI, tile one is the missing glyph.
+    for(uint32_t y=0;y<side;y++){
+        auto row=atlas.pixels+y*width;
+        std::memset(row,0,side*2);
+        if(y>=5 && y<35)for(uint32_t x=8;x<32;x++)
+            if(x<11 || x>=29 || y<8 || y>=32)row[x+side]=255;
     }
-    UniChar uni=static_cast<UniChar>(code); CGGlyph g=0;
-    CTFontRef font=code<128?latin:face;
-    if(!CTFontGetGlyphsForCharacters(font,&uni,&g,1)) {
-        std::fprintf(stderr,"Shards UI missing glyph U+%04X\n",code);
-        std::abort();
+}
+void close() {
+    CFRelease(fonts.face);CFRelease(fonts.latin);
+    fonts={};
+    atlas={};
+}
+static bool draw(uint32_t code) {
+    // Plane-end noncharacters can map to a system LastResort hex box.
+    if((code&0xffff)>=0xfffe)return false;
+    UniChar chars[2];
+    const auto length=CFStringGetSurrogatePairForLongCharacter(code,chars)?2:1;
+    CTFontRef font=code<128?fonts.latin:fonts.face;
+    CTFontRef fallback=nullptr;
+    CGGlyph g[2]{};
+    if(!CTFontGetGlyphsForCharacters(font,chars,g,length)) {
+        auto text=CFStringCreateWithCharacters(nullptr,chars,length);
+        fallback=CTFontCreateForString(font,text,CFRangeMake(0,length));
+        CFRelease(text);
+        if(!fallback)return false;
+        if(!CTFontGetGlyphsForCharacters(fallback,chars,g,length)) {
+            CFRelease(fallback);
+            return false;
+        }
+        font=fallback;
     }
-    const int x=id%50*40,y=id/50*40;
+    unsigned char tile[side*side]{};
     auto cs=CGColorSpaceCreateDeviceGray();
-    auto ctx=CGBitmapContextCreate(letters+y*2000+x,40,40,8,2000,cs,kCGImageAlphaNone);
+    auto ctx=CGBitmapContextCreate(tile,side,side,8,side,cs,kCGImageAlphaNone);
     CGColorSpaceRelease(cs);
     CGContextSetGrayFillColor(ctx,1,1);
     CGContextSetShouldSmoothFonts(ctx,false);
-    auto b=CTFontGetBoundingRectsForGlyphs(font,kCTFontOrientationHorizontal,&g,nullptr,1);
+    auto b=CTFontGetBoundingRectsForGlyphs(font,kCTFontOrientationHorizontal,g,nullptr,1);
     CGPoint pt{std::round(20-CGRectGetMidX(b)),code<128?8.0:std::round(20-CGRectGetMidY(b))};
-    CTFontDrawGlyphs(font,&g,&pt,1,ctx);
+    CTFontDrawGlyphs(font,g,&pt,1,ctx);
     CGContextRelease(ctx);
-    map[code]=id; dirtyLetters=true;
+    if(fallback)CFRelease(fallback);
+    const uint32_t x=atlas.used%columns*side,y=atlas.used/columns*side;
+    for(uint32_t r=0;r<side;r++)std::memcpy(atlas.pixels+(y+r)*width+x,tile+r*side,side);
+    return true;
+}
+}
+
+extern "C" int glyph(uint32_t code) {
+    using namespace ui_font;
+    auto found=fonts.indices.find(code);
+    if(found!=fonts.indices.end())return found->second;
+    if(atlas.used==capacity){
+        if(!fonts.full)std::fputs("Shards UI glyph atlas full, using placeholder\n",stderr);
+        fonts.full=true;
+        return 1;
+    }
+    const int id=draw(code)?int(atlas.used++):1;
+    fonts.indices.emplace(code,id);
     return id;
 }

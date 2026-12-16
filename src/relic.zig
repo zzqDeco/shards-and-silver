@@ -1,3 +1,4 @@
+const shapes = @import("shapes.zig");
 // Relics of the inn. Local XY is the ornamental face. The low split
 // in the board uses the same footprint as the fixed contact in Jolt.
 const d = @import("draw.zig");
@@ -19,7 +20,8 @@ const Style = struct {
 const moon = Style{ .dark = 0x382329, .cast = 0xae6230, .rim = 0xffcd71, .core = 0x055959, .glow = 0x6afde0, .metal = .brass };
 const raven = Style{ .dark = 0x22182b, .cast = 0x343555, .rim = 0xc2c3df, .core = 0x951d32, .glow = 0xff9247, .metal = .silver };
 const dusk = Style{ .dark = 0x191c3d, .cast = 0x53678a, .rim = 0xb9e1ff, .core = 0x532f92, .glow = 0xda9eff, .metal = .silver };
-const styles = [_]Style{ moon, raven, dusk };
+const amber = Style{ .dark = 0x40221a, .cast = 0x90562d, .rim = 0xffdc85, .core = 0xad6011, .glow = 0xffbf44, .metal = .brass };
+const styles = [@import("rules.zig").maxPlayers]Style{ moon, raven, dusk, amber };
 
 pub fn glow(index: usize) u32 {
     return styles[index].glow;
@@ -138,7 +140,12 @@ fn crown(t: T, short: bool, style: Style) void {
     }
     relief(t, &.{ .{ 0.653, 0 }, .{ 0.773, -0.159 }, .{ 0.913, -0.142 }, .{ 1.008, 0 }, .{ 0.913, 0.142 }, .{ 0.773, 0.159 } }, 0.109, style);
     for ([_]T{ t, t.pitch(d.pi) }) |face| {
-        const socket = face.move(0.829, 0, 0.108);
+        const socket = face.move(shapes.socket, 0, 0.108);
+        // A beaded bezel follows the raised rim on both faces.
+        for (0..8) |n| {
+            const stud = socket.roll((fl(n) + 0.5) * d.pi / 4).move(0.127, 0, -0.002);
+            d.cyl(stud.pitch(d.pi / 2), 0.017, 0.022, 6, style.rim, style.metal);
+        }
         if (short) {
             d.cyl(socket.pitch(d.pi / 2), 0.119, 0.022, 10, 0x114349, .metal);
             jewel(socket.move(0, 0, 0.012), 0.106, 0.091, 0.053, style);
@@ -193,6 +200,14 @@ fn enamel(t: T, short: bool, style: Style) void {
     }
     for ([_]T{ t, t.pitch(d.pi) }) |face| {
         const vein = face.move(0.511, 0, 0.066);
+        // Offset the traceries so they taper into the fractured edge.
+        for ([_]f32{ -1, 1 }) |side| {
+            for (0..4) |i| {
+                const a = vein.move(-0.212 + 0.104 * fl(i), side * (0.046 + 0.011 * fl(i)), -0.007);
+                d.box(a.roll(0.34 * side), 0.073, 0.016, 0.01, style.rim, style.metal);
+                d.box(a.move(0.011, 0.013 * side, 0).roll(-0.28 * side), 0.044, 0.009, 0.012, style.cast, style.metal);
+            }
+        }
         d.box(vein, 0.374, 0.013, 0.006, style.glow, .lit);
         for (0..3) |i| {
             const p = vein.move(fl(i) * 0.111 - 0.11, 0, 0.004);
@@ -228,29 +243,18 @@ fn binding(t: T, short: bool, style: Style) void {
     }
 }
 
-fn base(t: T, len: f32) T {
-    return (if (len < 1.6) t.yaw(d.pi) else t).move(0, -0.095, 0);
-}
-
-fn ornament(foot: T, len: f32) T {
-    const short = len < 1.6;
-    var reliefAxis = foot.move(-len * 0.325, 0, 0).roll(0.697).pitch(if (short) 0.966 else -0.966);
-    reliefAxis.x *= s(if (short) 0.85 else 1.13);
-    return reliefAxis;
-}
-
 // The raised jewel is the common attachment point for the belt and glove.
 pub fn anchor(t: T, len: f32) V {
-    return ornament(base(t, len), len).at(v(0.829, 0, 0));
+    return shapes.ornament(shapes.base(t, len), len).at(v(shapes.socket, 0, 0));
 }
 
 pub fn draw(t: T, index: usize, landed: bool) void {
     const len = @import("rules.zig").shardWidths[index];
-    const short = len < 1.6;
+    const short = shapes.small(len);
     const style = styles[index];
-    const foot = base(t, len);
+    const foot = shapes.base(t, len);
     if (landed) breach(foot, len, style);
-    const axis = ornament(foot, len);
+    const axis = shapes.ornament(foot, len);
     enamel(axis, short, style);
     crown(axis, short, style);
     binding(axis, short, style);

@@ -183,9 +183,9 @@ fn straps(t: T, h: V, offset: f32, width: f32) void {
     }
 }
 
-fn beam(t: T, h: V, id: usize, bridge: bool) void {
-    const archway = !bridge and id == 2;
-    const crown = !bridge and id == 5;
+fn beam(t: T, h: V, id: usize, bridge: bool, style: @import("rules.zig").Joinery) void {
+    const archway = style == .arch;
+    const crown = style == .crown;
     const color: u32 = if (bridge) pine else if (id % 2 == 0) oak else 0x965028;
     if (archway) {
         arch(t, h);
@@ -236,7 +236,7 @@ fn parapet(t: T, h: V, id: usize) void {
 // Separate fitted crossboards and a pegged triangular truss read as a
 // bridge in silhouette. All of them move with the same breakaway span.
 fn span(t: T, h: V, id: usize) void {
-    const panels: usize = if (id == 10) 7 else 10;
+    const panels: usize = @intFromFloat(@round(h[0] * 2 / 0.31));
     const pitch = 2 * h[0] / fl(panels);
     const boards = [_]u32{ 0xb16a37, 0x9c4d29, 0xba6937, 0xa05830 };
     bevel(t.move(0, -0.025, 0), 2 * h[0] - 0.006, 2 * h[1] - 0.05, 2 * h[2] - 0.012, 0.014, heart, .wood);
@@ -271,19 +271,13 @@ fn span(t: T, h: V, id: usize) void {
     }
 }
 
-pub fn draw(t: T, size: V, index: usize, table: usize) void {
-    const half = size * d.s(0.5);
-    switch (table) {
-        0 => switch (index) {
-            0, 1, 3, 4 => pier(t, half, index, false),
-            10, 11 => parapet(t, half, index),
-            else => beam(t, half, index, false),
-        },
-        1 => switch (index) {
-            0, 1, 3 => pier(t, half, index, true),
-            2, 4, 10 => span(t, half, index),
-            else => beam(t, half, index, true),
-        },
-        else => unreachable,
+pub fn draw(t: T, wood: @import("rules.zig").Timber, bridge: bool) void {
+    const half = wood.dim * d.s(0.5);
+    const grainSeed: usize = @intFromFloat(@abs(wood.p[0] * 21 + wood.p[2] * 13));
+    switch (wood.style) {
+        .pier => pier(t, half, grainSeed, bridge),
+        .parapet => parapet(t, half, grainSeed),
+        .span => span(t, half, grainSeed),
+        .beam, .arch, .crown => beam(t, half, grainSeed, bridge, wood.style),
     }
 }

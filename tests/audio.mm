@@ -1,10 +1,14 @@
 // Exercise the game mixer without opening an output device.
 #include "../src/audio.mm"
 #include <cstdlib>
+#include <new>
+extern "C" void sound_listener(const Camera*,float,float);
 namespace {
+Camera camera={{7.68f,2.75f,13.6f},{1,0,0},{0,1,0},{0,0,-1}};
+
 struct Level { float peak; double rms, mean; };
 Level measure(int blocks) {
-    float buffer[512], peak=0;
+    float buffer[1024], peak=0;
     double energy=0, sum=0;
     for(int j=0;j<blocks;++j) {
         sound_offline(buffer,512);
@@ -15,24 +19,107 @@ Level measure(int blocks) {
             energy+=x*x;
         }
     }
-    return {peak,std::sqrt(energy/(blocks*512)),sum/(blocks*512)};
+    return {peak,std::sqrt(energy/(blocks*1024)),sum/(blocks*1024)};
 }
 }
-int main() {
+// Compare the same samples at several listener poses. These room positions
+// are independent references taken from the drawn hearth and occupied benches.
+struct Spot { const char *name; float x,z; };
+const Spot spots[]={{"hearth",5.32f,-12.74f},{"snug",-8.78f,13.98f},{"bar",10.5f,-1.94f},
+                    {"rear pair",-6.974f,-10.901f},{"far stool",10.5f,-10.23f}};
+Camera heading(float x,float z,float yaw) {
+    return {{x,2.75f,z},{cosf(yaw),0,sinf(yaw)},{0,1,0},{sinf(yaw),0,-cosf(yaw)}};
+}
+
+struct Reading {double l,r,energy,brightness;};
+Reading isolate(int index,float range,float yaw){
+    const auto &spot=spots[index];
+    const auto cam=heading(spot.x-range,spot.z,yaw);
+    auto &room=mixer.room;
+    room.~Room();
+    new(&room) Room{};
+    sound_listener(&cam,1,0);
+    for(int j=0;j<5;j++)if(j!=index)room.sources[j].volume=0;
+    measure(70);
+    double l=0,r=0,high=0;
+    float last=0;
+    for(int b=0;b<180;b++){
+        float frames[1024];
+        sound_offline(frames,512);
+        for(int i=0;i<1024;i+=2){
+            const float a=frames[i],c=frames[i+1],m=a+c;
+            l+=a*a;r+=c*c;
+            high+=(m-last)*(m-last);last=m;
+        }
+    }
+    return {l,r,l+r,high/(l+r)};
+}
+bool spatial(){
+    for(int j=0;j<5;j++){
+        const auto right=isolate(j,4,0),left=isolate(j,4,tau/2);
+        const auto front=isolate(j,4,tau/4),rear=isolate(j,4,-tau/4);
+        const auto far=isolate(j,19,tau/4);
+        const double r=10*log10(right.r/right.l),l=10*log10(left.r/left.l);
+        const double fall=10*log10(front.energy/far.energy);
+        const double shadow=10*log10(front.brightness/rear.brightness);
+        printf("%s R/L %.2f dB -> %.2f dB, near/far %.2f dB, front/back HF %.2f dB\n",
+               spots[j].name,r,l,fall,shadow);
+        if(!(r>6 && l< -6 && fall>5 && shadow>1 && std::abs(10*log10(front.r/front.l))<.3))return false;
+    }
+    // A listener continuously rotates across both ears through loop boundaries.
+    for(float rate:{44100.f,48000.f,96000.f}){
+        mixer.sampleRate=rate;
+        for(int j=0;j<5;j++)mixer.room.sources[j].cursor=mixer.room.sources[j].length-3100;
+        for(int block=0;block<188;block++){
+            auto cam=heading(7,-8,block*.034f);
+            sound_listener(&cam,1,0);
+            if(measure(1).peak>.08f)return false;
+        }
+        for(auto &e:mixer.room.sources)if(e.cursor>=e.length-3100)return false;
+    }
+    mixer.sampleRate=48000;
+    return true;
+}
+// Optional stereo recording for headphone review. Walk to the hearth, turn
+// around, then pass the conversing patrons next to the counter.
+bool record(const char *path){
+    auto *out=fopen(path,"wb");
+    if(!out)return false;
+    for(int i=0;i<60*18;i++){
+        const float t=i/60.f;
+        const float z=13.6f-23.3f*std::clamp((t-1)/6,0.f,1.f)+11.7f*std::clamp((t-11)/4,0.f,1.f);
+        const float yaw=(tau/2)*std::clamp((t-7.8f)/2.2f,0.f,1.f)+(tau/2)*std::clamp((t-15)/2,0.f,1.f);
+        auto cam=heading(7.42f,z,yaw);
+        sound_listener(&cam,std::min(1.f,t),0);
+        float buf[1600];
+        sound_offline(buf,800);
+        if(fwrite(buf,sizeof(buf),1,out)!=1){fclose(out);return false;}
+    }
+    return fclose(out)==0;
+}
+int main(int argc,char **argv) {
+    if(argc==2)return record(argv[1])?0:11;
     const auto night=measure(375);
-    sound_room(1);
+    sound_listener(&camera,1,0);
     measure(30); // let the door crossfade
     const auto tavern=measure(750);
     printf("Night %.1f dBFS, tavern %.1f dBFS, tavern peak %.1f dBFS\n",
         20*std::log10(night.rms),20*std::log10(tavern.rms),20*std::log10(tavern.peak));
     if(night.rms<.0005 || tavern.rms<2*night.rms || tavern.rms>.007 ||
        tavern.peak>.045 || std::abs(tavern.mean)>.00015)return 1;
-    sound_room(0);
+    sound_listener(&camera,1,1);
+    measure(90);
+    const auto table=measure(750);
+    printf("Table %.1f dBFS, change from bar %.1f dB\n",20*std::log10(table.rms),20*std::log10(table.rms/tavern.rms));
+    if(table.rms<.0004 || table.rms>tavern.rms*.42)return 7;
+    sound(3,1);
+    if(measure(130).peak<.01f)return 8;
+    sound_listener(&camera,0,0);
     measure(30);
     if(measure(180).rms>1.4*night.rms)return 2;
 
     double loud[17];
-    for(int id=0;id<17;++id) {
+    for(int id:{0,1,2,3,4,5,8,9,10,11,12,13,14,15,16}) {
         sound(id,1);
         const auto level=measure(210);
         if(level.peak<.01f)return 3;
@@ -44,11 +131,13 @@ int main() {
         if(soft.rms<=night.rms || soft.rms>=loud[id]*.55)return 4;
     }
     sound_mute(1);
-    sound_room(1);
+    sound_listener(&camera,1,0);
     sound(13,1);
     sound(5,1);
     if(measure(90).peak!=0)return 5;
     sound_mute(0);
     if(measure(100).rms<.001)return 6;
-    puts("PASS 17 cues, night/room crossfade, impact and movement levels, offline PCM, mute and resume");
+    if(!spatial())return 9;
+    puts("PASS positioned hearth and four voice groups, rotation, distance, rear filtering, 44.1/48/96k loop crossfades");
+    puts("PASS 15 cues, night/room crossfade, impact and movement levels, offline PCM, mute and resume");
 }

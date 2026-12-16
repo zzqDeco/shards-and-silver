@@ -31,7 +31,9 @@ Both targets use MoltenVK 1.4.2. An unsigned build cannot run on a physical devi
 2. For a different model or a bundle identifier already claimed by another team, select your device and a unique identifier in Xcode and run from there. The launcher expects the default identifier and exactly one paired iPhone 18 Pro Max.
 3. If the phone reports a free provisioning limit, review your development apps before trying again. The launcher leaves other apps alone.
 
-**iOS 27 compatibility.** This revision uses the legacy SDL app lifecycle. With the iOS 27 SDK, [UIKit requires scene adoption](https://developer.apple.com/documentation/technotes/tn3187-migrating-to-the-uikit-scene-based-life-cycle). A successful device build can still terminate at launch. Use a revision with the window scene fix for that configuration.
+The iPhone target declares its window scene in [Info.plist](../ios/Info.plist). [ShardsScene](../ios/GameScene.mm) connects SDL to UIKit. Test a cold launch on a paired device before shipping.
+
+Set `SHARDS_ONLINE_URL` to an [endpoint with account routes](../server/README.md#configure-the-game) before building a playable client. Keep credentials and signing details out of URLs. An unconfigured bundle can verify startup and rendering, but stays outside the door. The replay harness links a separate test entry point for offline input fixtures.
 
 ## Checks and replays
 
@@ -43,11 +45,22 @@ The test executable is separate from the game. It drives the same SDL input and 
 scripts/build.sh test
 python3 scripts/replay.py
 python3 scripts/replay.py --second --duo --rematch
+python3 scripts/replay.py --trio --bilingual
 ```
 
-Each run writes per-seat logs, images and a verification summary under `captures/v4/`. Add `--film` to a Mac run for H.264 video and a 48 kHz game mix. This needs FFmpeg, ffprobe and room for the intermediate frames.
+Each run writes per-seat logs, images and a verification summary under `captures/v5/`. Add `--film` to a Mac run for H.264 video and a 48 kHz game mix. This needs FFmpeg, ffprobe and room for the intermediate frames.
 
 To make one guest an iPhone simulator, boot a dedicated simulator, export `SIMULATOR_ID`, build with `scripts/ios.sh sim-test` and run `python3 scripts/replay.py --sim`. This installs the test build on that simulator. For an interactive Mac frame, press F12 to save the Vulkan readback to `~/Library/Application Support/Ember/Shards/snapshot.ppm`.
+
+### Local ranked replay
+
+Build the test client above, then run the [isolated referee checks](../server/RANKED.md#reproduce-in-isolation). In the same shell, from `server/`, run the following command to include the four-window game. Pick a new capture name for each run.
+
+```sh
+SHARDS_RANKED_CAPTURE=first-table go test -count=1 -timeout=5m -run '^TestMacReplay$' .
+```
+
+The harness supplies loopback accounts, checks exactly one admission and result, and saves the seats under `captures/first-table/`.
 
 ## Rendering and physics
 

@@ -1,37 +1,36 @@
 #pragma once
 #include <stdint.h>
-struct Vertex { float x,y,z, nx,ny,nz; uint32_t rgba; float kind; };
+#include <stddef.h>
+struct Vertex { float p[3], n[3]; uint32_t rgba; float kind; };
 struct Camera { float eye[4], right[4], up[4], front[4], key[4], fill[4]; };
 struct Frame {
     Vertex *vertices;
     uint32_t count, split;
     Camera camera;
-    int quit, state, round, player, shots, capture;
-    float pawnX,pawnY,pawnR;
-    int canShoot;
-    float power;
-    int topView;
-    int contact;
-    float eyeX,eyeY,eyeZ;
-    int local, duo, live, placed;
+    int quit,mouseLook,walkTouch;
+    const char *failure;
 };
+struct PointerSample { float x,y; };
 struct Input {
     float dt,x,y;
     uint32_t keys;
     int down,pressed,released,cancel;
     float pressX,pressY;
     int touch;
-    float wheel,turn,lift;
-    int tour;
-    int cancelHit;
-    float maxTravel2;
+    int stickHeld;
+    float stickX,stickY,stickStartX,stickStartY;
+    float wheel,turn,lift,lookX,lookY;
+    const PointerSample *samples;
+    size_t sampleCount;
 };
 struct Pose { float x,y,z,qx,qy,qz,qw,speed,vx,vy,vz; };
 struct Hit { float x,y,z,speed; int a,b; float nx,ny,nz; };
 extern "C" {
 void game_update(const Input*,Frame*);
-bool cancel_hit(float startX,float x0,float y0,float x1,float y1);
+int game_menu_press(float x,float y);
+#ifdef SHARDS_PROBES
 int game_test();
+#endif
 void physics_init();
 void physics_close();
 void physics_clear();
@@ -46,6 +45,8 @@ int body_hits(Hit* out);
 void sound(int id,float strength);
 void sound_init();
 void sound_close();
+#ifdef SHARDS_TEST
 void sound_offline(float*,int);
+#endif
 void sound_mute(int mute);
 }

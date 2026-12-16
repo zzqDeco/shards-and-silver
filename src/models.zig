@@ -1,3 +1,4 @@
+const shapes = @import("shapes.zig");
 const d = @import("draw.zig");
 const r = @import("rules.zig");
 const T = d.T;
@@ -12,10 +13,11 @@ const arc = d.arc;
 const iron = 0x344057;
 const brass = 0xbc7538;
 const gold = 0xf4bc5e;
-pub const emblems = [3][11]u16{
+pub const emblems = [r.maxPlayers][11]u16{
     .{ 0b10000000001, 0b10100000101, 0b01100100110, 0b00110101100, 0b00011111000, 0b11011111011, 0b01111111110, 0b00010101000, 0b00001110000, 0b00001110000, 0b00000100000 },
     .{ 0b10000000001, 0b11100000111, 0b11110101111, 0b01111111110, 0b00111111100, 0b11011111011, 0b01101110110, 0b00001110000, 0b00011011000, 0b00110001100, 0b00000100000 },
     .{ 0b00001110000, 0b00011111000, 0b00110111111, 0b00111110000, 0b01111110000, 0b01111111000, 0b11101111000, 0b11011110000, 0b10111100000, 0b00110110000, 0b01100011000 },
+    .{ 0b10000000001, 0b11000000011, 0b11111111111, 0b01111111110, 0b01001110010, 0b00111111100, 0b00011011000, 0b00001110000, 0b00000100000, 0b00001110000, 0b00000100000 },
 };
 pub fn badge(t: T, id: usize, unit: f32, c: u32) void {
     for (emblems[id], 0..) |bits, row| {
@@ -66,7 +68,7 @@ pub fn crest(body: T, id: usize) void {
     var t = body;
     t.x *= d.s(r.radius / dieRadius);
     t.z *= d.s(r.radius / dieRadius);
-    const enamel = [_]u32{ 0x094d50, 0x792228, 0x383078 };
+    const enamel = [_]u32{ 0x094d50, 0x792228, 0x383078, 0x83531a };
     const main = r.colors[id];
     cyl(t, dieRadius, 0.14, 32, iron, .metal);
     for (0..24) |i| {
@@ -138,7 +140,32 @@ pub fn coin(t: T, index: usize) void {
     }
 }
 
+// Small open pixel rings swell from the head and pop into a pair of glints.
+// They stay attached to the ale, and never float off a fallen tankard.
+fn fizz(t: T) void {
+    if (t.y[1] < 0.51) return;
+    const time = d.scene.out.camera.eye[3];
+    for (0..8) |i| {
+        const k = d.rand(i + 191);
+        const u = @mod(time * (0.78 + k * 0.61) + fl(i) * 0.377 + t.p[0] * 0.23, 1);
+        if (u > 0.87) continue;
+        const drift = 0.028 * @sin(fl(i) + u * 7);
+        const origin = t.move(0.43 * (k - 0.5) + drift, 0.457 + u * (0.22 + d.rand(i + 9) * 0.24), 0.36 * (d.rand(i + 72) - 0.5)).p;
+        const size = (0.008 + 0.007 * d.rand(i + 91)) * @min(1, 0.43 + u * 3);
+        const puff = (T{ .p = origin, .x = d.scene.right, .y = d.scene.up, .z = -d.scene.front }).scale(size);
+        if (u > 0.71) {
+            for (r.sides) |s| rect(puff, s * (2.3 + (u - 0.71) * 14), s * 1.7, 0, 1.3, 1.3, 1, 0xffe2a1, .lit);
+        } else {
+            for (r.sides) |s| {
+                const col: u32 = if (s > 0) 0xfffae2 else 0xffc35b;
+                rect(puff, 0, 2 * s, 0, 3, 1, 1, col, .lit);
+                rect(puff, -2 * s, 0, 0, 1, 3, 1, col, .lit);
+            }
+        }
+    }
+}
 pub fn mug(t: T) void {
+    fizz(t);
     const stave = [4]u32{ 0xa75a2b, 0x854324, 0x934822, 0xb26433 };
     // Outside and inside walls are separate so the lip reads even at eye level.
     cyl(t.move(0, -0.105, 0), 0.351, 0.76, 16, 0x361c1c, .wood);
@@ -149,7 +176,7 @@ pub fn mug(t: T) void {
         if (i % 2 == 0) rect(a, 0.372, 0, -0.031, 0.006, 0.29, 0.012, 0xd48546, .beam);
     }
     for ([_]f32{ -0.434, -0.273, 0.27 }) |y| {
-        cyl(t.move(0, y, 0), 0.392, 0.084, 16, 0x4a4b54, .metal);
+        cyl(t.move(0, y, 0), shapes.cupRadius, 0.084, 16, 0x4a4b54, .metal);
         cyl(t.move(0, y + 0.034, 0), 0.394, 0.014, 16, 0xcb9a60, .brass);
         for (0..6) |i| {
             const hoop = t.yaw(d.tau * fl(i) / 6);
@@ -157,14 +184,14 @@ pub fn mug(t: T) void {
         }
     }
     // A continuous open brass rim with two different bevel profiles.
-    const lip = t.move(0, 0.484, 0);
+    const lip = t.move(0, shapes.cupBase, 0);
     arc(lip, 0.374, 0.049, 16, 0xe4bc79, .brass, 255, 0);
     for (0..16) |i| {
         const a = t.dir(d.circle(d.tau * fl(i) / 16));
         const b = t.dir(d.circle(d.tau * fl(i + 1) / 16));
         const top = lip.p;
         const bottom = t.move(0, 0.417, 0).p;
-        d.quad(bottom + a * d.s(0.392), top + a * d.s(0.374), top + b * d.s(0.374), bottom + b * d.s(0.392), 0xbd8240, .brass);
+        d.quad(bottom + a * d.s(shapes.cupRadius), top + a * d.s(0.374), top + b * d.s(0.374), bottom + b * d.s(shapes.cupRadius), 0xbd8240, .brass);
         d.quad(bottom + b * d.s(0.311), top + b * d.s(0.325), top + a * d.s(0.325), bottom + a * d.s(0.311), 0x925023, .brass);
     }
     cyl(t.move(0, 0.346, 0), 0.33, 0.112, 16, 0x793315, .flat);
@@ -196,12 +223,12 @@ pub fn mug(t: T) void {
         for (r.sides) |i| rect(stamp, 0, 0, i * 0.069, 0.019, 0.008, 0.04, 0xf2b95b, .brass);
     }
     // Leather-wrapped D handle and paired cast lugs.
-    for (r.sides) |side| {
-        rect(t, 0.426, side * 0.269, 0, 0.109, 0.127, 0.125, 0xb6743c, .brass);
-        box(t.move(0.496, side * 0.22, 0).roll(-side * 0.75), 0.176, 0.079, 0.082, brass, .brass);
+    for (shapes.cup[1..], 0..) |part, i| {
+        const size = part.half * d.s(2);
+        const a = part.at(t);
+        if (i == 0) bevel(a, size[0], size[1], size[2], 0.017, 0x5c3023, .leather) else box(a, size[0], size[1], size[2], if (i % 2 == 1) 0xb6743c else brass, .brass);
     }
-    bevel(t.move(0.552, 0, 0), 0.082, 0.397, 0.094, 0.017, 0x5c3023, .leather);
-    for ([_]f32{ -0.15, 0.15 }) |y| rect(t, 0.55, y, 0, 0.096, 0.044, 0.101, 0xc58642, .brass);
+    for ([_]f32{ -0.15, 0.15 }) |y| rect(t, shapes.grip, y, 0, 0.096, 0.044, 0.101, 0xc58642, .brass);
 }
 
 pub const shard = @import("relic.zig").draw;
@@ -229,12 +256,14 @@ pub fn lamp(t: T, time: f32) void {
         link.x *= d.s(0.61);
         arc(link, 0.161, 0.042, 8, iron, .metal, 255, 0);
     }
-    const swing = t.roll(0.025 * @sin(time * 1.6));
+    const phase = t.p[0] * 0.46 + t.p[2];
+    const swing = t.move(0, 0.94, 0).roll(0.028 * @sin(time * 1.6 + phase)).move(0, -0.94, 0);
     cyl(swing.move(0, 0.872, 0), 0.109, 0.154, 6, brass, .brass);
     tube(swing.move(0, 0.626, 0), 0.49, 0.177, 0.425, 6, iron, .metal);
     cyl(swing.move(0, 0.42, 0), 0.487, 0.06, 6, gold, .metal);
     cyl(swing, 0.336, 0.83, 6, 0xffa545, .ember);
-    cyl(swing.move(0, 0.026, 0), 0.348, 0.55, 6, 0xffdc77, .ember);
+    const light = 0.51 + 0.043 * @sin(time * 4.1 + phase) + 0.021 * @sin(time * 7.4);
+    cyl(swing.move(0, 0.026, 0), 0.348, light, 6, 0xffdc77, .ember);
     for (0..6) |i| {
         const post = swing.yaw(fl(i) * d.tau / 6);
         rect(post, 0.348, 0, 0, 0.076, 0.91, 0.079, brass, .brass);

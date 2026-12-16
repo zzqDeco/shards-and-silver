@@ -10,7 +10,8 @@ work=$(mktemp -d build/package.XXXXXX)
 trap 'python3 -c "import shutil,sys;shutil.rmtree(sys.argv[1])" "$work"' EXIT
 mac="$work/Shards-Mac"
 mkdir -p "$mac"/{build/macosx,scripts}
-mkdir "$mac/macos"
+mkdir "$mac/macos" "$mac/ios"
+cp -R ios/{en,zh-Hans}.lproj "$mac/ios/"
 cp macos/{Info.plist,Crest.icns} "$mac/macos/"
 cp LICENSE ThirdPartyNotices.txt "$mac/"
 cp scripts/{bundle,kosmic}.sh "$mac/scripts/"
