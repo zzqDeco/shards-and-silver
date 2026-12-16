@@ -1,6 +1,10 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# Check the native login probe's server dependency before building Jolt.
+if [[ -d server || -n ${CI:-} ]]; then
+    (cd server && go mod verify)
+fi
 scripts/deps.sh macosx
 tests/launchers.sh
 scripts/zig.sh fmt --check src/*.zig

@@ -4,6 +4,8 @@
 
 Start from a source checkout on an Apple silicon Mac with full Xcode, CMake, Ninja and Python 3. Run the commands below from the project root. The first build downloads dependencies into `.deps` and verifies their digests. The bootstrap uses a matching local Zig 0.17.1 or downloads that version. Keep build outputs, dependency caches and signing details local.
 
+For a full checkout, put Go 1.24 or newer on `PATH` before running `scripts/check.sh`. Apple CI provisions Go 1.26.x explicitly. The check verifies the relay module before building the native login test. Building only the client does not require Go.
+
 ## Mac
 
 `./Play.command` opens an existing app or builds it once. After source changes, rebuild explicitly.
