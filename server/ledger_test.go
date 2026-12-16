@@ -135,15 +135,15 @@ func TestAtomicEntrySettlement(t *testing.T) {
 	if err := s.cancel(match); err != nil {
 		t.Fatal(err)
 	}
-	balances(t, s, ids, [seats]int64{10, 10, 10, 10})
-	if s.lookup(ids[0]).Played != 1 || len(s.Ledger.Journal) != 7*seats {
+	balances(t, s, ids, [seats]int64{20, 16, 14, 10})
+	if s.lookup(ids[0]).Played != 1 || len(s.Ledger.Journal) != 7*seats+3 {
 		t.Fatal("duplicate result or token posting")
 	}
 	restarted := reopen(t, filepath.Dir(s.path), a.rules)
 	if _, err := restarted.book.record(match, win); err != nil {
 		t.Fatal(err)
 	}
-	balances(t, restarted.book, ids, [seats]int64{10, 10, 10, 10})
+	balances(t, restarted.book, ids, [seats]int64{20, 16, 14, 10})
 }
 
 func TestBackupRecovery(t *testing.T) {
@@ -186,9 +186,9 @@ func TestBackupRecovery(t *testing.T) {
 	policy.Entry = 12
 	for range 2 {
 		restored := reopen(t, cold, policy)
-		balances(t, restored.book, ids, [seats]int64{35, 5, 5, 5})
+		balances(t, restored.book, ids, [seats]int64{45, 11, 9, 5})
 		after, err := restored.claim(ctx, ids[0], 0, v.period)
-		if err != nil || after.balance != "35" || restored.book.lookup(ids[0]) != s.lookup(ids[0]) || restored.book.Next != 2 {
+		if err != nil || after.balance != "45" || restored.book.lookup(ids[0]) != s.lookup(ids[0]) || restored.book.Next != 2 {
 			t.Fatal("lost claim, rating or sequence")
 		}
 		res := accountRequest(t, handler(restored), "login", "", loginRequest{Name: "one", Password: "isolated test input one"}, 200)
@@ -250,7 +250,7 @@ func TestRefundAndResultRace(t *testing.T) {
 		t.Fatal(e)
 	}
 	if err == nil {
-		balances(t, s, ids, [seats]int64{5, 5, 5, 5})
+		balances(t, s, ids, [seats]int64{15, 11, 9, 5})
 		if s.lookup(ids[0]).Played != 1 {
 			t.Fatal("missing paid result")
 		}
