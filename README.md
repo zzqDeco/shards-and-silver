@@ -2,80 +2,67 @@
 
 # Shards & Silver
 
-**A tavern game for two or three friends on the same Wi-Fi.**
+**A first-person tavern game for two to four players on Mac and iPhone**
 
-[Start a table](#start-a-table) · [Take a shot](#take-a-shot) · [Build & test](docs/development.md) · [Contribute](CONTRIBUTING.md)
-
-![The Stag's view across the tavern table, with four silver coins, a timber gate and two rival knights](docs/table.png)
+[First game](#your-first-game) · [Controls](#make-a-shot) · [Build & test](docs/development.md) · [中文指南](docs/zh.md)
 
 </div>
 
-One shot left. Your friend guards the big silver coin. Do you knock their crest away, or send the coin rolling toward yours?
+![The keeper greets you from behind an oak counter beside the fire](docs/tavern.png)
 
-In **Shards & Silver**, you flick a metal crest across a crowded oak table. Cups tip, timber falls and coins slide. **Where everything stops** decides who wins the silver.
+One big silver coin is worth as much as the other three combined. Do you park your crest beside it, knock a rival off the table, or bring down the wooden bridge and see where the coins roll?
 
-## Start a table
+## Your first game
 
-This checkout plays over a **local network** on Apple silicon Macs and iPhones. Bring a second player and use the same build on every device. The in-game menus are in Chinese. The labels below match the screen.
+**On Mac** · Use an Apple silicon Mac with Xcode, CMake, Ninja and Python 3. Double-click [Play.command](Play.command) on macOS 26 or later. The first build downloads the pinned dependencies. On macOS 14 or 15, run `DRIVER=molten scripts/build.sh` first.
 
-### 1. Open the game
+**On iPhone** · Open [Shards.xcodeproj](Shards.xcodeproj) in Xcode, choose your device and development team, then build and run. For a simulator or an existing local signing setup, see the [iPhone guide](docs/development.md#iphone).
 
-Start on an Apple silicon Mac with full Xcode, CMake, Ninja and Python 3. The first build downloads the pinned tools and libraries. Run commands from the project folder.
+Walk to a stool and sit down. Pick a layout with your friends. You can practise while the other seats fill. The attendant sets a fresh table when the match begins.
 
-| Where to play | How to start |
+| Where to sit | What happens there |
 | --- | --- |
-| Mac · macOS 26+ | Double-click [Play.command](Play.command) or run `./Play.command` |
-| Mac · macOS 14–15 | Run `DRIVER=molten scripts/build.sh`, then `./Play.command` |
-| iPhone Simulator | Boot an iPhone simulator, then run `./Play.command sim` |
-| iPhone | Open [Shards.xcodeproj](Shards.xcodeproj) in Xcode and select your device and team. Read the [signing and iOS compatibility notes](docs/development.md#iphone) first. |
+| **II · LAN** | Start here for a game on the same Wi-Fi. Host a table or choose one from the nearby list. The host can start with two or three players. Four start automatically. |
+| **I · Online** | Casual and Ranked each need four players on the same layout. Casual is free. Sign in to see your rank and the cost of a ranked game. |
+| **At the bar** | Open the check-in calendar and sign in. A tick marks your daily gift once the server confirms it. Stand up to explore again. |
 
-After updating the source, run `scripts/build.sh` again. The launcher reuses an existing build.
-
-### 2. Meet at the bar
-
-**Host** · Choose a layout at the bottom left, then press **开始匹配**. After you take your drink to the table, share the nine-digit table code with your friends.
-
-**Guests** · Press **加入好友**, enter the code and join. With two players the host can press **双人开局**. A third player starts the match automatically.
+Source builds need a [configured relay](server/README.md) for online matches. Without one, you can still practise and play on LAN. Check-in and Ranked also need the [account service and referee](server/RANKED.md).
 
 <details>
-<summary>Can't join a table?</summary>
+<summary>Can't find a friend's table?</summary>
 
-Use the same trusted local network and allow local network access. The devices need private IPv4 addresses with the same first three numbers and a path to the host on TCP port 43672. Guest Wi-Fi can isolate devices. The code works while the table is waiting. This build uses LAN protocol 7 and sends game data without encryption.
+Use the same protocol 11 build on a trusted private network. Bonjour lists open tables. If discovery is blocked, enter the nine-digit code shown to the host. Tap a wrong digit to replace it. For a code to work, both devices need private IPv4 addresses with the same first three numbers and a path to TCP port 43672. Some guest networks isolate devices.
 
 </details>
 
-## Take a shot
+## Make a shot
 
-| Line up the flick | Read the table |
+| Aim from the table | Pick your contact point |
 | :---: | :---: |
-| ![Pulling back on the Stag crest to aim through the gate](docs/aim.png) | ![Overhead view showing the silver, the bridge and each crest](docs/overhead.png) |
-| **门楼 · Gatehouse** — shoot through the opening or bring the lintel down. | **双跨桥 · Twin Bridge** — watch the two lanes around the shared pier. |
+| ![Pulling back to line up an off-centre shot](docs/aim.png) | ![A close view of the precision ring and power selector](docs/precision.png) |
 
-Press your crest, pull **away** from your target, then release. A longer pull gives more power. Press off center to add spin. To aim up and right, pull down and left.
-
-Changed your mind? Drag into **取消** and lift. Once **松手取消** appears, your shot is safe to release and costs no turn.
+Pull **away from the target** and release. Pull farther for more power. Contact snaps to the rim. An off-centre flick adds spin.
 
 | Action | Mac | iPhone · landscape |
 | --- | --- | --- |
-| Look around | Drag empty space or use the arrow keys | Swipe empty space |
-| Switch views | V or Tab | **俯视** for overhead, **桌边** to return |
-| Refine a shot | Click the crest, adjust with arrow keys, press Space or Return | Keep your finger down and adjust the pull |
-| Cancel | Right-click, Esc or drag into **取消** | Drag into **取消** or back to your starting point |
-| Rules and sound | H and M | Tap the question mark or speaker |
+| Explore | WASD and mouse | Left thumb to walk, right thumb to look |
+| Sit or interact | E or the action button | Tap the gold prompt |
+| Fine control | Click your crest, drag the ring, adjust with arrows, press Space | Tap your crest, pick a rim point, aim, set power and tap **Flick** |
+| Cancel a pull | Right-click, Esc or return to the start | Slide into **Cancel** or return to the start |
+| Walk away | Choose **Back** or **Stand up** | Tap **Back** or **Stand up** |
 
-On Mac, **F** toggles full screen and **Q** quits.
+Switch between English and Simplified Chinese in the tavern. Each player can choose independently.
 
 ## Win the silver
 
-- Play **three rounds**. The opening seat rotates. Each player has up to three flicks per round.
-- At the end of a round, the closest surviving crest wins each coin. Three small coins are worth **one** each. The large one is worth **three**. An exact tie leaves that coin unclaimed.
-- A crest that falls off the table sits out the round. A fallen coin scores nothing. If just one crest remains when the table settles, it takes all remaining silver.
-- The highest total wins. Ties stand. The host can choose **再来一局** to keep the group together and switch layouts.
+Play three rounds, with up to three flicks each per round. The first player rotates. Your next shot starts where your crest stopped.
 
-## Inside the game
+- Each coin goes to the closest surviving crest. Tied or fallen coins score nothing.
+- Off the edge? You're out until the next round. The last crest standing takes all remaining silver.
+- The small coins pay one each and the large one pays three. Highest total wins.
 
-Zig runs the game and draws the tavern. Jolt handles 3D collisions, SDL handles windows and input, and Vulkan renders the scene. The host simulates each shot and awards the silver.
+## Under the hood
 
-[Build instructions and replay tools](docs/development.md) · [Third-party notices](ThirdPartyNotices.txt) · [Licensing guide](docs/licensing.md)
+Zig runs the game, Jolt handles collisions, SDL handles input and Vulkan draws the room. The fireplace and groups of patrons have their own locations in the stereo mix.
 
-Original project work is available under the [MIT license](LICENSE). Dependencies and system resources keep their own terms.
+[Development and replays](docs/development.md) · [Server](server/README.md) · [Contributing](CONTRIBUTING.md) · [License](LICENSE) · [Third-party notices](ThirdPartyNotices.txt) · [Distribution guide](docs/licensing.md)
