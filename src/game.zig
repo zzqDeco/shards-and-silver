@@ -25,7 +25,9 @@ export fn game_update(input: *const d.Input, frame: *d.Frame) void {
     d.scene.out = frame;
     if (game.language == null) game.language = if (language_chinese() != 0) .zh else .en;
     const previous = game.language;
+    const at_door = door.locked;
     const outside = door.waiting(&game, input.*);
+    if (at_door and !outside) @import("online.zig").resumeSignedIn(&game);
     const visible = if (outside) &game else warmup.update(&game, input.*);
     frame.failure = game.failure orelse visible.failure;
     if (frame.failure != null) return;

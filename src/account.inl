@@ -166,6 +166,16 @@ static void submitCredentials(NSString *name,NSString *password,NSString *code) 
         }
         removeEditors();
         playerSession=token;
+        resumeMatch=0;
+        NSDictionary *active=result[@"active"];
+        if ([active isKindOfClass:NSDictionary.class] &&
+            [active[@"match"] isKindOfClass:NSNumber.class] &&
+            [active[@"layout"] isKindOfClass:NSNumber.class] &&
+            [active[@"role"] isKindOfClass:NSNumber.class]) {
+            resumeLayout=[active[@"layout"] unsignedIntValue];
+            resumeRole=[active[@"role"] unsignedIntValue];
+            resumeMatch=[active[@"match"] unsignedLongLongValue];
+        }
         if(page!=Login)issuedCode=code;
         status=issuedCode ? SaveCode : Ready;
         page=Login;
@@ -181,6 +191,7 @@ extern "C" void account_acknowledge() {
     status=Ready;
 }
 extern "C" void account_logout() {
+    resumeMatch=0;
     if(!playerSession || status==Sending)return;
     status=Sending;
     accountPost(@"logout",@{},^(NSInteger http,NSDictionary *) {

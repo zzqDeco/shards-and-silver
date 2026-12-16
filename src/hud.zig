@@ -390,7 +390,7 @@ fn back(in: d.Input, caption: []const u8) void {
 }
 
 fn controls(g: *const r.Game, in: d.Input) void {
-    if (g.phase != .welcome and g.phase != .finish) back(in, g.words().tavern);
+    if (!g.rankedActive() and g.phase != .welcome and g.phase != .finish) back(in, g.words().tavern);
     plaque(ui.help.x, ui.help.y, 46, 45, if (ui.help.hot(in)) honey else bronze);
     text(ui.help.x, ui.help.y - 1, 26, honey, "?");
     plaque(ui.mute.x, ui.mute.y, 46, 45, if (ui.mute.hot(in)) honey else bronze);
@@ -582,11 +582,11 @@ fn results(g: *const r.Game, in: d.Input) void {
         const best = g.highScore();
         for (0..g.players) |i| {
             const y = 339 + (2 * fl(i) + 1 - fl(g.players)) * 33;
-            if (g.scores[i] == best) cut(640, y, 440, 58, 0x553329, 162);
+            if (!g.forfeited(i) and g.scores[i] == best) cut(640, y, 440, 58, 0x553329, 162);
             icon(478, y, i, 3, r.colors[i]);
             fitted(607, y, 23, 185, paper, playerLabel(g, i));
             num(754, y, 28, honey, g.scores[i]);
-            text(806, y, 19, faded, g.words().points);
+            fitted(815, y, 19, 95, faded, if (g.forfeited(i)) g.words().forfeit else g.words().points);
         }
         if (g.net.matchID != 0) {
             const rank = g.inn.profile.rank;
@@ -594,8 +594,9 @@ fn results(g: *const r.Game, in: d.Input) void {
             var buf: [128]u8 = undefined;
             var detail: [164]u8 = undefined;
             const title = rank.label(g.words(), &buf);
-            const tied = g.scores[0] == g.scores[1] and g.scores[1] == g.scores[2] and g.scores[2] == g.scores[3];
-            fitted(640, 496, 26, 446, honey, if (tied) g.words().unscored else if (rank.played <= 5) title else format(&detail, "{s}   ({d})", .{ title, delta }) catch unreachable);
+            const tied = g.net.receipt[3] == 0 and g.scores[0] == g.scores[1] and g.scores[1] == g.scores[2] and g.scores[2] == g.scores[3];
+            fitted(640, 484, 24, 446, honey, if (tied) g.words().unscored else if (rank.played <= 5) title else format(&detail, "{s}   ({d})", .{ title, delta }) catch unreachable);
+            if (g.net.receipt[5] != 0) fitted(640, 526, 22, 440, paper, format(&detail, "{s}  +{d}", .{ g.words().prize, g.net.receipt[4] }) catch unreachable);
         } else if (g.role == 1) {
             button(in, ui.rematch, g.words().rematch);
         } else {

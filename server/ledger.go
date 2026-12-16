@@ -65,21 +65,14 @@ func (v *ledger) post(id, kind string, ref uint64, change int64, now time.Time) 
 	v.Players[id] = w
 	v.Journal = append(v.Journal, posting{id, kind, ref, change, now.UTC()})
 }
-func (v *ledger) close(id uint64, refund bool, now time.Time) {
+func (v *ledger) refund(id uint64, now time.Time) {
 	slot := v.Admissions[id]
-	if slot.Status != "held" {
-		return
-	}
-	slot.Status = "spent"
-	if refund {
-		for _, who := range slot.Players {
-			if who == "" {
-				continue
-			} // absent fourth seat on a recovered legacy hold
+	for _, who := range slot.Players {
+		if who != "" {
 			v.post(who, "refund", id, slot.Price, now)
 		}
-		slot.Status = "refunded"
 	}
+	slot.Status = "refunded"
 	v.Admissions[id] = slot
 }
 
@@ -103,7 +96,7 @@ func (s *standings) cancel(id uint64) error {
 			if v == nil {
 				v = s.Ledger.clone()
 			}
-			v.close(key, true, time.Now())
+			v.refund(key, time.Now())
 		}
 	}
 	if v == nil {

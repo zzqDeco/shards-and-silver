@@ -1,6 +1,17 @@
 #import <Foundation/Foundation.h>
 
 static NSString *playerSession;
+// Non-secret, single-use hint returned by the server after authentication.
+// Rejoining still requires the session and an exact match on the server.
+static uint64_t resumeMatch;
+static uint32_t resumeLayout, resumeRole;
+extern "C" uint64_t account_resume(uint32_t *layout,uint32_t *role) {
+    *layout=resumeLayout;
+    *role=resumeRole;
+    const auto match=resumeMatch;
+    resumeMatch=0;
+    return match;
+}
 
 static NSURL *endpoint() {
     NSString *url = [NSProcessInfo.processInfo.environment objectForKey:@"SHARDS_ONLINE_URL"];
@@ -25,7 +36,7 @@ static NSURL *endpoint() {
     int seat, waiting;
     BOOL failed, leaving, ranked, paused, single, ended, login;
     uint64_t game;
-    uint32_t receipt[3];
+    uint32_t receipt[6];
 }
 - (void)open:(NSURL *)url layout:(uint8_t)layout operation:(uint8_t)op reference:(uint64_t)ref;
 - (int)status;
@@ -58,6 +69,7 @@ static NSURL *endpoint() {
     NSMutableURLRequest *request=[NSMutableURLRequest requestWithURL:url];
     if (op!='S' && playerSession)
         [request setValue:[@"Bearer " stringByAppendingString:playerSession] forHTTPHeaderField:@"Authorization"];
+    if (op=='R'||op=='U') [request setValue:@"2" forHTTPHeaderField:@"X-Shards-Results"];
     socket = [session webSocketTaskWithRequest:request];
     socket.maximumMessageSize = 1684;
     [socket resume];
@@ -81,8 +93,8 @@ static NSURL *endpoint() {
 
 - (BOOL)accept:(NSData *)data {
     const auto *b = (const uint8_t *)data.bytes;
+    if ((single || ranked) && data.length == 1 && b[0]=='I') {login=YES;return NO;}
     if (single) {
-        if (data.length == 1 && b[0] == 'I') {login=YES;return NO;}
         if (data.length != 98 || b[0] != 'A') return NO;
         [inbox[0] addObject:data];
         return YES;
@@ -103,8 +115,14 @@ static NSURL *endpoint() {
         } else return NO;
         return YES;
     }
-    if (ranked && data.length == 13 && b[0] == 'T') {
-        memcpy(receipt,b+1,sizeof(receipt));
+    if (ranked && (data.length == 13 || data.length == 18) && b[0] == 'T') {
+        memcpy(receipt,b+1,12);
+        if (data.length == 18) {
+            receipt[3]=b[13];
+            memcpy(&receipt[4],b+14,4);
+            receipt[5]=1;
+        }
+        paused=NO;
         return YES;
     }
     if (ranked && data.length == 2 && b[0] == 'P') {
@@ -160,7 +178,7 @@ static NSURL *endpoint() {
 }
 
 - (int)status {
-    @synchronized(self) { return failed ? -1 : (seat ? seat+3 : waiting); }
+    @synchronized(self) { return login ? -3 : failed ? -1 : (seat ? seat+3 : waiting); }
 }
 
 - (int)read:(int)slot into:(void *)dst length:(unsigned)n {

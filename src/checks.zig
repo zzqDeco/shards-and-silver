@@ -1339,12 +1339,60 @@ fn testRanked() !void {
     _ = printf("PASS check-in waits for confirmation, blocks repeat claim, one visible Stand up action\n");
 }
 
+fn testService() !void {
+    for (0..4) |id| {
+        for ([_]bool{ false, true }) |practice| {
+            var g = r.Game{ .role = @intCast(id + 1), .training = practice, .practiceSeat = id, .net = .{ .mode = .guest }, .phase = .arrive };
+            g.layout();
+            g.enter(.setting);
+            for ([_]f32{ 0, 0.70, r.setSeconds }) |t| {
+                g.time = t;
+                camera.update(&g, d.scene.out, idle.dt);
+                const mark = staging.service(&g, t);
+                const showing = t > 0 and t < r.setSeconds;
+                if (d.visible(mark.tray.p) != showing or d.visible(mark.root.at(d.v(0, 4.8, 0))) != showing) return error.AisleVisibility;
+            }
+            for (0..4) |j| {
+                const i = r.coinIndex(j);
+                const at = staging.land(&g, i) - staging.flight;
+                const lift = staging.trayCoin(staging.service(&g, at).tray, j);
+                const air = staging.pose(&g, i, at + 0.00001) orelse return error.NoCoinLift;
+                const gap = lift.p - air.p;
+                if (d.dot(gap, gap) > 1e-6 or d.dot(d.norm(lift.y), d.norm(air.y)) < 0.999) return error.CoinPop;
+            }
+        }
+    }
+    _ = printf("PASS server enters and exits outside view, four tray pickups, practice and match, all seats\n");
+}
+
+fn testRestoredMatch() !void {
+    for (1..5) |role| {
+        var g = r.Game{};
+        @import("online.zig").restoreSeat(&g, 12, 1, @intCast(role));
+        if (!g.rankedActive() or g.role != role or g.table != 1 or !g.net.paused or !g.net.locked or !inn.clear(g.inn.pos)) return error.RestoredTable;
+        var esc = idle;
+        esc.keys = 1;
+        step(&g, esc);
+        step(&g, click(ui.back));
+        if (g.phase != .aim or g.net.matchID != 12) return error.LeftRanked;
+        g.scores = .{ 6, 1, 1, 4 };
+        g.net.receipt[3] = 1;
+        g.enter(.finish);
+        if (g.rankedActive() or g.winner() != 3 or g.highScore() != 4) return error.ForfeitedWinner;
+        step(&g, click(ui.leave));
+        if (g.phase != .returning) return error.StuckInResults;
+    }
+    _ = printf("PASS rejoin all ranked seats, no active leave, forfeiting leader excluded, leave after results\n");
+}
+
 pub fn run() !void {
     // The retired counter scene occupied 8. These IDs are also consumed by the relay.
     if (@backingInt(r.State.aim) != 4 or @backingInt(r.State.finish) != 7 or @backingInt(r.State.wait) != 9 or @backingInt(r.State.setting) != 12) return error.WirePhase;
     var f: d.Frame = undefined;
     d.scene.out = &f;
     try testRanked();
+    try testRestoredMatch();
+    try testService();
     try testFloor();
     try testTwoThumbs();
     try testFreeSeats();
