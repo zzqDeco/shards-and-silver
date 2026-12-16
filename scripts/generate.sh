@@ -11,8 +11,16 @@ root=Path(sys.argv[1])
 glsl,limits=(root/'generated.txt').read_text().split('// limits.h\n')
 limits,geometry=limits.split('// geometry.h\n')
 geometry,abi=geometry.split('// abi.h\n')
-for name,code in [('layout.glsl',glsl),('scene_limits.h',limits),('abi.h',abi),('geometry.h',geometry)]:
+abi,constants=abi.split('// game_constants.h\n')
+constants,wire=constants.split('// wire.go\n')
+for name,code in [('layout.glsl',glsl),('scene_limits.h',limits),('abi.h',abi),
+                  ('geometry.h',geometry),('game_constants.h',constants),('wire.go',wire)]:
     path=root/name
     if not path.exists() or path.read_text()!=code:
         path.write_text(code)
+# Go-only builds use the checked-in file without installing Zig.
+# The downloadable client source archive omits the server entirely.
+server=Path('server/wire.go')
+if server.parent.is_dir() and (not server.exists() or server.read_text()!=wire):
+    sys.exit(f"Outdated server/wire.go. Review the protocol change and copy {root/'wire.go'} to {server}.")
 PY

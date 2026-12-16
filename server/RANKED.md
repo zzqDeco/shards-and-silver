@@ -55,7 +55,7 @@ Use a cached Go 1.24+ toolchain and game dependencies. These checks spawn tempor
 
 ```sh
 server/referee.sh macosx
-clang++ -std=c++17 -fobjc-arc -framework Foundation -framework AppKit tests/player.mm -o build/player-probe
+clang++ -std=c++17 -fobjc-arc -Ibuild/macosx -framework Foundation -framework AppKit tests/player.mm -o build/player-probe
 cd server
 export SHARDS_REFEREE="$PWD/../build/macosx/shards-referee"
 export SHARDS_PLAYER_PROBE="$PWD/../build/player-probe"
@@ -73,7 +73,9 @@ The service writes snapshot version 3 with prize journals. It also reads histori
 
 One process holds an exclusive directory lock. A snapshot contains player password verifiers, recovery code hashes, balances, a journal, seat charges, placement progress, MMR and results. The service writes a private file, syncs it, atomically publishes it and syncs the parent directory before acknowledging. A storage failure closes admissions and changes the health check to 503. A missing or damaged player file blocks startup. The checksum detects accidental corruption and does not encrypt data. Use private storage and protect every backup like the live database.
 
-The commands below describe the candidate only. Use absolute paths in approved directories. Run initialization once for a new directory. The old external authority option remains separate and cannot use a player store.
+The commands below describe the candidate only. Use absolute paths in approved directories. Run initialization once for a new directory.
+
+The legacy `-accounts-socket` option requires a separate ratings directory. Only zero-fee offers can enter a ranked game in this mode. The external authority must validate the four confirmed offers together and reject any price change. The interface provides no refund or prize transaction. Existing external sessions can reconnect over the ranked WebSocket with their match ID. The authority handles sign-in and session restoration. The local account and device endpoints require `-players`.
 
 ```sh
 /shards-relay -season-dir /data -state init
@@ -82,7 +84,9 @@ The commands below describe the candidate only. Use absolute paths in approved d
 /shards-relay -season-dir /empty -state restore -snapshot /backup/unique.snapshot
 ```
 
-Backup reads one committed inode and verifies the copy. Creation and restore refuse to overwrite an existing file. Validate restores in a separate private directory. A restored older snapshot loses later transactions and can re-enable old password verifiers. Reconcile every intervening posting and account reset before using restored data. Never overwrite live state during a routing rollback. The single-writer JSON snapshot rewrites the full journal per commit. Limit the pilot to one ranked table and monitor size and write latency before expanding.
+Backup reads one committed inode and verifies the copy. Creation and restore refuse to overwrite an existing file. Validate restores in a separate private directory. A restored older snapshot loses later transactions and can re-enable old password verifiers. Reconcile every intervening posting and account reset before using restored data. Never overwrite live state during a routing rollback.
+
+In memory, device updates share the immutable journal history. Each commit still rewrites the full journal in the JSON snapshot. Monitor size and write latency before expanding beyond one ranked table. Preserve the complete journal for balance verification and recovery.
 
 ## Candidate routing and rollback · pending approval
 

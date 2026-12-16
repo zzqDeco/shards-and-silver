@@ -92,7 +92,7 @@ func isolated(t *testing.T, worker string) *arena {
 		a.names[h.Listener.Addr().String()] = strconv.Itoa(i)
 		s.urls[i] = strings.Replace(h.URL, "http:", "ws:", 1) + playPath
 	}
-	t.Cleanup(cancel)
+	t.Cleanup(func() { cancel(); s.l.wait() })
 	return s
 }
 func (s *arena) open(i int, op byte, layout byte, order uint64) *websocket.Conn {
@@ -287,7 +287,7 @@ func TestRankedNativeMatch(t *testing.T) {
 				until := time.Now().Add(time.Second)
 				for {
 					s.l.mu.Lock()
-					missing := s.l.active.peers[1] == nil
+					missing := s.l.active == nil && s.l.results[id] != nil && s.l.results[id].peers[1] == nil
 					s.l.mu.Unlock()
 					if missing {
 						break
@@ -576,7 +576,7 @@ func TestRollingReconnect(t *testing.T) {
 	if s.until(c[0], 'P')[1] != 1 {
 		t.Fatal("not paused")
 	}
-	if s.read(s.open(1, 'U', 1, id))[0] != 'X' || s.read(s.open(0, 'U', 0, id))[0] != 'X' {
+	if s.read(s.open(1, 'U', 1, id))[0] != 'X' || s.read(s.open(0, 'U', 0, id))[0] != 'U' {
 		t.Fatal("wrong layout or occupied seat")
 	}
 	snapshot := func() []byte {

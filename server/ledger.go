@@ -54,7 +54,10 @@ func newLedger() *ledger {
 	return &ledger{Players: make(map[string]wallet), Admissions: make(map[uint64]admission)}
 }
 func (v *ledger) clone() *ledger {
-	return &ledger{maps.Clone(v.Players), maps.Clone(v.Admissions), slices.Clone(v.Journal)}
+	// Posted entries are immutable. Cap the shared prefix so the first
+	// append allocates privately. Device-only updates never copy history.
+	history := v.Journal[:len(v.Journal):len(v.Journal)]
+	return &ledger{maps.Clone(v.Players), maps.Clone(v.Admissions), history}
 }
 func (v *ledger) post(id, kind string, ref uint64, change int64, now time.Time) {
 	w := v.Players[id]

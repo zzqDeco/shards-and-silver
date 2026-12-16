@@ -62,8 +62,8 @@ Review the [Caddy WebSocket reload behavior](https://caddyserver.com/docs/caddyf
 
 ## Casual bounds and failure behavior
 
-- One active table per process, up to three waiting players per layout and twelve WebSocket handlers including handshakes. A full table declines new admissions.
-- Each connection gets a five-second hello deadline and a 30-minute total session budget including queue time. A dropout ends the match. There is no reconnect, account, persistence or rating service.
+- One active table per process, up to three waiting players per layout and twelve public WebSocket handlers including handshakes. A full table declines new admissions. Ranked service connections have separate limits.
+- Each connection gets a five-second hello deadline, four seconds per data write and a 30-minute total session budget including queue time. A dropout ends the match. There is no casual reconnect, account, persistence or rating service.
 - Each seat sends a four-byte hello containing `SS`, the numeric protocol version 11 and layout 0 or 1. Waiting messages carry a count. A seating message assigns role 1, 2, 3 or 4. Gameplay uses protocol 11 little-endian moves (44 bytes) and snapshots (1,684 bytes). The casual host sends each guest up to 18 periodic snapshots per second, plus immediate events. Protocol 10 clients require a matching older server.
-- Sustained game payload is limited to 120 KiB/s per direction across the table, with a half-second burst allowance. This excludes TLS, WebSocket, HTTP and network overhead. Slow peers, invalid packets and excess traffic end the table. The relay reports aggregate payload and duration when it closes.
+- Sustained game payload is limited to 120 KiB/s per direction across the table, with a half-second burst allowance. This excludes TLS, WebSocket, HTTP and network overhead. The relay skips updates when a receiver’s queue fills. Other seats keep receiving updates. A write timeout, an invalid packet or excess traffic still ends the table. The relay reports aggregate payload and duration when it closes.
 - There is no user authentication. Public visitors can occupy the single table. Keep this a small playtest. Reassess admission control and server-authoritative scoring before opening ranked play.

@@ -28,7 +28,7 @@ type accounts interface {
 var le = binary.LittleEndian
 
 func (p profile) packet(rank publicRank) ([]byte, error) {
-	b := make([]byte, 98)
+	b := make([]byte, accountBytes)
 	b[0] = 'A'
 	if p.claimed {
 		b[1] |= 1
@@ -53,7 +53,11 @@ func (l *league) handle(ctx context.Context, req *http.Request, p *player, b []b
 	if l == nil {
 		return []byte{'U'}, false
 	}
-	p.account = l.accounts.identify(req)
+	// Local sessions can be revoked while the socket is sending its hello.
+	// A remote identity has already been verified for the ranked handshake.
+	if local, ok := l.accounts.(*house); ok && p.account != "" {
+		p.account = local.identify(req)
+	}
 	if p.account == "" {
 		if _, ok := l.accounts.(*house); ok {
 			return []byte{'I'}, false
@@ -62,7 +66,11 @@ func (l *league) handle(ctx context.Context, req *http.Request, p *player, b []b
 	}
 	layout := b[3]
 	if b[1] == 'U' {
-		return nil, l.resume(p, layout, le.Uint64(b[4:]))
+		joined, retry := l.resume(p, layout, le.Uint64(b[4:]))
+		if retry {
+			return []byte{'U'}, false
+		}
+		return nil, joined
 	}
 	var v profile
 	var err error

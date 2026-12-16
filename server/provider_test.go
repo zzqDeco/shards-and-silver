@@ -48,7 +48,16 @@ func TestPrivateAuthority(t *testing.T) {
 			v.Balance = "4.25"
 			v.Period = 7
 			v.Claimed = r.URL.Path == "/claim" && q.Period == v.Period
+			if offer := map[string]uint64{"a": 23, "b": 43, "c": 159, "d": 173, "paid": 173}[q.Account]; offer != 0 {
+				v.Account, v.Offer, v.Eligible, v.Fee = q.Account, offer, true, "0.00"
+				if q.Account == "paid" {
+					v.Fee = "0.01"
+				}
+			}
 		case "/authorize":
+			if len(q.Players) == seats && q.Players[3] == "paid" {
+				t.Error("attempted paid entry without a refund or award contract")
+			}
 			v.Authorized = q.Match == 11 && q.Layout == 1 && len(q.Players) == seats && len(q.Offers) == seats
 		default:
 			w.WriteHeader(404)
@@ -93,6 +102,10 @@ func TestPrivateAuthority(t *testing.T) {
 	offers := [seats]uint64{23, 43, 159, 173}
 	if a.authorize(ctx, 11, 1, ids, offers) != nil || a.authorize(ctx, 10, 1, ids, offers) == nil {
 		t.Fatal("invalid admission decision")
+	}
+	ids[3] = "paid"
+	if v, err := a.view(ctx, ids[3], 1); err != nil || v.eligible || a.authorize(ctx, 11, 1, ids, offers) == nil {
+		t.Fatal("unsafe paid admission with the ratings-only provider")
 	}
 	s.Close()
 	if a.identify(httptest.NewRequest("GET", playPath, nil)) != "" {

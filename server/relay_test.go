@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -15,6 +16,59 @@ type browser struct {
 	*testing.T
 	ctx context.Context
 	s   *httptest.Server
+}
+
+func TestRankedHandshakeIsolation(t *testing.T) {
+	a := testHouse(t, demoRules)
+	owner, seated := fixtureUser(t, a, "seated")
+	_, member := fixtureUser(t, a, "waiting")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	l := newLeague(ctx, a, a.book, "")
+	now := time.Now()
+	l.active = &contest{id: 12, ids: [seats]string{owner, "b", "c", "d"}, pausedAt: now}
+	l.active.missingSince[0] = now
+	mux := tableRoutes(ctx, &floor{}, l)
+	h := httptest.NewServer(mux)
+	defer func() {
+		cancel()
+		h.Close()
+		mux.sockets.Wait()
+	}()
+	url := strings.Replace(h.URL, "http:", "ws:", 1)
+	// Leave each upgraded socket waiting for its hello, then verify that
+	// the next socket from the same class really is refused.
+	fill := func(token string) {
+		t.Helper()
+		opt := websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + token}}}
+		for range 12 {
+			conn, _, err := websocket.Dial(ctx, url+rankedPath, &opt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { conn.CloseNow() })
+		}
+		conn, resp, err := websocket.Dial(ctx, url+rankedPath, &opt)
+		if err == nil {
+			conn.CloseNow()
+			t.Fatal("unbounded handshake slots")
+		}
+		if resp == nil || resp.StatusCode != http.StatusServiceUnavailable {
+			t.Fatal("unexpected handshake rejection", err)
+		}
+	}
+	fill(strings.Repeat("x", 43))
+	s := &arena{T: t, ctx: ctx}
+	s.urls[0], s.sessions[0] = url+playPath, member.Session
+	profile := s.open(0, 'P', 0, 0)
+	if got := s.read(profile); got[0] != 'A' {
+		t.Fatal("visitor sockets denied a signed-in player")
+	}
+	profile.CloseNow()
+	fill(member.Session)
+	s.sessions[0] = seated.Session
+	if got := s.read(s.open(0, 'U', 0, 12)); got[0] != 'S' || got[1] != 1 {
+		t.Fatal("reserved reconnect socket unavailable")
+	}
 }
 
 func local(t *testing.T) browser {
@@ -148,8 +202,24 @@ func TestBoundedTraffic(t *testing.T) {
 	x[roleOffset] = 2
 	for i := 0; i < 4; i++ {
 		if !f.forward(f.table[0], x) {
-			return
+			t.Fatal("blocked guest penalized the host")
 		}
 	}
-	t.Fatal("slow reader did not end match")
+	if len(f.table[1].out) != cap(f.table[1].out) {
+		t.Fatal("slow guest not saturated")
+	}
+	other := f.table[2]
+	for len(other.out) != 0 {
+		<-other.out
+	}
+	y := bytes.Clone(x)
+	y[roleOffset] = 3
+	if !f.forward(f.table[0], y) || len(other.out) != 1 || !bytes.Equal(<-other.out, y) {
+		t.Fatal("blocked guest interrupted other guests")
+	}
+	<-f.table[1].out
+	before := f.bytes
+	if !f.forward(f.table[0], x) || f.bytes != before+snapshotBytes {
+		t.Fatal("guest never caught up")
+	}
 }

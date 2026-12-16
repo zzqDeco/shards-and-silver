@@ -139,7 +139,7 @@ func (v *ledger) consistent(state season) bool {
 			return false
 		}
 		switch h.Status {
-		case "held":
+		case "held", "refunded":
 			if finished {
 				return false
 			}
@@ -151,7 +151,6 @@ func (v *ledger) consistent(state season) bool {
 			if !finished {
 				return false
 			}
-		case "refunded":
 		default:
 			return false
 		}
@@ -199,15 +198,15 @@ func loadStandings(path string) (*standings, error) {
 
 // The private season directory has one writer. Publish the file and sync
 // its parent before acknowledging. Stop admissions on ambiguous disk errors.
-func writeState(path string, data []byte, replace bool) error {
+func writeState(path string, data []byte, replace bool, syncDir func(*os.File) error) (published bool, err error) {
 	dir, err := os.Open(filepath.Dir(path))
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer dir.Close()
 	f, err := os.CreateTemp(dir.Name(), ".pending-*")
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer os.Remove(f.Name())
 	if _, err = f.Write(data); err == nil {
@@ -215,10 +214,10 @@ func writeState(path string, data []byte, replace bool) error {
 	}
 	closeErr := f.Close()
 	if err != nil {
-		return err
+		return false, err
 	}
 	if closeErr != nil {
-		return closeErr
+		return false, closeErr
 	}
 	if replace {
 		err = os.Rename(f.Name(), path)
@@ -226,25 +225,31 @@ func writeState(path string, data []byte, replace bool) error {
 		err = os.Link(f.Name(), path)
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
-	return dir.Sync()
+	return true, syncDir(dir)
 }
 
 func (s *standings) commit(next season) error {
+	return s.commitWithSync(next, (*os.File).Sync)
+}
+
+func (s *standings) commitWithSync(next season, syncDir func(*os.File) error) error {
 	if s.failed != nil {
 		return s.failed
 	}
 	b, err := encodeSeason(next)
 	if err == nil {
-		err = writeState(s.path, b, true)
+		var published bool
+		published, err = writeState(s.path, b, true, syncDir)
+		if published {
+			// Rename has already changed the visible inode. A directory
+			// sync failure makes durability uncertain, not visibility.
+			s.season = next
+		}
 	}
-	if err != nil {
-		s.failed = err
-		return err
-	}
-	s.season = next
-	return nil
+	s.failed = err
+	return err
 }
 
 // Snapshot and restore never replace an existing destination. An online
@@ -261,7 +266,7 @@ func copyState(src, dst string) error {
 	if state.Ledger == nil {
 		return errDamaged
 	}
-	if err = writeState(dst, b, false); err != nil {
+	if _, err = writeState(dst, b, false, (*os.File).Sync); err != nil {
 		return err
 	}
 	copy, err := os.ReadFile(dst)
@@ -282,7 +287,8 @@ func stateTask(dir, op, file string) error {
 		if err != nil {
 			return err
 		}
-		return writeState(target, b, false)
+		_, err = writeState(target, b, false, (*os.File).Sync)
+		return err
 	case "backup", "restore":
 		if !filepath.IsAbs(file) {
 			return errors.New("absolute snapshot path required")

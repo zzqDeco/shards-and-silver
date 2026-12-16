@@ -6,10 +6,12 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptrace"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -116,8 +118,8 @@ func TestProcessLedger(t *testing.T) {
 	s.until(c[0], seats)
 	c[1].CloseNow()
 	s.until(c[0], 'P')
-	if probe(2, 'U', id)[0] != 'X' {
-		t.Fatal("impersonation")
+	if probe(2, 'U', id)[0] != 'U' {
+		t.Fatal("occupied seat was not retryable")
 	}
 	c[1] = s.open(1, 'U', 0, id)
 	if s.until(c[1], 'S')[1] != 2 || amount(probe(1, 'P', 0)) != "35" {
@@ -145,6 +147,56 @@ func TestProcessLedger(t *testing.T) {
 				t.Fatal("refund or claim replay")
 			}
 		}
-		crash()
+		if i == 0 {
+			crash()
+		}
+	}
+
+	// SIGTERM while the server is reading an account request must still
+	// deliver the one-time registration code and refund the held entry.
+	c, id = s.seat(0)
+	payload, _ := json.Marshal(loginRequest{Name: "lastplayer", Password: "isolated registration test"})
+	req, err := http.NewRequestWithContext(ctx, "POST", "http://"+url+accountPath+"register", bytes.NewReader(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Expect", "100-continue")
+	signalled := make(chan error, 1)
+	trace := &httptrace.ClientTrace{Got100Continue: func() {
+		signalled <- child.Process.Signal(syscall.SIGTERM)
+	}}
+	resp, err := http.DefaultClient.Do(req.WithContext(httptrace.WithClientTrace(ctx, trace)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var reply loginResponse
+	if resp.StatusCode != 200 || json.NewDecoder(resp.Body).Decode(&reply) != nil || reply.Recovery == "" {
+		t.Fatal("registration interrupted during shutdown")
+	}
+	select {
+	case err := <-signalled:
+		if err != nil {
+			t.Fatal(err)
+		}
+	default:
+		t.Fatal("server did not acknowledge the pending request")
+	}
+	if err := child.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	child = nil
+	for _, conn := range c {
+		conn.CloseNow()
+	}
+	saved, err := loadStandings(filepath.Join(dir, "standings.json"))
+	if err != nil || saved.Ledger == nil || saved.Ledger.Admissions[id].Status != "refunded" {
+		t.Fatal("shutdown did not persist the refund", err)
+	}
+	for _, who := range saved.Ledger.Admissions[id].Players {
+		if saved.Ledger.Players[who].Balance != 40 {
+			t.Fatal("incorrect refund on shutdown")
+		}
 	}
 }

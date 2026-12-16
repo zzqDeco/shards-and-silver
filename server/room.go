@@ -8,15 +8,11 @@ import (
 	"time"
 )
 
-// Protocol 11 relays the same little-endian packets used at the LAN table.
+// The relay forwards the same little-endian packets used at the LAN table.
 // Only the first seat simulates physics. The broker owns membership and routes.
 const (
-	protocolVersion = 11
-	seats           = 4
-	moveBytes       = 44
-	snapshotBytes   = 1684
-	roleOffset      = 20        // Snapshot.gesture.role
-	frameBudget     = 120 << 10 // payload bytes per second in each direction per table
+	seats       = 4
+	frameBudget = 120 << 10 // payload bytes per second in each direction per table
 )
 
 type player struct {
@@ -131,6 +127,9 @@ func (f *floor) forward(p *player, b []byte) bool {
 		f.bytes += int64(len(b))
 		return true
 	default:
-		return false // Slow consumers end the match, never grow a backlog.
+		// Full snapshots supersede one another and guests retry moves
+		// until the serial advances. A slow receiver is not a sender
+		// violation. The socket writer still enforces its own deadline.
+		return true
 	}
 }
