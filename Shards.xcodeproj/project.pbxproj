@@ -25,6 +25,7 @@
 /* Begin PBXFileReference section */
 		0B5C3F1EB3950967C8F12C94 /* language.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = language.mm; sourceTree = "<group>"; };
 		1C35EE5676BBD44EEEB8D6A4 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
+		227467EB68CE11DD4F8B432E /* fingers.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = fingers.h; sourceTree = "<group>"; };
 		3023B6BAD755AB696C54CE10 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 		3BE69E09A914F677C880758D /* LICENSE */ = {isa = PBXFileReference; path = LICENSE; sourceTree = "<group>"; };
 		50C0196DE8CFE4E7E69B53CE /* lan.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = lan.cpp; sourceTree = "<group>"; };
@@ -36,12 +37,13 @@
 		7C441A4D675CFA05131B6D46 /* main.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = main.cpp; sourceTree = "<group>"; };
 		80649BAAA199718F42ED0405 /* bridge.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = bridge.h; sourceTree = "<group>"; };
 		82C111E5A883D1E0C85822E7 /* font.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = font.cpp; sourceTree = "<group>"; };
+		93FFD4900DB8BB7095DE56E9 /* font.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = font.h; sourceTree = "<group>"; };
 		97FADA334F278E15798A822C /* vk.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = vk.h; sourceTree = "<group>"; };
 		B62E5900696B5019BFBB7E00 /* audio.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = audio.mm; sourceTree = "<group>"; };
 		C51EE54A54AE02F57F5E3B54 /* relay.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = relay.mm; sourceTree = "<group>"; };
 		D33DB17C7ACF520172F9AB88 /* physics.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = physics.cpp; sourceTree = "<group>"; };
-		E26EB166E75339BD8495A677 /* ThirdPartyNotices.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = ThirdPartyNotices.txt; sourceTree = "<group>"; };
 		E04C730DF2B7C34EB327EE5D /* GameScene.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = GameScene.mm; sourceTree = "<group>"; };
+		E26EB166E75339BD8495A677 /* ThirdPartyNotices.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = ThirdPartyNotices.txt; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -59,7 +61,9 @@
 				682485E74CBFE2FDDE355D44 /* ambience.h */,
 				B62E5900696B5019BFBB7E00 /* audio.mm */,
 				80649BAAA199718F42ED0405 /* bridge.h */,
+				227467EB68CE11DD4F8B432E /* fingers.h */,
 				82C111E5A883D1E0C85822E7 /* font.cpp */,
+				93FFD4900DB8BB7095DE56E9 /* font.h */,
 				50C0196DE8CFE4E7E69B53CE /* lan.cpp */,
 				0B5C3F1EB3950967C8F12C94 /* language.mm */,
 				7C441A4D675CFA05131B6D46 /* main.cpp */,
@@ -155,9 +159,9 @@
 			buildActionMask = 2147483647;
 			files = (
 				B44D8869D701362325B60928 /* Assets.xcassets in Resources */,
+				97D0C0C7E9E5D2179FB19D40 /* InfoPlist.strings in Resources */,
 				6A37E36FEA137B273F4E64D1 /* LICENSE in Resources */,
 				4D2E1F61E6786C244D27BB91 /* ThirdPartyNotices.txt in Resources */,
-				97D0C0C7E9E5D2179FB19D40 /* InfoPlist.strings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

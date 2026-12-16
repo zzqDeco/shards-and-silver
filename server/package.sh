@@ -10,6 +10,7 @@ go mod verify
 go build -trimpath -buildvcs=false -o "$out/shards-relay" .
 cp Dockerfile ../build/referee-linux/shards-referee "$out/"
 mkdir "$out/notices"
+cp ../LICENSE "$out/notices/Shards-and-Silver.txt"
 cp ../.deps/JoltPhysics-5.7.0/LICENSE "$out/notices/JoltPhysics.txt"
 ziglib=$(../scripts/zig.sh env | sed -n 's/.*\.lib_dir = "\(.*\)",/\1/p')
 cp "$ziglib/libc/musl/COPYRIGHT" "$out/notices/musl.txt"
