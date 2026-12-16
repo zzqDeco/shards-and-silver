@@ -117,7 +117,12 @@ func TestGrantExpiryAndFailure(t *testing.T) {
 	}
 	fresh := rememberUser(t, b, "login", user, 200)
 	b.book.path = filepath.Join(dir, "missing", "standings.json")
+	id := subject(b, fresh.Session)
 	accountRequest(t, handler(b), "logout", fresh.Device, nil, 503)
+	if id == "" || subject(b, fresh.Session) != id {
+		t.Fatal("failed revocation terminated a live session")
+	}
+	accountRequest(t, handler(b), "login", "", user, 503)
 	accountRequest(t, handler(b), "login", fresh.Device, nil, 503)
 }
 func TestConcurrentResumeLogout(t *testing.T) {
@@ -191,4 +196,107 @@ func TestDeviceLimitAndBackup(t *testing.T) {
 	}
 	accountRequest(t, handler(b), "logout", restored.Session, nil, 204)
 	accountRequest(t, handler(reopen(t, dir, demoRules)), "login", issued.Device, nil, 401)
+}
+
+func TestDeviceExpiryOrder(t *testing.T) {
+	now := time.Now()
+	w := wallet{}
+	for i := byte(1); i <= maxDevices; i++ {
+		w.remember([32]byte{i}, now.Add(time.Duration(i)*time.Hour))
+	}
+	w.Devices[0], w.Devices[3] = w.Devices[3], w.Devices[0]
+	if got := w.remember([32]byte{9}, now); got != [32]byte{1} {
+		t.Fatal("wrong device evicted after clock change")
+	}
+	w.Devices[3].Until = now.Unix()
+	if got := w.remember([32]byte{10}, now); got != [32]byte{} || len(w.Devices) != maxDevices {
+		t.Fatal("expired entry did not free capacity")
+	}
+}
+
+func TestDeviceSnapshotChecks(t *testing.T) {
+	a := testHouse(t, demoRules)
+	u := rememberUser(t, a, "register", loginRequest{Name: "validation", Password: "isolated password fixture"}, 200)
+	id := subject(a, u.Session)
+	state := a.book.season
+	v := state.Ledger.clone()
+	w := v.Players[id]
+	d := w.Devices[0]
+	if !v.consistent(state) {
+		t.Fatal("valid grant rejected")
+	}
+	many := make([]deviceGrant, maxDevices+1)
+	for i := range many {
+		many[i] = deviceGrant{[32]byte{byte(i + 1)}, d.Until}
+	}
+	for _, devices := range [][]deviceGrant{many, {d, d}, {{Digest: d.Digest}}, {{Until: d.Until}}} {
+		w.Devices = devices
+		v.Players[id] = w
+		if v.consistent(state) {
+			t.Fatal("invalid grant accepted")
+		}
+	}
+}
+
+func TestDeviceRenewWindow(t *testing.T) {
+	a := testHouse(t, demoRules)
+	now := time.Now().Truncate(time.Second)
+	a.now = func() time.Time { return now }
+	u := rememberUser(t, a, "register", loginRequest{Name: "window", Password: "isolated temporal test"}, 200)
+	id := subject(a, u.Session)
+	before := a.book.Ledger
+	now = now.Add(24*time.Hour - time.Second)
+	accountRequest(t, handler(a), "login", u.Device, nil, 200)
+	if a.book.Ledger != before {
+		t.Fatal("early renewal wrote snapshot")
+	}
+	now = now.Add(time.Second)
+	accountRequest(t, handler(a), "login", u.Device, nil, 200)
+	if a.book.Ledger.Players[id].Devices[0].Until != now.Add(deviceLife).Unix() {
+		t.Fatal("missing renewal")
+	}
+}
+
+func TestDeviceRequestLimits(t *testing.T) {
+	a := testHouse(t, demoRules)
+	h := handler(a)
+	u := rememberUser(t, a, "register", loginRequest{Name: "limits", Password: "isolated request check"}, 200)
+	accountRequest(t, h, "login", u.Device, map[string]string{"name": "extraneous"}, 400)
+	accountRequest(t, h, "logout", u.Device, make([]byte, 4096), 400)
+	b := reopen(t, filepath.Dir(a.book.path), demoRules)
+	accountRequest(t, handler(b), "logout", u.Session, nil, 401)
+	accountRequest(t, handler(b), "login", u.Device, nil, 200)
+	for range 8 {
+		accountRequest(t, h, "login", u.Device, nil, 200)
+	}
+	accountRequest(t, h, "login", u.Device, nil, 429)
+	accountRequest(t, h, "logout", u.Device, nil, 204)
+}
+
+func TestIndependentResumeReplies(t *testing.T) {
+	a := testHouse(t, demoRules)
+	u := rememberUser(t, a, "register", loginRequest{Name: "overlap", Password: "isolated temporal test"}, 200)
+	id := subject(a, u.Session)
+	h := handler(a)
+	r := accountRequest(t, h, "login", u.Device, nil, 200)
+	other := accountRequest(t, h, "login", u.Device, nil, 200)
+	if subject(a, r.Session) != id || subject(a, other.Session) != id {
+		t.Fatal("overlapping renewal invalidated the first response")
+	}
+	accountRequest(t, h, "logout", u.Device, nil, 204)
+	if subject(a, r.Session) != "" || subject(a, other.Session) != "" {
+		t.Fatal("revocation missed a concurrent renewal")
+	}
+}
+
+func TestIndependentPeerLimits(t *testing.T) {
+	a := testHouse(t, demoRules)
+	for i := range 120 {
+		if !a.allowed("192.0.2.1:8000", string(rune(i))) {
+			t.Fatal("unexpected contention between accounts")
+		}
+	}
+	if a.allowed("192.0.2.1:8001", "another") || !a.allowed("192.0.2.2:8000", "another") {
+		t.Fatal("incorrect peer grouping")
+	}
 }

@@ -28,8 +28,14 @@ func (w *wallet) remember(key [32]byte, now time.Time) (evicted [32]byte) {
 		}
 	}
 	if len(devices) == maxDevices {
-		evicted = devices[0].Digest
-		devices = devices[1:]
+		oldest := 0
+		for i, g := range devices {
+			if g.Until < devices[oldest].Until {
+				oldest = i
+			}
+		}
+		evicted = devices[oldest].Digest
+		devices = slices.Delete(devices, oldest, oldest+1)
 	}
 	w.Devices = append(devices, deviceGrant{key, now.Add(deviceLife).Unix()})
 	return evicted
@@ -57,7 +63,7 @@ func (a *house) endSessions(id string, device [32]byte) {
 }
 
 func (a *house) findDevice(key [32]byte) (wallet, int) {
-	for _, w := range a.book.Ledger.Players {
+	if w, ok := a.book.Ledger.Players[a.devices[key]]; ok {
 		for i, g := range w.Devices {
 			if g.Digest == key {
 				return w, i
@@ -82,16 +88,25 @@ func (a *house) resumeDevice(key [32]byte) (loginResponse, error) {
 	}
 	// Do not rewrite the season on every foreground or repeated launch.
 	if w.Devices[i].Until <= now.Add(deviceLife-24*time.Hour).Unix() {
+		old := w
 		w.remember(key, now)
 		next := s.Ledger.clone()
 		next.Players[w.ID] = w
 		if err := s.commitLedger(next); err != nil {
 			return reply, err
 		}
+		a.index(old, w)
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.endSessions(w.ID, key)
+	// Keep recent replies usable if foreground and reconnect overlap.
+	// Bound the overlap to the per-device request window.
+	for k, session := range a.sessions {
+		if session.device == key && !session.expires.After(now.Add(12*time.Hour-time.Minute)) {
+			delete(a.sessions, k)
+			session.close()
+		}
+	}
 	a.issue(&reply, w.ID, key)
 	return reply, nil
 }
@@ -100,23 +115,33 @@ func (a *house) signOut(key [32]byte) error {
 	s := a.book
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.failed != nil {
+		return s.failed
+	}
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	if current, ok := a.sessions[key]; ok {
-		delete(a.sessions, key)
-		current.close()
+	if current, ok := a.sessions[key]; ok && a.now().Before(current.expires) {
 		if current.device == [32]byte{} {
+			delete(a.sessions, key)
+			current.close()
+			a.mu.Unlock()
 			return nil
 		}
 		key = current.device
 	}
+	a.mu.Unlock()
 	w, i := a.findDevice(key)
 	if i < 0 {
-		return nil
+		return errDenied
 	}
-	a.endSessions(w.ID, key)
 	w.Devices = slices.Delete(slices.Clone(w.Devices), i, i+1)
 	next := s.Ledger.clone()
 	next.Players[w.ID] = w
-	return s.commitLedger(next)
+	if err := s.commitLedger(next); err != nil {
+		return err
+	}
+	delete(a.devices, key)
+	a.mu.Lock()
+	a.endSessions(w.ID, key)
+	a.mu.Unlock()
+	return nil
 }
