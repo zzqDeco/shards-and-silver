@@ -33,7 +33,7 @@ Both targets use MoltenVK 1.4.2. An unsigned build cannot run on a physical devi
 
 The iPhone target declares its window scene in [Info.plist](../ios/Info.plist). [ShardsScene](../ios/GameScene.mm) connects SDL to UIKit. Test a cold launch on a paired device before shipping.
 
-Set `SHARDS_ONLINE_URL` in the build environment to include a [relay endpoint](../server/README.md). Never embed a player session or signing configuration in a URL. For an offline build, leave this variable unset.
+Set `SHARDS_ONLINE_URL` to an [endpoint with account routes](../server/README.md#configure-the-game) before building a playable client. Keep credentials and signing details out of URLs. An unconfigured bundle can verify startup and rendering, but stays outside the door. The replay harness links a separate test entry point for offline input fixtures.
 
 ## Checks and replays
 

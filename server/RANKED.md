@@ -1,6 +1,6 @@
 # Ranked play · pre-release
 
-This local build requires four players for a ranked match and supports private game accounts on Mac and iPhone. Visit the keeper or choose Ranked at Table I to sign in, register, or recover an account. Free practice and casual play need no account.
+Sign in, register or recover an account at the tavern door. Sign out from the pause menu. Players sign in before entering the hall, including for practice and LAN. Only Ranked requires a server-verified identity for matchmaking. A ranked game needs four players.
 
 ## Game tokens
 
