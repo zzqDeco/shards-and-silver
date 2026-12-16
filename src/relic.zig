@@ -60,8 +60,8 @@ fn fragment(t: T, size: V, color: u32, edge: u32, mat: d.Mat) void {
     triangle(b, a, ridge, edge, mat);
 }
 
-fn breach(t: T, len: f32, style: Style) void {
-    const root = t.move(-len * 0.325, 0.006, 0);
+fn breach(t: T, style: Style) void {
+    const root = t.move(-shapes.width * 0.325, 0.006, 0);
     d.shadow(root.move(0, -0.002, 0), 0.226, 0.205, 124);
     for ([_]f32{ -2.91, -1.69, -0.89, 0.42, 1.93, 2.53 }, 0..) |angle, i| {
         const scar = root.yaw(angle);
@@ -71,7 +71,7 @@ fn breach(t: T, len: f32, style: Style) void {
     // A trail of spalled enamel and magic crystals marks the rest of the
     // contact footprint. The three clusters have different broken profiles.
     for ([_][3]f32{ .{ -0.073, 0.041, 0.91 }, .{ 0.177, -0.041, -0.68 }, .{ 0.396, 0.008, 0.25 } }, 0..) |p, i| {
-        const site = t.move(p[0] * len, 0.005, p[1]).yaw(p[2]);
+        const site = t.move(p[0] * shapes.width, 0.005, p[1]).yaw(p[2]);
         d.shadow(site.move(0, -0.002, 0), 0.184, 0.133, 82);
         split(site, 0.334, 0.027);
         split(site.yaw(2.84), 0.247, 0.038);
@@ -116,26 +116,14 @@ fn jewel(t: T, w: f32, h: f32, z: f32, style: Style) void {
     triangle(e, a, tip, style.glow, .lit);
 }
 
-fn crown(t: T, short: bool, style: Style) void {
-    for ([_]T{ t, t.pitch(d.pi) }, 0..) |wing, i| {
-        if (short) {
-            // Verdigris crescent. Its tips curl inwards around two sockets.
-            relief(wing, &.{ .{ 0.711, 0.071 }, .{ 0.947, 0.056 }, .{ 1.012, 0.307 }, .{ 0.896, 0.401 }, .{ 0.795, 0.35 } }, 0.079, style);
-            relief(wing, &.{ .{ 0.812, 0.36 }, .{ 1.012, 0.262 }, .{ 1.048, 0.405 }, .{ 0.924, 0.498 }, .{ 0.72, 0.494 } }, 0.087, style);
-        } else {
-            // Three overlapping pinions with one truncated on the broken side.
-            relief(wing, &.{ .{ 0.732, 0.06 }, .{ 0.861, 0.045 }, .{ 0.858, 0.285 }, .{ 0.669, 0.378 } }, 0.059, style);
-            relief(wing, &.{ .{ 0.776, 0.132 }, .{ 0.911, 0.1 }, .{ 0.963, 0.379 }, .{ 0.812, 0.473 } }, 0.079, style);
-            const tip: Point = if (i == 0) .{ 1.122, 0.546 } else .{ 1.064, 0.423 };
-            relief(wing, &.{ .{ 0.886, 0.209 }, .{ 1.017, 0.259 }, tip, .{ 0.938, 0.45 } }, 0.092, style);
-        }
-        const setting = if (short) wing.move(0.926, 0.388, 0) else wing.move(0.994, 0.367, 0).roll(0.97);
+fn crown(t: T, style: Style) void {
+    for ([_]T{ t, t.pitch(d.pi) }) |wing| {
+        // Verdigris crescent. Its tips curl inwards around two sockets.
+        relief(wing, &.{ .{ 0.711, 0.071 }, .{ 0.947, 0.056 }, .{ 1.012, 0.307 }, .{ 0.896, 0.401 }, .{ 0.795, 0.35 } }, 0.079, style);
+        relief(wing, &.{ .{ 0.812, 0.36 }, .{ 1.012, 0.262 }, .{ 1.048, 0.405 }, .{ 0.924, 0.498 }, .{ 0.72, 0.494 } }, 0.087, style);
+        const setting = wing.move(0.926, 0.388, 0);
         for ([_]T{ setting, setting.pitch(d.pi) }) |face| {
-            if (short) {
-                jewel(face.move(0, 0, 0.087), 0.077, 0.056, 0.026, style);
-            } else {
-                jewel(face.move(0, 0, 0.092), if (i == 0) 0.081 else 0.047, 0.021, 0.013, style);
-            }
+            jewel(face.move(0, 0, 0.087), 0.077, 0.056, 0.026, style);
         }
     }
     relief(t, &.{ .{ 0.653, 0 }, .{ 0.773, -0.159 }, .{ 0.913, -0.142 }, .{ 1.008, 0 }, .{ 0.913, 0.142 }, .{ 0.773, 0.159 } }, 0.109, style);
@@ -146,13 +134,8 @@ fn crown(t: T, short: bool, style: Style) void {
             const stud = socket.roll((fl(n) + 0.5) * d.pi / 4).move(0.127, 0, -0.002);
             d.cyl(stud.pitch(d.pi / 2), 0.017, 0.022, 6, style.rim, style.metal);
         }
-        if (short) {
-            d.cyl(socket.pitch(d.pi / 2), 0.119, 0.022, 10, 0x114349, .metal);
-            jewel(socket.move(0, 0, 0.012), 0.106, 0.091, 0.053, style);
-        } else {
-            d.box(socket.roll(d.pi / 4), 0.187, 0.187, 0.021, 0xae5a2c, .brass);
-            jewel(socket.move(0, 0, 0.012), 0.113, 0.118, 0.049, style);
-        }
+        d.cyl(socket.pitch(d.pi / 2), 0.119, 0.022, 10, 0x114349, .metal);
+        jewel(socket.move(0, 0, 0.012), 0.106, 0.091, 0.053, style);
         // Worn enamel in the recess, and two nicks in the bright ridge.
         for ([_]f32{ -1, 1 }) |side| {
             const patina = face.move(0.87, side * 0.242, 0.077);
@@ -165,22 +148,15 @@ fn crown(t: T, short: bool, style: Style) void {
 
 // Each section is authored on both edges so that bites interrupt the
 // silhouette, with exposed light facets set against the darker patina.
-fn enamel(t: T, short: bool, style: Style) void {
-    const jade = [_][3]f32{
+fn enamel(t: T, style: Style) void {
+    const sections = [_][3]f32{
         .{ -0.12, -0.111, 0.097 }, .{ 0.11, -0.158, 0.121 },  .{ 0.195, -0.18, 0.206 },
         .{ 0.231, -0.076, 0.193 }, .{ 0.25, -0.124, 0.197 },  .{ 0.358, -0.16, 0.221 },
         .{ 0.381, -0.222, 0.076 }, .{ 0.421, -0.226, 0.146 }, .{ 0.49, -0.245, 0.129 },
         .{ 0.548, -0.126, 0.198 }, .{ 0.644, -0.189, 0.238 }, .{ 0.726, -0.218, 0.21 },
         .{ 0.816, -0.157, 0.144 },
     };
-    const ash = [_][3]f32{
-        .{ -0.1, -0.073, 0.045 },  .{ 0.114, -0.123, 0.169 }, .{ 0.189, -0.132, 0.077 },
-        .{ 0.237, -0.144, 0.147 }, .{ 0.38, -0.192, 0.177 },  .{ 0.456, -0.063, 0.16 },
-        .{ 0.483, -0.138, 0.184 }, .{ 0.576, -0.176, 0.087 }, .{ 0.633, -0.182, 0.205 },
-        .{ 0.707, -0.107, 0.182 }, .{ 0.819, -0.131, 0.108 },
-    };
-    const sections: []const [3]f32 = if (short) &jade else &ash;
-    const colors = if (short) [_]u32{ 0x659b9b, 0x254655, 0x273340, 0x457278, 0xb0cbd0 } else [_]u32{ 0x8d89a6, 0x44416b, 0x2e1d39, 0x73749b, 0xd7d6f6 };
+    const colors = [_]u32{ 0x659b9b, 0x254655, 0x273340, 0x457278, 0xb0cbd0 };
     for ([_]f32{ 1, -1 }) |side| {
         var last: [6]V = undefined;
         for (sections, 0..) |p, i| {
@@ -217,9 +193,9 @@ fn enamel(t: T, short: bool, style: Style) void {
     }
 }
 
-fn binding(t: T, short: bool, style: Style) void {
+fn binding(t: T, style: Style) void {
     const ring = t.roll(-d.pi / 2);
-    d.cyl(ring.move(0, 1.115, 0), 0.062, 0.41, 9, if (short) 0x321c26 else 0x1b192e, .leather);
+    d.cyl(ring.move(0, 1.115, 0), 0.062, 0.41, 9, 0x321c26, .leather);
     for ([_]f32{ 0.972, 1.259 }) |x| d.cyl(ring.move(0, x, 0), 0.083, 0.047, 10, style.rim, style.metal);
     // One helical strip with a bright edge along the worn leather.
     var a = t.at(v(0.976, 0.068, 0));
@@ -228,34 +204,27 @@ fn binding(t: T, short: bool, style: Style) void {
         const b = t.at(v(0.976 + fl(i) * 0.0061, 0.068 * @cos(angle), 0.068 * @sin(angle)));
         const w = t.x * s(0.032);
         const e = t.x * s(0.009);
-        d.quad(a, b, b + w, a + w, if (short) 0x7a3840 else 0x4c4479, .leather);
-        d.quad(a + w, b + w, b + w + e, a + w + e, if (short) 0xc08349 else 0x917797, style.metal);
+        d.quad(a, b, b + w, a + w, 0x7a3840, .leather);
+        d.quad(a + w, b + w, b + w + e, a + w + e, 0xc08349, style.metal);
         a = b;
     }
-    if (short) {
-        d.tube(ring.move(0, 1.31, 0), 0.075, 0.132, 0.091, 9, style.rim, style.metal);
-        d.tube(ring.move(0, 1.401, 0), 0.132, 0.067, 0.091, 9, style.cast, style.metal);
-        d.cyl(ring.move(0, 1.356, 0), 0.132, 0.029, 9, style.core, .lit);
-        d.tube(ring.move(0, 1.466, 0), 0.07, 0.024, 0.047, 7, style.glow, .lit);
-    } else {
-        relief(t, &.{ .{ 1.237, 0 }, .{ 1.344, -0.132 }, .{ 1.501, 0 }, .{ 1.344, 0.132 } }, 0.079, style);
-        for ([_]T{ t, t.pitch(d.pi) }) |face| jewel(face.move(1.357, 0, 0.08), 0.086, 0.071, 0.029, style);
-    }
+    d.tube(ring.move(0, 1.31, 0), 0.075, 0.132, 0.091, 9, style.rim, style.metal);
+    d.tube(ring.move(0, 1.401, 0), 0.132, 0.067, 0.091, 9, style.cast, style.metal);
+    d.cyl(ring.move(0, 1.356, 0), 0.132, 0.029, 9, style.core, .lit);
+    d.tube(ring.move(0, 1.466, 0), 0.07, 0.024, 0.047, 7, style.glow, .lit);
 }
 
-// The raised jewel is the common attachment point for the belt and glove.
-pub fn anchor(t: T, len: f32) V {
-    return shapes.ornament(shapes.base(t, len), len).at(v(shapes.socket, 0, 0));
+// The raised jewel is the attachment point on the belt.
+pub fn anchor(t: T) V {
+    return shapes.ornament(shapes.base(t)).at(v(shapes.socket, 0, 0));
 }
 
 pub fn draw(t: T, index: usize, landed: bool) void {
-    const len = @import("rules.zig").shardWidths[index];
-    const short = shapes.small(len);
     const style = styles[index];
-    const foot = shapes.base(t, len);
-    if (landed) breach(foot, len, style);
-    const axis = shapes.ornament(foot, len);
-    enamel(axis, short, style);
-    crown(axis, short, style);
-    binding(axis, short, style);
+    const foot = shapes.base(t);
+    if (landed) breach(foot, style);
+    const axis = shapes.ornament(foot);
+    enamel(axis, style);
+    crown(axis, style);
+    binding(axis, style);
 }

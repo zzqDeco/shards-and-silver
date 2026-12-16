@@ -8,6 +8,13 @@
 #endif
 
 #include "device_login.inl"
+#include <functional>
+
+// The main loop is a C++ translation unit. Drain temporary native objects
+// even on skipped frames, without changing how SDL builds the entry point.
+void platform_frame(const std::function<void()> &step) {
+    @autoreleasepool { step(); }
+}
 
 static NSString *deviceToken;
 static bool renewing;
@@ -16,7 +23,9 @@ static bool renewing;
 // redirects. Never store credentials in defaults, cookies or URL parameters.
 static void accountPost(NSString *op, NSDictionary *body, NSString *bearer,
                         void (^finish)(NSInteger,NSDictionary *)) {
-    NSURLComponents *parts=[NSURLComponents componentsWithURL:endpoint() resolvingAgainstBaseURL:NO];
+    NSURL *url=endpoint();
+    if(!url){finish(0,nil);return;}
+    NSURLComponents *parts=[NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO];
     parts.scheme=[parts.scheme isEqual:@"wss"] ? @"https" : @"http";
     parts.path=[@"/shards/v1/account/" stringByAppendingString:op];
     NSMutableURLRequest *req=[NSMutableURLRequest requestWithURL:parts.URL];
@@ -53,9 +62,8 @@ using Editor = NSTextField;
 using Surface = NSView;
 #endif
 
-// Keep in sync with the two enums in login.zig.
-enum Page { Login, Register, Recover };
-enum Status { Ready, Sending, InvalidName, InvalidPassword, InvalidCode, Denied, SlowDown, Offline, SaveCode, LogoutUnconfirmed, Restoring, RetryRestore, SessionOnly, ClearFailed, SaveFailed };
+#include "game_constants.h"
+using namespace login_ui;
 
 static __weak Surface *surface;
 static Editor *editors[3];
@@ -88,13 +96,23 @@ static void clearLogin() {
     page=Login;
 }
 
+// Keep a failed local removal retryable even after a successful server
+// revocation. A delayed HTTP completion must not reset another login.
+static NSString *pendingRemoval;
+static unsigned logoutAttempt;
+static void rejectLogin() {
+    pendingRemoval=deviceToken && !forgetDevice(deviceToken) ? deviceToken : nil;
+    clearLogin();
+    status=pendingRemoval ? ClearFailed : Ready;
+}
+
 extern "C" void account_restore() {
-    if(status==Restoring || playerSession)return;
+    if(status==Restoring || playerSession || pendingRemoval)return;
     NSURL *file=loginFile();
     bool unavailable;
     deviceToken=loadDevice(file,unavailable);
     if(!deviceToken) {
-        status=(unavailable || (!file && endpoint())) ? RetryRestore : Ready;
+        status=unavailable ? RetryRestore : Ready;
         return;
     }
     status=Restoring;
@@ -104,9 +122,7 @@ extern "C" void account_restore() {
             acceptSeat(result);
             status=Ready;
         } else if(http==401) {
-            forgetDevice(deviceToken);
-            clearLogin();
-            status=Ready;
+            rejectLogin();
         } else {
             // Service updates and temporary radio loss must not erase a login.
             status=RetryRestore;
@@ -132,10 +148,21 @@ extern "C" void account_window(void *window) {
 // iPhone aspect ratios and the difference between Retina pixels and points.
 extern "C" void account_bounds(float x0,float y0,float x1,float y1) {
     const CGSize size=surface.bounds.size;
+    if(!(x1>x0 && y1>y0 && size.width>0 && size.height>0))return;
     scaleX=size.width/(x1-x0);
     scaleY=size.height/(y1-y0);
     left=-x0*scaleX;
     top=-y0*scaleY;
+}
+extern "C" int account_keyboard_covers(float y) {
+#if TARGET_OS_IPHONE
+    // An external keyboard may leave only the shortcuts bar above the
+    // safe area. Collapse the form only if a row is actually obstructed.
+    const CGRect keyboard=surface.keyboardLayoutGuide.layoutFrame;
+    return keyboard.size.height>surface.safeAreaInsets.bottom && CGRectGetMinY(keyboard)<top+y*scaleY;
+#else
+    return 0;
+#endif
 }
 static CGRect editorRect(float x,float y,float w,float h) {
     CGRect box=CGRectMake(left+(x-w/2)*scaleX,top+(y-h/2)*scaleY,w*scaleX,h*scaleY);
@@ -170,11 +197,25 @@ extern "C" int account_focus() {
     return -1;
 }
 extern "C" void account_select(int i) {
+    if(i < -1 || i > (page==Recover ? 2 : 1))return;
+    if(i>=0 && (!editors[i] || issuedCode || status==Sending || status==Restoring))return;
 #if TARGET_OS_IPHONE
     if(i<0)[surface endEditing:YES];
     else {
-        editors[i].hidden=NO;
-        [editors[i] becomeFirstResponder];
+        Editor *target=editors[i], *previous=nil;
+        if(target.hidden) {
+            // UIKit may already have resigned the previous responder on
+            // Return. Transfer its compact frame before revealing the next.
+            for(Editor *field : editors)if(field && !field.hidden) {
+                previous=field;
+                target.frame=field.frame;
+                break;
+            }
+            if(!previous)return;
+            target.hidden=NO;
+        }
+        if([target becomeFirstResponder])previous.hidden=YES;
+        else if(previous)target.hidden=YES;
     }
 #else
     [surface.window makeFirstResponder:i<0 ? surface : (NSResponder *)editors[i]];
@@ -189,7 +230,8 @@ static void removeEditors() {
     }
 }
 extern "C" void account_page(int mode) {
-    if(status==Sending || status==Restoring || issuedCode)return;
+    if(mode<Login || mode>Recover)return;
+    if(status==Sending || status==Restoring || issuedCode || pendingRemoval)return;
     account_select(-1);
     setValue(editors[1],@"");
     setValue(editors[2],@"");
@@ -201,7 +243,8 @@ static Status rememberLogin() {
     return saveDevice(deviceToken) ? Ready : SaveFailed;
 }
 static void submitCredentials(NSString *name,NSString *password,NSString *code) {
-    if(status==Sending || status==Restoring || playerSession)return;
+    if(page<Login || page>Recover)return;
+    if(status==Sending || status==Restoring || playerSession || pendingRemoval)return;
     if(!endpoint()){status=Offline;return;}
     name=[name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     NSCharacterSet *allowed=[NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"];
@@ -248,24 +291,48 @@ extern "C" void account_acknowledge() {
 }
 extern "C" void account_logout() {
     if(status==Sending || status==Restoring)return;
+    if(pendingRemoval){
+        if(!forgetDevice(pendingRemoval))return;
+        pendingRemoval=nil;
+        status=Ready;
+        return;
+    }
+    if(status==RetryRestore && !deviceToken) {
+        // A previously unreadable file may have become accessible.
+        bool unavailable;
+        NSURL *file=loginFile();
+        deviceToken=loadDevice(file,unavailable);
+        if(unavailable || !file)return;
+    }
     NSString *bearer=deviceToken ?: playerSession;
-    bool removed=!deviceToken || forgetDevice(deviceToken);
-    clearLogin();
-    if(!bearer){status=Ready;return;}
-    status=Sending;
+    rejectLogin();
+    if(!bearer)return;
+    const unsigned attempt=++logoutAttempt;
+    if(!pendingRemoval)status=LogoutUnconfirmed;
     accountPost(@"logout",@{},bearer,^(NSInteger http,NSDictionary *) {
-        status=http==204 ? Ready : (removed ? LogoutUnconfirmed : ClearFailed);
+        if(attempt==logoutAttempt && status==LogoutUnconfirmed && http==204)status=Ready;
     });
 }
 
 @interface SSFieldActions : NSObject
+#if !TARGET_OS_IPHONE
+    <NSTextFieldDelegate>
+#endif
 @end
 @implementation SSFieldActions
 - (void)advance:(Editor *)sender {
     int last=page==Recover ? 2 : 1;
     if(sender==editors[last])account_submit();
-    else account_select(sender==editors[0] ? 1 : 2);
+    else if(sender==editors[0])account_select(1);
+    else if(sender==editors[1] && last==2)account_select(2);
 }
+#if !TARGET_OS_IPHONE
+- (void)controlTextDidBeginEditing:(NSNotification *)event {
+    NSText *editor=[event.object currentEditor];
+    if([editor isKindOfClass:NSTextView.class])
+        ((NSTextView *)editor).insertionPointColor=NSColor.orangeColor;
+}
+#endif
 @end
 
 static Editor *makeEditor(int i) {
@@ -282,9 +349,13 @@ static Editor *makeEditor(int i) {
     if(i!=1)field.keyboardType=UIKeyboardTypeASCIICapable;
     field.textColor=[UIColor colorWithRed:1 green:0.94 blue:0.81 alpha:1];
     field.tintColor=UIColor.orangeColor;
+    field.textAlignment=issuedCode ? NSTextAlignmentCenter : NSTextAlignmentLeft;
     [field addTarget:actions action:@selector(advance:) forControlEvents:UIControlEventEditingDidEndOnExit];
 #else
     Editor *field=(i && !issuedCode) ? [NSSecureTextField new] : [NSTextField new];
+    field.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    field.alignment=issuedCode ? NSTextAlignmentCenter : NSTextAlignmentLeft;
+    field.delegate=actions;
     field.bezeled=NO;
     field.drawsBackground=NO;
     field.focusRingType=NSFocusRingTypeNone;
@@ -293,6 +364,9 @@ static Editor *makeEditor(int i) {
     field.target=actions;
     field.action=@selector(advance:);
 #endif
+    // Receipt and login never share editors. Only create this substring
+    // once, and let removeEditors clear it when the receipt is dismissed.
+    if(issuedCode)setValue(field,[issuedCode substringWithRange:NSMakeRange(i*16,16)]);
     [surface addSubview:field];
     return field;
 }
@@ -300,36 +374,65 @@ static Editor *makeEditor(int i) {
 // Called once per visible form row. The two lines of the recovery code
 // remain in native views, outside the Vulkan capture buffer.
 extern "C" void account_field(int i,float x,float y,float w,float h,int visible,int chinese) {
-    if(!visible){editors[i].hidden=YES;return;}
-    if(!editors[i])editors[i]=makeEditor(i);
+    if(i<0 || i>=3)return;
     Editor *field=editors[i];
-    field.hidden=NO;
-    bool receipt=issuedCode!=nil;
-    const CGFloat size=(receipt ? 31 : 26)*scaleY;
-    CGRect frame=editorRect(x,y,w,h);
-    NSString *label=i==0 ? (chinese?@"游戏账号":@"Username") :
-        i==1 ? (chinese?@"密码":@"Password") : (chinese?@"恢复码":@"Recovery code");
-    if(receipt) {
-        NSString *line=[issuedCode substringWithRange:NSMakeRange(i*16,16)];
-        if(![value(field) isEqual:line])setValue(field,line);
-        label=@"";
+    if(!visible) {
+        if(field && !field.hidden)field.hidden=YES;
+        return;
     }
+    const bool receipt=issuedCode!=nil;
+    if(receipt ? (i>=2 || issuedCode.length!=32) : (i==2 && page!=Recover))return;
+    if(!(scaleX>0 && scaleY>0))return;
+    struct Style {
+        CGFloat size=0, height=0;
+        int chinese=-1;
+        Page page=Login;
+        bool enabled=false;
+    };
+    static Style styles[3];
+    Style &style=styles[i];
+    if(!field) {
+        field=editors[i]=makeEditor(i);
+        style={};
+    }
+    if(field.hidden)field.hidden=NO;
+    const bool first=style.chinese<0;
+    const bool enabled=!receipt && status!=Sending && status!=Restoring;
+    if(first || style.enabled!=enabled) {
 #if TARGET_OS_IPHONE
-    field.textAlignment=receipt?NSTextAlignmentCenter:NSTextAlignmentLeft;
-    field.enabled=!receipt && status!=Sending;
-    const auto key=i==(page==Recover ? 2 : 1) ? UIReturnKeyGo : UIReturnKeyNext;
-    if(field.returnKeyType!=key)field.returnKeyType=key;
-    field.accessibilityLabel=label;
-    field.font=receipt?[UIFont monospacedSystemFontOfSize:size weight:UIFontWeightMedium]:[UIFont systemFontOfSize:size];
+        field.enabled=enabled;
 #else
-    field.alignment=receipt?NSTextAlignmentCenter:NSTextAlignmentLeft;
-    field.editable=!receipt && status!=Sending;
-    field.selectable=!receipt;
-    field.accessibilityLabel=label;
-    field.font=receipt?[NSFont monospacedSystemFontOfSize:size weight:NSFontWeightMedium]:[NSFont systemFontOfSize:size];
-    CGFloat height=field.intrinsicContentSize.height;
-    frame.origin.y+=round((frame.size.height-height)/2);
-    frame.size.height=height;
+        field.editable=enabled;
+        field.selectable=enabled;
+#endif
+        style.enabled=enabled;
+    }
+    if(first || style.page!=page || style.chinese!=chinese) {
+        NSString *label=i==0 ? (chinese?@"游戏账号":@"Username") :
+            i==2 ? (chinese?@"恢复码":@"Recovery code") :
+            page==Recover ? (chinese?@"新密码":@"New password") : (chinese?@"密码":@"Password");
+        field.accessibilityLabel=receipt ? @"" : label;
+#if TARGET_OS_IPHONE
+        const auto key=i==(page==Recover ? 2 : 1) ? UIReturnKeyGo : UIReturnKeyNext;
+        if(field.returnKeyType!=key)field.returnKeyType=key;
+#endif
+        style.chinese=chinese;
+        style.page=page;
+    }
+    const CGFloat size=(receipt ? 31 : 26)*scaleY;
+    if(style.size!=size) {
+#if TARGET_OS_IPHONE
+        field.font=receipt?[UIFont monospacedSystemFontOfSize:size weight:UIFontWeightMedium]:[UIFont systemFontOfSize:size];
+#else
+        field.font=receipt?[NSFont monospacedSystemFontOfSize:size weight:NSFontWeightMedium]:[NSFont systemFontOfSize:size];
+        style.height=field.intrinsicContentSize.height;
+#endif
+        style.size=size;
+    }
+    CGRect frame=editorRect(x,y,w,h);
+#if !TARGET_OS_IPHONE
+    frame.origin.y+=round((frame.size.height-style.height)/2);
+    frame.size.height=style.height;
     if(!receipt){
         Editor *next=editors[i==(page==Recover ? 2 : 1) ? 0 : i+1];
         if(field.nextKeyView!=next)field.nextKeyView=next;

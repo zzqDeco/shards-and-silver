@@ -10,6 +10,7 @@ extern fn body_spin(id: c_int) f32;
 extern fn body_read(id: c_int, out: *d.Pose) void;
 extern fn body_contacts(id: c_int) u64;
 extern fn body_added(id: c_int) c_int;
+extern fn body_fail_once(id: c_int) void;
 extern fn body_launch(id: c_int, x: f32, z: f32, ox: f32, oz: f32) void;
 
 const idle = d.Input{ .dt = 1.0 / 60.0, .x = 0, .y = 0, .keys = 0, .down = 0, .pressed = 0, .released = 0, .cancel = 0 };
@@ -156,6 +157,87 @@ fn sitAt(g: *r.Game, desk: usize, side: usize, touch: bool) !void {
     const gap = d.scene.eye - seat.pos;
     if (@abs(gap[0]) + @abs(gap[2]) > 0.01 or gap[1] >= inn.entrance[1] - seat.pos[1]) return error.NotSitting;
     if (d.dot(d.scene.front, d.norm(inn.desks[desk].stage.p - d.scene.eye)) < 0.93) return error.FacingAway;
+}
+
+fn testCreationFailure() !void {
+    // Fail once at each native slot. Any attempt to continue populating
+    // the board would now succeed and shift the remaining body indices.
+    for (0..r.bodyCount + 1) |slot| {
+        var g = r.Game{ .players = 2 };
+        body_fail_once(@intCast(slot));
+        if (slot % 2 == 0) g.layout() else g.beginMatch(2);
+        if (g.failure == null or g.n != slot -| 1 or g.placed != 0 or g.phase != .opening) return error.IgnoredBodyFailure;
+        for (g.bodies[0..g.n], 0..) |b, i| if (b.id != i + 1) return error.InvalidBody;
+        g.fire(d.X);
+        g.move(idle.dt);
+        if (g.phase != .opening or g.totalShots != 0) return error.PlayedIncompleteBoard;
+    }
+    var range = @import("warmup.zig").Range{};
+    const lobby = r.Game{ .phase = .wait };
+    body_fail_once(1);
+    range.start(&lobby);
+    if (range.board.failure == null or range.board.phase == .setting) return error.PlayedIncompletePractice;
+    _ = printf("PASS failed table and every piece slot stop setup before seating, launching or stepping\n");
+}
+
+fn testFrameBoundaries() !void {
+    var g = r.Game{ .role = 1, .net = .{ .mode = .host } };
+    g.beginMatch(r.maxPlayers);
+    // At seat 2's 1.99 s landing, reconstructing the previous float by
+    // subtracting dt skips at 60 Hz and doubles the cue at 90 Hz.
+    const t = r.arriveTime(&g, 2);
+    g.time = @bitCast(@as(u32, @bitCast(t)) - 1);
+    r.update(&g, idle);
+    if (!g.seated(2)) return error.SkippedLanding;
+    g.time = t;
+    g.placed = 0;
+    var tick = idle;
+    tick.dt = 1.0 / 90.0;
+    r.update(&g, tick);
+    if (g.seated(2)) return error.DoubledLanding;
+    g.layout();
+    g.net.live = true;
+    g.fire(d.X * d.s(3));
+    const before = g.bodies[g.player].pos();
+    r.update(&g, click(ui.help));
+    r.update(&g, idle);
+    if (!g.help or g.time < 2 * idle.dt or g.bodies[g.player].pos()[0] <= before[0]) return error.HostPausedPhysics;
+    r.update(&g, click(ui.back));
+    if (g.help or g.phase != .rolling) return error.DismissedThroughHelp;
+    _ = printf("PASS one cup landing across float boundaries and host help keeps physics live\n");
+}
+
+fn testFloorInput() !void {
+    const seat = inn.desks[0].chairs()[0];
+    var g = r.Game{ .phase = .welcome, .inn = .{ .pos = seat.pos + d.X * d.s(1.48) } };
+    var finger = tap(640, 300);
+    finger.touch = 1;
+    inn.tick(&g, finger);
+    if (g.inn.mode != .floor) return error.StrayTapSatDown;
+    finger = click(ui.interact);
+    finger.touch = 1;
+    inn.tick(&g, finger);
+    var zero = idle;
+    zero.dt = 0;
+    inn.tick(&g, zero);
+    if (g.inn.mode != .sitting or g.inn.sit != 0) return error.SatWithoutTime;
+    g.inn.mode = .rising;
+    g.inn.sit = 1;
+    inn.tick(&g, zero);
+    if (g.inn.mode != .rising or g.inn.sit != 1) return error.StoodWithoutTime;
+
+    g.inn = .{ .pos = d.v(9.11, inn.entrance[1], 13.6), .yaw = 0, .stride = 1 };
+    for (0..60) |_| inn.tick(&g, keyboard(512));
+    if (g.inn.gait != 0 or g.inn.stride > 0.001) return error.WalkingThroughWall;
+    g.inn = .{ .yaw = 0 };
+    var walking = keyboard(64);
+    walking.dt = 1.0 / 30.0;
+    inn.tick(&g, walking);
+    const stride = g.inn.stride;
+    g.inn = .{ .yaw = 0 };
+    for (0..2) |_| inn.tick(&g, keyboard(64));
+    if (@abs(stride - g.inn.stride) > 1e-5) return error.StrideDependsOnFps;
+    _ = printf("PASS explicit seat tap, zero-dt sit/stand, blocked steps and 30/60 Hz stride\n");
 }
 
 fn testFreeSeats() !void {
@@ -1244,7 +1326,7 @@ fn testTables() !void {
         if (table == 1) {
             if (g.inn.mode != .entry or !g.inn.profile.loading()) return error.NoRankPreview;
             g.inn.profile = .{};
-            step(&g, click(ui.host));
+            step(&g, click(ui.confirmRanked));
         }
         if (g.inn.ranked != (table == 1) or g.phase != .walk or g.net.mode != .solo or g.role != 0) return error.FalseMatch;
         try finishPhase(&g, .walk, r.walkSeconds, .wait);
@@ -1310,7 +1392,7 @@ fn testRanked() !void {
     var g = r.Game{ .phase = .welcome, .inn = .{ .mode = .online } };
     step(&g, click(ui.join));
     if (g.inn.mode != .entry) return error.SkipConfirmation;
-    step(&g, click(ui.host));
+    step(&g, click(ui.confirmRanked));
     if (g.phase != .welcome) return error.NotReady;
     g.inn.profile = .{ .status = .ready, .offer = 19, .eligible = true };
     step(&g, click(ui.closeTable));
@@ -1318,12 +1400,14 @@ fn testRanked() !void {
     if (g.inn.ranked or g.net.offer != 0 or g.phase != .walk) return error.CasualOffer;
     g = .{ .phase = .welcome, .inn = .{ .mode = .entry, .profile = .{ .status = .ready, .offer = 19, .eligible = true } } };
     step(&g, click(ui.host));
+    if (g.inn.mode != .entry) return error.StaleRankButton;
+    step(&g, click(ui.confirmRanked));
     if (!g.inn.ranked or g.net.offer != 19 or g.phase != .walk) return error.MissingOffer;
     g = .{ .phase = .welcome, .inn = .{ .mode = .gift, .profile = .{ .status = .ready, .period = 17 } } };
     step(&g, click(ui.checkIn));
     step(&g, click(ui.checkIn));
     if (g.inn.profile.status != .claim or g.inn.profile.claimed or g.inn.mode != .gift) return error.OptimisticGrant;
-    var packet: [98]u8 = @splat(0);
+    var packet: [@import("wire.zig").accountBytes]u8 = @splat(0);
     packet[1] = 1;
     packet[2] = 17;
     @memcpy(packet[26..28], "40");
@@ -1332,6 +1416,9 @@ fn testRanked() !void {
     g.inn.profile.receive(&packet);
     step(&g, click(ui.checkIn));
     if (g.inn.profile.status != .ready or !g.inn.profile.claimed or g.inn.profile.canClaim()) return error.DuplicateGrant;
+    @memset(packet[2..10], 0xff);
+    g.inn.profile.receive(&packet);
+    if (g.inn.profile.status != .unavailable or g.inn.profile.canClaim()) return error.AcceptedInvalidPeriod;
     step(&g, click(ui.back));
     if (g.inn.mode != .gift) return error.HiddenBackTarget;
     step(&g, click(ui.stand));
@@ -1390,6 +1477,9 @@ pub fn run() !void {
     if (@backingInt(r.State.aim) != 4 or @backingInt(r.State.finish) != 7 or @backingInt(r.State.wait) != 9 or @backingInt(r.State.setting) != 12) return error.WirePhase;
     var f: d.Frame = undefined;
     d.scene.out = &f;
+    try testCreationFailure();
+    try testFrameBoundaries();
+    try testFloorInput();
     try testRanked();
     try testRestoredMatch();
     try testService();

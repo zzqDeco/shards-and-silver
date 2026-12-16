@@ -120,7 +120,7 @@ fn lancet(t: T) void {
 }
 
 fn pennant(t: T, id: usize) void {
-    const tint = [_]u32{ 0x285353, 0x912d28, 0x3e3b62 };
+    const tint = [r.maxPlayers]u32{ 0x285353, 0x912d28, 0x3e3b62, 0x975516 };
     const c = tint[id];
     const cloth = t.move(0, 0, 0.081);
     rect(t, 0, 1.506, 0, 2.302, 0.11, 0.185, brass, .brass);
@@ -261,6 +261,9 @@ fn tallSeat(t: T) void {
     stool(t, 0x942e26);
 }
 
+const cushionCenter = 1.473;
+const cushionThickness = 0.123;
+pub const stoolHeight = cushionCenter + cushionThickness * 0.5;
 pub fn stool(t: T, leather: u32) void {
     d.shadow(t.move(0, 0.006, 0), 0.887, 0.73, 124);
     for (0..4) |i| {
@@ -276,7 +279,7 @@ pub fn stool(t: T, leather: u32) void {
     for (0..12) |i| box(t.yaw(fl(i) * pi / 6).move(0.663, 1.468, 0), 0.035, 0.047, 0.042, brass, .brass);
     cyl(t.move(0, 1.33, 0), 0.711, 0.149, 12, beam, .wood);
     cyl(t.move(0, 1.393, 0), 0.716, 0.058, 12, brass, .brass);
-    tube(t.move(0, 1.473, 0), 0.671, 0.584, 0.123, 12, leather, .leather);
+    tube(t.move(0, cushionCenter, 0), 0.671, 0.584, cushionThickness, 12, leather, .leather);
 }
 
 fn cask(t: T, time: f32, lit: bool) void {
@@ -385,14 +388,11 @@ fn aleRack() void {
     const ledge = back.move(0, 0.451, 0.691);
     box(ledge, 5.151, 0.23, 1.044, beam, .wood);
     rect(ledge, 0, 0.004, 0.531, 5.16, 0.041, 0.031, brass, .brass);
-    for (0..3) |i| {
-        const tap = back.move(1.681 * (fl(i) - 1), 1.183, 0.178);
+    for (0..r.maxPlayers) |i| {
+        const tap = back.move(1.26 * (fl(i) - 1.5), 1.108, 0.178).scale(0.84);
         for (sides) |s| box(tap.move(0.456 * s, -0.463, 0.484).roll(-s * 0.682), 0.233, 0.633, 0.91, dark, .wood);
-        // Short, broad tuns leave room to turn between rack and counter.
-        var caskBody = tap.pitch(pi * 0.5).scale(0.846);
-        caskBody.y = tap.z * d.s(0.59);
-        m.barrel(caskBody);
-        const front = tap.move(0, 0, 1.029);
+        m.barrel(tap.pitch(pi * 0.5).scale(0.846));
+        const front = tap.move(0, 0, 1.72 * 0.846 + 0.014);
         cyl(front.pitch(pi * 0.5), 0.406, 0.037, 12, 0x824021, .wood);
         d.arc(front.move(0, 0, 0.025).pitch(pi * 0.5), 0.382, 0.022, 12, brass, .brass, 255, 0);
         m.badge(front.move(0, 0.091, 0.029).pitch(pi * 0.5), i, 0.032, 0xcf894c);
@@ -476,7 +476,7 @@ fn taproom(time: f32) void {
 }
 
 // Smaller public tables frame the central aisle. Keep the play space open
-// for the travelling camera, including the longer side of the third seat.
+// for the travelling camera on all four sides.
 fn supperTable(top: T, time: f32, occupied: bool) void {
     d.shadow(top.move(0, -2.13, 0), 1.65, 1.6, 113);
     for (0..3) |i| {
@@ -649,7 +649,7 @@ fn farWall(g: *const r.Game) void {
     wall(tr(15.29, 0, south).yaw(pi), 6.42, 1);
     for (layout.southWindows) |p| lancet(p);
     for ([_]f32{ -5.57, 14.79 }, 0..) |x, i|
-        pennant(tr(x, 1.74, 17.109).yaw(pi), i % 3);
+        pennant(tr(x, 1.74, 17.109).yaw(pi), i);
     @import("entry.zig").door(g);
 }
 
@@ -691,7 +691,7 @@ pub fn room(g: *const r.Game) void {
     wall(left, hallDepth, 6);
     for (layout.westWindows) |p| lancet(p);
     ledger(tr(west + 0.778, 1.342, -1.72).yaw(pi / 2), time);
-    for ([_]f32{ -9.85, 5.87, 14.5 }, 0..) |z, i| pennant(tr(west + 0.959, 1.911, z).yaw(pi / 2), i);
+    for ([r.maxPlayers]f32{ -9.85, 5.87, 14.5, -13.24 }, 0..) |z, i| pennant(tr(west + 0.959, 1.911, z).yaw(pi / 2), i);
     for (0..2) |i| cask(tr(west + 1.797, floor, 6.08 + fl(i) * 1.454), time, i == 1);
     wall(tr(east, 0, midZ).yaw(-pi / 2), hallDepth, 6);
     for (layout.eastWindows) |p| lancet(p);

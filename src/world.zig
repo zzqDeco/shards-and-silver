@@ -53,21 +53,21 @@ pub fn draw(g: *r.Game, dt: f32) void {
         else => {},
     }
 
-    // Camera and picking stay in the board's coordinates. Only the completed
-    // board mesh, including both hands, is placed into the inn.
+    const returning = g.phase == .returning;
+    const phase = if (returning) g.leftFrom else g.phase;
+    const elapsed = if (returning) g.leftAt else g.time;
+
+    // Draw the people with the furniture in room units. Only the play
+    // pieces, first-person gestures and picking use the smaller board units.
     const stage = r.stage(g);
     const boardCamera = d.enterRoom(stage);
     room(g);
+    if (!g.training) knights.actors(g, dt);
+    if (phase == .setting) knights.server(g, elapsed);
     d.exitRoom(stage, boardCamera);
     const start = d.scene.out.count;
     defer d.toRoom(start, stage);
     player.draw(g);
-    if (!g.training) knights.actors(g, dt);
-    if (g.phase == .setting) knights.server(g);
-
-    const returning = g.phase == .returning;
-    const phase = if (returning) g.leftFrom else g.phase;
-    const elapsed = if (returning) g.leftAt else g.time;
     var blockers: u32 = 0;
     for (g.bodies[0..g.n], 0..) |b, i| {
         if (!b.alive) continue;
@@ -97,4 +97,93 @@ pub fn draw(g: *r.Game, dt: f32) void {
         piece(g, i, d.rigid(g.bodies[i].pose), true);
     }
     for (d.scene.out.vertices[first..d.scene.out.count]) |*vertex| vertex.rgba = (vertex.rgba & 0xffffff) | (36 << 24);
+}
+
+test "scene keeps all four seats level and rotates the serving wave with the viewer" {
+    const inn = @import("inn.zig");
+    const table = @import("table.zig");
+    const expect = std.testing.expect;
+    const close = std.testing.expectApproxEqAbs;
+    for (inn.desks) |desk| for (desk.chairs()) |chair| {
+        for ([_]d.V{ desk.stage.x, desk.stage.y, desk.stage.z }) |axis|
+            try close(@as(f32, inn.tableScale * inn.tableScale), d.dot(axis, axis), 0.00001);
+        for (0..r.maxPlayers) |viewer| {
+            var g = r.Game{ .role = @intCast(viewer + 1), .inn = .{ .mode = chair.mode, .seat = chair } };
+            for (0..r.maxPlayers) |id| {
+                const home = table.seat(&g, id);
+                try close(@as(f32, layout.floor), home.p[1], 0.00001);
+                try close(@as(f32, 1), d.dot(home.x, home.x), 0.00001);
+                if (id == viewer) {
+                    try expect(d.dot(home.p - chair.pos, home.p - chair.pos) < 1e-8);
+                } else {
+                    try expect(r.arriveTime(&g, id) + r.cupRelease <= r.arriveSeconds + 0.00001);
+                }
+            }
+            const server = staging.inRoom(&g, staging.service(&g, 0.7).root);
+            try close(@as(f32, layout.floor), server.p[1], 0.00001);
+            try close(@as(f32, 1), d.dot(server.y, server.y), 0.00001);
+            const right = d.cross(@import("journey.zig").inward(viewer), d.Y);
+            for ([_]r.Kind{ .shard, .log }) |kind| {
+                g.bodies[0] = .{ .id = 0, .kind = kind, .dim = d.Y, .pose = std.mem.zeroes(d.Pose) };
+                g.bodies[0].pose.x = -right[0];
+                g.bodies[0].pose.z = -right[2];
+                const near = staging.land(&g, 0);
+                g.bodies[0].pose.x = right[0];
+                g.bodies[0].pose.z = right[2];
+                try expect(near < staging.land(&g, 0));
+            }
+        }
+    };
+}
+
+test "scene grounds guests and preserves the server mid-service on departure" {
+    const vertices = try std.testing.allocator.alloc(d.Vertex, d.vertexLimit);
+    defer std.testing.allocator.free(vertices);
+    defer d.scene = .{};
+    var frame = d.Frame{ .vertices = vertices.ptr, .count = 0, .split = 0, .camera = undefined, .quit = 0 };
+    var g = r.Game{ .phase = .arrive, .placed = r.fullMask, .role = 1 };
+    for (0..r.maxPlayers) |i| {
+        const at = r.spawn(0, i);
+        g.bodies[i] = .{ .id = 0, .kind = .crest, .dim = d.Y, .pose = .{ .x = at[0], .y = at[1], .z = at[2], .qx = 0, .qy = 0, .qz = 0, .qw = 1, .speed = 0 } };
+    }
+    for (0..r.coinValues.len) |i| {
+        const coin = r.coinIndex(i);
+        g.bodies[coin] = .{ .id = 0, .kind = .coin, .local = i, .dim = d.Y, .pose = std.mem.zeroes(d.Pose) };
+        const release = staging.land(&g, coin) - staging.flight;
+        const tray = staging.inRoom(&g, staging.service(&g, release).tray);
+        const held = staging.trayCoin(tray, i);
+        const airborne = staging.inRoom(&g, staging.pose(&g, coin, release) orelse return error.MissingCoin);
+        try std.testing.expect(d.dot(held.p - airborne.p, held.p - airborne.p) < 1e-8);
+        try std.testing.expect(d.dot(held.y - airborne.y, held.y - airborne.y) < 1e-8);
+    }
+    g.enter(.setting);
+    g.time = 0.87;
+    camera.update(&g, &frame, 0);
+    g.enter(.returning);
+    g.time = 0.33;
+    camera.update(&g, &frame, 0);
+    draw(&g, 0);
+    try std.testing.expect(frame.failure == null);
+    const root = staging.inRoom(&g, staging.service(&g, g.leftAt).root);
+    var shadow = false;
+    var soles: [r.maxPlayers]bool = @splat(false);
+    for (vertices[0..frame.count]) |vertex| {
+        const point: d.V = vertex.p;
+        if (vertex.rgba == d.packedColor(0x190d20, 95)) {
+            const gap = point - root.move(0, 0.01, 0).p;
+            if (d.dot(gap, gap) < 1e-8) shadow = true;
+        }
+        if (@abs(point[1] - layout.floor) > 0.0001) continue;
+        if (vertex.rgba == d.packedColor(0x522f2a, 255)) {
+            const gap = point - root.p;
+            if (d.dot(gap, gap) < 1) soles[0] = true;
+        }
+        if (vertex.rgba != d.packedColor(0x141726, 255)) continue;
+        for (1..r.maxPlayers) |i| {
+            const gap = point - r.stage(&g).at(r.seats[i]);
+            if (d.dot(gap, gap) < 4) soles[i] = true;
+        }
+    }
+    try std.testing.expect(shadow);
+    for (soles) |grounded| try std.testing.expect(grounded);
 }

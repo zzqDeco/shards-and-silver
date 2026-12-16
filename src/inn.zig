@@ -9,8 +9,11 @@ pub const Mode = enum { floor, sitting, stool, gift, rising, online, lan, entry,
 pub const entrance = v(7.68, 2.75, 13.60);
 const layout = @import("layout.zig");
 pub const tableScale = 0.345;
-const tableRadius = layout.halfW * tableScale;
-pub const stoolOffset = tableRadius + 1.0;
+pub const tableRadius = layout.halfW * tableScale;
+pub const stoolGap = 1.0;
+pub const stoolOffset = tableRadius + stoolGap;
+pub const stoolScale = 0.86;
+pub const seatedEye = 3.96;
 pub const Seat = struct {
     mode: Mode,
     pos: d.V,
@@ -32,12 +35,9 @@ const Desk = struct {
     stage: d.T,
 
     fn init(mode: Mode, x: f32, z: f32) Desk {
-        // The tabletop is a scale model of the arena. The legs and stools
-        // stay at human height so the two surfaces meet the seated eye.
-        const height = 0.84;
-        var t = d.tr(x, layout.floor * (1 - height), z).scale(tableScale);
-        t.y = d.Y * d.s(height);
-        return .{ .mode = mode, .stage = t };
+        // Only the playing surface and the pieces use board units. The
+        // trestles, stools and guests stand on the inn floor below it.
+        return .{ .mode = mode, .stage = d.tr(x, 0, z).scale(tableScale) };
     }
     pub fn chairs(self: Desk) [4]Seat {
         const center = v(self.stage.p[0], layout.floor, self.stage.p[2]);
@@ -92,7 +92,7 @@ pub const State = struct {
     stride: f32 = 0,
     reply: f32 = 0,
     seat: ?Seat = null,
-    gesture: enum { idle, tap, look } = .idle,
+    gesture: enum { idle, pressed, look } = .idle,
     x: f32 = 0,
     y: f32 = 0,
     ranked: bool = false,
@@ -161,17 +161,11 @@ pub fn movement(in: d.Input) d.V {
 fn walk(self: *State, in: d.Input) void {
     const dt = in.dt;
     if (in.touch != 0 and in.pressed != 0) {
-        self.gesture = .tap;
+        self.gesture = .pressed;
         self.x = in.pressX;
         self.y = in.pressY;
     }
-    if (self.gesture == .tap) {
-        if (@abs(in.x - self.x) > 7 or @abs(in.y - self.y) > 7) {
-            self.gesture = .look;
-        } else if (in.released != 0 and in.cancel == 0 and in.stickHeld == 0) {
-            if (self.nearby()) |seat| return self.interact(seat);
-        }
-    }
+    if (self.gesture == .pressed and (@abs(in.x - self.x) > 7 or @abs(in.y - self.y) > 7)) self.gesture = .look;
     if (self.gesture == .look and in.cancel == 0) {
         self.yaw += (in.x - self.x) * 0.005;
         self.pitch = math.clamp(self.pitch + (in.y - self.y) * 0.004, -0.69, 0.92);
@@ -187,15 +181,21 @@ fn walk(self: *State, in: d.Input) void {
     const dz = d.fl((in.keys >> 8) & 1) - d.fl((in.keys >> 6) & 1) + stick[2];
     const vel = v(dx * @cos(self.yaw) - dz * @sin(self.yaw), 0, dx * @sin(self.yaw) + dz * @cos(self.yaw));
     const speed = @sqrt(d.dot(vel, vel));
-    const step = vel * d.s(dt * 6.35 / @max(1, speed));
+    if (dt <= 0) return;
+    const start = self.pos;
+    const fullStep = dt * 6.35;
+    const step = vel * d.s(fullStep / @max(1, speed));
     inline for (.{ 0, 2 }) |i| {
         var next = self.pos;
         next[i] += step[i];
         if (clear(next)) self.pos = next;
     }
-    self.stride += (@min(speed, 1) - self.stride) * d.clamp(dt * 10);
+    // Sound follows actual distance. Sliding along a wall retains only the
+    // unobstructed component, while a blocked step just eases out the sway.
+    const distance = @sqrt(distance2(start, self.pos));
+    self.stride += (@min(distance / fullStep, 1) - self.stride) * (1 - @exp(-dt * 10));
     const phase = self.gait;
-    self.gait += dt * self.stride * 10.8;
+    self.gait += distance * (10.8 / 6.35);
     if (@floor(phase / d.pi) != @floor(self.gait / d.pi)) r.sound(16, 0.24);
 }
 
@@ -228,7 +228,7 @@ pub fn tick(g: *r.Game, in: d.Input) void {
         .sitting, .rising => {
             const down = self.mode == .sitting;
             self.sit = d.clamp(self.sit + (if (down) in.dt else -in.dt) / 0.63);
-            if (self.sit == 1 or self.sit == 0) {
+            if ((down and self.sit == 1) or (!down and self.sit == 0)) {
                 self.mode = if (!down) .floor else if (self.seat) |seat| seat.mode else .gift;
                 if (self.mode == .gift) self.profile = .{ .status = .query };
                 if (!down) self.seat = null;
@@ -247,7 +247,7 @@ pub fn tick(g: *r.Game, in: d.Input) void {
             }
         },
         .entry => {
-            if (!press or !ui.host.hot(in) or self.profile.loading()) return;
+            if (!press or !ui.confirmRanked.hot(in) or self.profile.loading()) return;
             self.mode = .online;
             self.ranked = true;
             g.net = .{ .offer = if (self.profile.canQueue()) self.profile.offer else 0 };

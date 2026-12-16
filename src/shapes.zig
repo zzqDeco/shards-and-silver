@@ -30,35 +30,29 @@ fn link(side: f32) Part {
     return box(d.tr(0.496, side * 0.22, 0).roll(-side * 0.75), v(0.088, 0.04, 0.041));
 }
 
-pub const shortWidth: f32 = 1.52;
-pub const longWidth: f32 = 1.78;
+pub const width: f32 = 1.52;
 pub const height: f32 = 0.19;
 pub const depth: f32 = 0.32;
 pub const socket = 0.829;
-pub fn small(len: f32) bool {
-    return len == shortWidth;
+const stretch: f32 = 0.85;
+pub fn base(t: T) T {
+    return t.yaw(d.pi).move(0, -height / 2, 0);
 }
-pub fn base(t: T, len: f32) T {
-    return (if (small(len)) t.yaw(d.pi) else t).move(0, -height / 2, 0);
+fn tilt(foot: T) T {
+    return foot.move(-width * 0.325, 0, 0).roll(0.697).pitch(0.966);
 }
-fn tilt(foot: T, len: f32) T {
-    return foot.move(-len * 0.325, 0, 0).roll(0.697).pitch(if (small(len)) 0.966 else -0.966);
-}
-fn stretch(len: f32) f32 {
-    return if (small(len)) 0.85 else 1.13;
-}
-pub fn ornament(foot: T, len: f32) T {
-    var axis = tilt(foot, len);
-    axis.x *= d.s(stretch(len));
+pub fn ornament(foot: T) T {
+    var axis = tilt(foot);
+    axis.x *= d.s(stretch);
     return axis;
 }
-fn makeRelic(len: f32) [9]Part {
-    const axis = tilt(base(origin, len), len);
-    const k = stretch(len);
+fn makeRelic() [9]Part {
+    const axis = tilt(base(origin));
+    const k = stretch;
     // Keep the low banking edge clear of the raised decorative relief.
     const h = (0.83 * k - 0.50) / 2;
     var parts: [9]Part = undefined;
-    parts[0] = box(origin, v(len / 2, height / 2, depth / 2));
+    parts[0] = box(origin, v(width / 2, height / 2, depth / 2));
     parts[1] = box(axis.move(0.50 + h, 0, 0), v(h, 0.15, 0.05));
     parts[2] = box(axis.move(socket * k, 0, 0), v(0.068 * k, 0.181, 0.095));
     for ([_]f32{ -1, 1 }, 0..) |side, i| {
@@ -69,8 +63,4 @@ fn makeRelic(len: f32) [9]Part {
     parts[8] = box(axis.move(1.35 * k, 0, 0).roll(d.pi / 4), v(0.097 * k, 0.097, 0.07));
     return parts;
 }
-pub const shortRelic = makeRelic(shortWidth);
-pub const longRelic = makeRelic(longWidth);
-pub fn relic(len: f32) []const Part {
-    return if (small(len)) &shortRelic else &longRelic;
-}
+pub const relic = makeRelic();

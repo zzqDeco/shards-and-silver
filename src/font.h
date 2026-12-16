@@ -1,9 +1,10 @@
 #pragma once
+#include "game_constants.h"
 #include <cstdint>
 #include <algorithm>
 
 namespace ui_font {
-constexpr uint32_t side=40, columns=50, width=columns*side, capacity=columns*columns;
+constexpr uint32_t side=40, width=columns*side, capacity=columns*columns;
 struct Atlas {
     unsigned char *pixels;
     uint32_t used,uploaded;

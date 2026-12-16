@@ -10,7 +10,7 @@ static void pump(){
     [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
 }
 static void expectStatus(Status expected) {
-    for(int i=0;i<1400 && (account_status()==Sending || account_status()==Restoring);i++)pump();
+    for(int i=0;i<1400 && (account_status()==Sending || account_status()==Restoring || account_status()==LogoutUnconfirmed);i++)pump();
     require(account_status()==expected,"account response");
 }
 static NSString *confirmReceipt(){
@@ -22,7 +22,7 @@ static NSString *confirmReceipt(){
     return code;
 }
 static uint64_t profile(char op,uint64_t period,int balance,bool claimed) {
-    uint8_t b[98]={};
+    uint8_t b[wire::accountBytes]={};
     relay_open(0,op,period);
     int result=0;
     for(int i=0;i<500 && !result;i++){
@@ -53,6 +53,33 @@ static void privateFile(){
     require([loadDevice(file,unavailable) isEqual:deviceToken] && ![playerSession isEqual:deviceToken],"device token only");
 }
 
+static void storageTransitions(){
+    NSURL *dir=testLoginRoot;
+    testLoginRoot=nil;
+    account_restore();
+    require(status==Ready && !playerSession,"fresh launch without a private folder");
+    require(rememberLogin()==SessionOnly,"older service");
+    NSString *fixture=[@"a" stringByPaddingToLength:43 withString:@"b" startingAtIndex:0];
+    deviceToken=fixture;
+    require(rememberLogin()==SaveFailed,"unavailable storage");
+    testLoginRoot=dir;
+    require(saveDevice(fixture),"fixture persisted");
+    NSURL *file=loginFile();
+    require(file.lastPathComponent.length==64 &&
+            [originKey([NSURL URLWithString:@"wss://example.org:443/shards/v1/play"]) isEqual:
+             originKey([NSURL URLWithString:@"wss://EXAMPLE.org/shards/v1/play"])],"canonical origin");
+    NSURL *old=[dir URLByAppendingPathComponent:legacyName(endpoint())];
+    require(!rename(file.fileSystemRepresentation,old.fileSystemRepresentation),"prepare old filename");
+    privateFile();
+    require(access(old.fileSystemRepresentation,F_OK)!=0 && errno==ENOENT,"upgrade consumed legacy file");
+    testLoginRoot=nil;
+    rejectLogin();
+    require(status==ClearFailed && !playerSession && !deviceToken,"pending removal");
+    testLoginRoot=dir;
+    account_logout();
+    require(status==Ready && access(file.fileSystemRepresentation,F_OK)!=0 && errno==ENOENT,"retry removal");
+}
+
 int main(int argc,char **argv){
     @autoreleasepool {
         require([endpoint().host isEqual:@"127.0.0.1"] && [endpoint().scheme isEqual:@"ws"],"loopback");
@@ -65,6 +92,14 @@ int main(int argc,char **argv){
                 expectStatus(RetryRestore);
                 require(!account_signed_in(),"no unverified access");
                 privateFile();
+                // Switch a disposable copy, preserving the real fixture for restart.
+                testLoginRoot=[testLoginRoot URLByAppendingPathComponent:@"offline"];
+                require(saveDevice(deviceToken),"offline copy");
+                account_logout();
+                require(account_status()==LogoutUnconfirmed && !playerSession && !deviceToken,"offline switch does not block");
+                account_page(Register);
+                for(int i=0;i<20;i++)pump();
+                require(status==Ready && page==Register,"late logout did not reset another form");
                 return 0;
             }
             expectStatus(Ready);
@@ -82,6 +117,7 @@ int main(int argc,char **argv){
             }
             return 0;
         }
+        storageTransitions();
         profile('P',0,-1,false);
         NSString *password=NSUUID.UUID.UUIDString;
         account_page(Register);

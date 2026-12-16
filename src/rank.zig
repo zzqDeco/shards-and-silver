@@ -3,6 +3,7 @@
 const std = @import("std");
 const Copy = @import("i18n.zig").Copy;
 pub const placements = 5;
+pub const lastCalendarDay = 2_932_896; // 9999-12-31, the last four-digit calendar year
 pub const Status = enum { unavailable, query, claim, pending, ready };
 
 pub const Rank = struct {
@@ -39,7 +40,7 @@ pub const Profile = struct {
     pub fn loading(self: Profile) bool {
         return self.status == .query or self.status == .claim or self.status == .pending;
     }
-    pub fn receive(self: *Profile, b: *const [98]u8) void {
+    pub fn receive(self: *Profile, b: *const [@import("wire.zig").accountBytes]u8) void {
         self.* = .{
             .claimed = b[1] & 1 != 0,
             .eligible = b[1] & 2 != 0,
@@ -50,6 +51,7 @@ pub const Profile = struct {
                 .played = std.mem.readInt(u32, b[22..26], .little),
             },
         };
+        if (self.period > lastCalendarDay) return;
         for (&self.amounts, 0..) |*field, i| {
             @memcpy(field, b[26 + i * 24 ..][0..24]);
             if (field[0] == 0 or field[23] != 0) return;

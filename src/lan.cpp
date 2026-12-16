@@ -1,6 +1,7 @@
 // One listening table, three independent non-blocking TCP streams. The socket
 // determines the seat, never a player number supplied by a client.
 #include <arpa/inet.h>
+#include <array>
 #include <cerrno>
 #include <chrono>
 #include <cstdint>
@@ -16,6 +17,7 @@
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include "game_constants.h"
 
 namespace {
 constexpr uint16_t port=43672;
@@ -31,7 +33,7 @@ struct Header {
 static_assert(sizeof(Header)==8);
 constexpr uint32_t magic=0x53534c4e;
 // The playable bounds and starting layouts are shared client constants.
-constexpr uint8_t version=11;
+constexpr uint8_t version=wire::version;
 using Clock=std::chrono::steady_clock;
 using namespace std::chrono_literals;
 #ifdef SHARDS_TEST
@@ -43,33 +45,66 @@ bool configure(int fd){
         setsockopt(fd,SOL_SOCKET,SO_NOSIGPIPE,&on,sizeof(on))==0 &&
         setsockopt(fd,IPPROTO_TCP,TCP_NODELAY,&on,sizeof(on))==0;
 }
-uint32_t localInterface=0;
-uint32_t chooseAddress(){
+bool privateAddress(uint32_t a){
+    return a>>24==10 || a>>20==0xac1 || a>>16==0xc0a8;
+}
+struct Network {
+    uint32_t address=0,mask=0,index=0;
+    bool host(uint32_t ip) const {
 #ifdef SHARDS_TEST
-    if(testOnly){localInterface=kDNSServiceInterfaceIndexLocalOnly;return INADDR_LOOPBACK;}
+        if(testOnly)return ip==INADDR_LOOPBACK;
+#endif
+        if(!mask || !privateAddress(ip) || (ip&mask)!=(address&mask))return false;
+        const auto hostBits=~mask;
+        return hostBits<=1 || ((ip&hostBits)!=0 && (ip&hostBits)!=hostBits);
+    }
+};
+Network chooseNetwork(){
+#ifdef SHARDS_TEST
+    if(testOnly)return {INADDR_LOOPBACK,0xffffff00,kDNSServiceInterfaceIndexLocalOnly};
 #endif
     ifaddrs *list=nullptr;
-    if(getifaddrs(&list)!=0)return 0;
-    uint32_t result=0;
+    if(getifaddrs(&list)!=0)return {};
+    Network result;
     for(auto p=list;p;p=p->ifa_next){
-        if(!p->ifa_addr || p->ifa_addr->sa_family!=AF_INET ||
+        if(!p->ifa_addr || p->ifa_addr->sa_family!=AF_INET || !p->ifa_netmask ||
            !(p->ifa_flags&IFF_UP) || strncmp(p->ifa_name,"en",2)) continue;
-        auto a=ntohl(reinterpret_cast<sockaddr_in*>(p->ifa_addr)->sin_addr.s_addr);
-        if(a>>24==10 || a>>20==0xac1 || a>>16==0xc0a8){
-            result=a;
-            localInterface=if_nametoindex(p->ifa_name);
+        Network candidate{ntohl(reinterpret_cast<sockaddr_in*>(p->ifa_addr)->sin_addr.s_addr),
+                          ntohl(reinterpret_cast<sockaddr_in*>(p->ifa_netmask)->sin_addr.s_addr),
+                          if_nametoindex(p->ifa_name)};
+        if(candidate.index && candidate.host(candidate.address)){
+            result=candidate;
             if(!strcmp(p->ifa_name,"en0"))break;
         }
     }
     freeifaddrs(list);
     return result;
 }
+bool validCode(uint32_t code){
+    return code/1000000<=255 && code%1000000>=100000;
+}
+// Keep the nine-digit code (last octet + six-digit PIN) for existing clients.
+// Bonjour supplies the missing address bits on wider networks.
+auto addressRecord(uint32_t address){
+    std::array<unsigned char,8> txt={7,'i','p','='};
+    const auto ip=htonl(address);
+    memcpy(txt.data()+4,&ip,sizeof(ip));
+    return txt;
+}
 // The LAN table is an open invitation. Advertise its existing short code
 // on the same interface used by the TCP listener, only until seats lock.
 struct Discovery {
-    DNSServiceRef advert=nullptr,browser=nullptr;
+    DNSServiceRef advert=nullptr,browser=nullptr,resolver=nullptr;
     uint32_t rooms[32]{};
-    bool failed=false;
+    uint32_t resolvedAddress=0;
+    bool failed=false,resolved=false;
+    static bool process(DNSServiceRef ref) {
+        pollfd fd{DNSServiceRefSockFD(ref),POLLIN,0};
+        if(fd.fd<0)return false;
+        const int ready=poll(&fd,1,0);
+        if(ready<=0)return ready==0 || errno==EINTR;
+        return (fd.revents&POLLIN) && DNSServiceProcessResult(ref)==0;
+    }
     static void closeRef(DNSServiceRef &ref) {
         if(ref)DNSServiceRefDeallocate(ref);
         ref=nullptr;
@@ -77,6 +112,7 @@ struct Discovery {
     void stop() {
         closeRef(browser);
         closeRef(advert);
+        closeRef(resolver);
         *this={};
     }
     static const char *service() {
@@ -85,12 +121,38 @@ struct Discovery {
 #endif
         return "_shardstable._tcp";
     }
-    void publish(uint32_t code) {
+    static void registered(DNSServiceRef,DNSServiceFlags,DNSServiceErrorType err,
+                           const char*,const char*,const char*,void *data) {
+        if(err)static_cast<Discovery*>(data)->failed=true;
+    }
+    void pollAdvert() {
+        if(advert && (!process(advert) || failed))closeRef(advert);
+    }
+    void publish(uint32_t code,const Network &local) {
+        char name[48];
+        snprintf(name,sizeof(name),"Shards-v%u-%09u",version,code);
+        const auto txt=addressRecord(local.address);
+        DNSServiceRef ref=nullptr;
+        if(DNSServiceRegister(&ref,0,local.index,name,service(),"local.",nullptr,htons(port),
+                              txt.size(),txt.data(),registered,this)==0)
+            advert=ref;
+    }
+    static void address(DNSServiceRef,DNSServiceFlags,uint32_t,DNSServiceErrorType err,
+                        const char*,const char*,uint16_t servicePort,uint16_t n,const unsigned char *txt,void *data) {
+        auto &self=*static_cast<Discovery*>(data);
+        self.resolved=true;
+        if(err || servicePort!=htons(port) || n!=8 || !txt || memcmp(txt,"\x07ip=",4))return;
+        uint32_t ip;
+        memcpy(&ip,txt+4,sizeof(ip));
+        self.resolvedAddress=ntohl(ip);
+    }
+    void resolve(uint32_t code,const Network &local) {
+        if(~local.mask<=255)return;
         char name[48];
         snprintf(name,sizeof(name),"Shards-v%u-%09u",version,code);
         DNSServiceRef ref=nullptr;
-        if(DNSServiceRegister(&ref,0,localInterface,name,service(),"local.",nullptr,htons(port),0,nullptr,nullptr,nullptr)==0)
-            advert=ref;
+        if(DNSServiceResolve(&ref,0,local.index,name,service(),"local.",address,this)==0)
+            resolver=ref;
     }
     static void event(DNSServiceRef,DNSServiceFlags flags,uint32_t,DNSServiceErrorType err,
                       const char *name,const char*,const char*,void *data) {
@@ -98,8 +160,7 @@ struct Discovery {
         if(err){self.failed=true;return;}
         unsigned v,code;
         char trailing;
-        if(sscanf(name,"Shards-v%3u-%9u%c",&v,&code,&trailing)!=2 || v!=version ||
-            code<1100000 || code>=255000000 || code%1000000<100000)return;
+        if(sscanf(name,"Shards-v%3u-%9u%c",&v,&code,&trailing)!=2 || v!=version || !validCode(code))return;
         uint32_t *free=nullptr;
         for(auto &n:self.rooms){
             if(n==code){if(!(flags&kDNSServiceFlagsAdd))n=0;return;}
@@ -110,13 +171,12 @@ struct Discovery {
     int list(uint32_t *out,int max) {
         if(!browser && !failed){
             DNSServiceRef ref=nullptr;
-            if(!chooseAddress() || DNSServiceBrowse(&ref,0,localInterface,service(),"local.",event,this)!=0)
+            const auto local=chooseNetwork();
+            if(!local.address || DNSServiceBrowse(&ref,0,local.index,service(),"local.",event,this)!=0)
                 failed=true;
             else browser=ref;
         }
-        if(failed)return -1;
-        pollfd fd{DNSServiceRefSockFD(browser),POLLIN,0};
-        if(poll(&fd,1,0)>0 && DNSServiceProcessResult(browser)!=0)failed=true;
+        if(!failed && !process(browser))failed=true;
         if(failed)return -1;
         int n=0;
         for(auto code:rooms)if(code && n<max)out[n++]=code;
@@ -188,10 +248,25 @@ struct Peer {
 struct Table {
     bool host=false;
     int listener=-1;
-    uint32_t address=0,pin=0;
+    Network local;
+    uint32_t last=0,pin=0;
     Peer peers[3];
 } table;
 
+uint32_t destination(const Network &local,uint32_t last,uint32_t resolved){
+    // Without discovery the original code only identifies the last octet.
+    const uint32_t ip=resolved ? resolved : (local.address&~255u)|last;
+    return (ip&255)==last && local.host(ip) ? ip : 0;
+}
+bool dial(Peer &p){
+    const auto ip=destination(table.local,table.last,discovery.resolvedAddress);
+    if(!ip)return false;
+    sockaddr_in addr{};addr.sin_family=AF_INET;addr.sin_port=htons(port);addr.sin_len=sizeof(addr);
+    addr.sin_addr.s_addr=htonl(ip);
+    if(connect(p.fd,(sockaddr*)&addr,sizeof(addr))<0 && errno!=EINPROGRESS)return false;
+    p.connecting=true;
+    return true;
+}
 }
 
 #ifdef SHARDS_TEST
@@ -222,6 +297,7 @@ extern "C" void net_drain(){
     }
 }
 extern "C" int net_lock(){
+    if(!table.host || table.listener<0)return 0;
     // A third player may have connected on the same frame as a duo click.
     // Finish the login before committing the number of seats.
     for(auto &p:table.peers)if(p.fd>=0 && !p.role)return 0;
@@ -238,14 +314,14 @@ extern "C" void net_close(){
 }
 extern "C" int net_open(int server,uint32_t code){
     net_close();table.host=server!=0;
-    table.address=chooseAddress();
-    if(!table.address)return -1;
+    table.local=chooseNetwork();
+    if(!table.local.address || (!table.host && !validCode(code)))return -1;
     sockaddr_in addr{};addr.sin_family=AF_INET;addr.sin_port=htons(port);addr.sin_len=sizeof(addr);
     int fd=socket(AF_INET,SOCK_STREAM,IPPROTO_TCP);
     if(fd<0)return -1;
     if(!configure(fd)){close(fd);return -1;}
     if(table.host){
-        table.listener=fd;addr.sin_addr.s_addr=htonl(table.address);
+        table.listener=fd;addr.sin_addr.s_addr=htonl(table.local.address);
         int on=1;
         if(setsockopt(fd,SOL_SOCKET,SO_REUSEADDR,&on,sizeof(on)) ||
            bind(fd,(sockaddr*)&addr,sizeof(addr)) || listen(fd,3)){net_close();return -1;}
@@ -253,25 +329,25 @@ extern "C" int net_open(int server,uint32_t code){
 #ifdef SHARDS_TEST
         if(testOnly)table.pin=123456;
 #endif
-        const uint32_t room=(table.address&255)*1000000+table.pin;
-        discovery.publish(room);
+        const uint32_t room=(table.local.address&255)*1000000+table.pin;
+        discovery.publish(room,table.local);
         return int(room);
     }
     auto &p=table.peers[0];
-    p.fd=fd;
-    const auto last=code/1000000;
-    if(last==0 || last>254){net_close();return -1;}
+    p.fd=fd;p.received=Clock::now();
+    table.last=code/1000000;
     table.pin=code%1000000;
-    addr.sin_addr.s_addr=htonl((table.address&0xffffff00)|last);
-    if(connect(fd,(sockaddr*)&addr,sizeof(addr))<0 && errno!=EINPROGRESS){net_close();return -1;}
-    p.connecting=true;p.received=Clock::now();
+    discovery.resolve(code,table.local);
+    if(!discovery.resolver && !dial(p)){net_close();return -1;}
     return 0;
 }
 extern "C" int net_accept(){
+    if(table.listener<0)return -1;
+    discovery.pollAdvert();
     sockaddr_in peer{};socklen_t n=sizeof(peer);
     int fd=accept(table.listener,(sockaddr*)&peer,&n);
     if(fd<0)return transient() || errno==ECONNABORTED?0:-1;
-    if((ntohl(peer.sin_addr.s_addr)>>8)==(table.address>>8) && configure(fd)){
+    if(table.local.host(ntohl(peer.sin_addr.s_addr)) && configure(fd)){
         for(auto &p:table.peers)if(p.fd<0){
             p.fd=fd;p.received=Clock::now();
             return 1;
@@ -286,6 +362,11 @@ extern "C" int net_status(int slot){
     if(p.fd<0)return 0;
     const auto now=Clock::now();
     if(now-p.received>(p.role?18s:8s) || (p.remaining && now-p.progress>8s))return -1;
+    if(discovery.resolver){
+        if(Discovery::process(discovery.resolver) && !discovery.resolved && now-p.received<1s)return 0;
+        Discovery::closeRef(discovery.resolver);
+        if(!dial(p))return -1;
+    }
     if(p.connecting){
         pollfd event{p.fd,POLLOUT,0};
         const int ready=poll(&event,1,0);

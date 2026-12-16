@@ -1,4 +1,5 @@
 const layout = @import("layout.zig");
+pub const viewport = @import("viewport.zig");
 // Immediate triangle batches shared by the two Apple targets. Y up, +Z faces the player.
 pub const V = @Vector(3, f32);
 pub const pi: f32 = 3.14159265;
@@ -44,6 +45,8 @@ pub const Input = extern struct {
     lookY: f32 = 0,
     samples: ?[*]const Point = null,
     sampleCount: usize = 0,
+    viewWidth: f32 = viewport.width,
+    viewHeight: f32 = viewport.height,
 };
 pub const Hit = extern struct {
     x: f32 = 0,
@@ -224,18 +227,20 @@ pub fn toRoom(start: u32, t: T) void {
     }
 }
 pub fn ray(p: Point) V {
-    return norm(scene.front * s(scene.focal * 360) + scene.right * s(p.x - 640) + scene.up * s(360 - p.y));
+    return norm(scene.front * s(scene.focal * viewport.cy) + scene.right * s(p.x - viewport.cx) + scene.up * s(viewport.cy - p.y));
 }
 pub fn visible(p: V) bool {
     const delta = p - scene.eye;
     const depth = dot(delta, scene.front);
     if (depth <= layout.near) return false;
-    return @abs(dot(delta, scene.right)) * scene.focal * 360 < 800 * depth and @abs(dot(delta, scene.up)) * scene.focal * 360 < 432 * depth;
+    const scale = scene.focal * viewport.cy;
+    return @abs(dot(delta, scene.right)) * scale < (viewport.fullWidth / 2) * depth and
+        @abs(dot(delta, scene.up)) * scale < (viewport.fullHeight / 2) * depth;
 }
 pub fn project(p: V) Point {
     const delta = p - scene.eye;
-    const k = scene.focal * 360 / @max(0.01, dot(scene.front, delta));
-    return .{ .x = 640 + dot(delta, scene.right) * k, .y = 360 - dot(delta, scene.up) * k };
+    const k = scene.focal * viewport.cy / @max(0.01, dot(scene.front, delta));
+    return .{ .x = viewport.cx + dot(delta, scene.right) * k, .y = viewport.cy - dot(delta, scene.up) * k };
 }
 pub fn packedColor(c: u32, alpha: u32) u32 {
     return ((c & 255) << 16) | (c & 0xff00) | ((c >> 16) & 255) | (alpha << 24);
@@ -352,7 +357,7 @@ pub fn plane(x: f32, y: f32, w: f32, h: f32, c: u32, alpha: u32, k: f32) void {
 }
 pub fn ui() void {
     scene.out.split = scene.out.count;
-    plane(0, 0, 1280, 720, 0xffffff, 255, -1);
+    plane(0, 0, viewport.width, viewport.height, 0xffffff, 255, -1);
 }
 pub fn fill(x: f32, y: f32, w: f32, h: f32, c: u32, alpha: u32) void {
     plane(x, y, w, h, c, alpha, 0);
@@ -393,4 +398,23 @@ test "boxes behind eye still supply light-facing geometry and overflow stops wri
     put(zero, zero, 0, 0);
     try std.testing.expect(frame.failure != null and frame.count == vertexLimit);
     scene = .{};
+}
+
+test "camera picking and clipping agree at the logical center and overscan edges" {
+    const expect = @import("std").testing.expect;
+    defer scene = .{};
+    scene = .{ .eye = v(1, 2, 3), .focal = 1.37 };
+    const center = project(scene.eye + scene.front);
+    try expect(center.x == viewport.cx and center.y == viewport.cy);
+    for ([_]Point{
+        .{ .x = viewport.left + 1, .y = viewport.top + 1 },
+        .{ .x = viewport.width - viewport.left - 1, .y = viewport.height - viewport.top - 1 },
+    }) |pixel| {
+        const p = scene.eye + ray(pixel);
+        const hit = project(p);
+        try expect(visible(p));
+        try expect(@abs(hit.x - pixel.x) < 0.001 and @abs(hit.y - pixel.y) < 0.001);
+    }
+    try expect(!visible(scene.eye + ray(.{ .x = viewport.left - 1, .y = viewport.cy })));
+    try expect(!visible(scene.eye + ray(.{ .x = viewport.cx, .y = viewport.top - 1 })));
 }

@@ -14,6 +14,8 @@ One big silver coin is worth as much as the other three combined. Do you park yo
 
 ## Your first game
 
+Ask the host for the game address before you start. A [Mac release](https://github.com/zzqDeco/shards-and-silver/releases/latest) asks for it once in Terminal when you run `Play.command`. For a source build, set `SHARDS_ONLINE_URL` in the build environment or Xcode build settings first. Use a trusted server in the form `wss://games.example.org/shards/v1/play`. This example address is a placeholder.
+
 **On Mac** · Use an Apple silicon Mac with Xcode, CMake, Ninja and Python 3. Double-click [Play.command](Play.command) on macOS 26 or later. The first build downloads the pinned dependencies. On macOS 14 or 15, run `DRIVER=molten scripts/build.sh` first.
 
 **On iPhone** · Open [Shards.xcodeproj](Shards.xcodeproj) in Xcode, choose your device and development team, then build and run. For a simulator or an existing local signing setup, see the [iPhone guide](docs/development.md#iphone).
@@ -35,7 +37,7 @@ On a shared Mac, sign out before leaving. To switch accounts, press Esc on Mac o
 <details>
 <summary>Can't find a friend's table?</summary>
 
-Use the same protocol 11 build on a trusted private network. Bonjour lists open tables. If discovery is blocked, enter the nine-digit code shown to the host. Tap a wrong digit to replace it. For a code to work, both devices need private IPv4 addresses with the same first three numbers and a path to TCP port 43672. Some guest networks isolate devices.
+Use the same protocol 11 build on a trusted private IPv4 subnet with access to TCP port 43672. Bonjour lists open tables and supplies the host address on wider subnets. You can also enter the host's nine-digit code. Tap a wrong digit to replace it. If Bonjour is blocked, the code works only when the first three numbers of both addresses match. Some guest networks isolate devices.
 
 </details>
 

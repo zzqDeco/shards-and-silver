@@ -82,40 +82,6 @@ fn sleeve(root: V, palm: T, side: f32, flat: bool) void {
     segment(arm.move(0, 0, len * 0.92), 0.284, 0.202, len * 0.08 + 0.046, 0.82, skin, .flat);
 }
 
-// Looking down from the stool: the hip, tabard and belt share the same
-// leather, stitching, bronze fittings and green inlay as the wrist guards.
-pub fn belt(hook: T) void {
-    const waist = hook.move(-0.78, 0, -0.28);
-    const coat = (T{ .p = waist.move(0, -0.16, -0.359).p, .x = waist.x, .y = waist.z, .z = d.Y }).pitch(0.56);
-    segment(coat, 1.54, 0.77, 2.53, 1, 0x123137, .cloth);
-    rect(coat, 0, 0.393, 1.36, 0.192, 0.037, 2.18, 0x104044, .cloth);
-    for ([_]f32{ -1, 1 }) |sign| {
-        rect(coat, sign * 0.094, 0.412, 1.36, 0.018, 0.016, 2.15, 0x956342, .leather);
-        rect(coat.move(sign * 0.38, 0.39, 1.35).yaw(0.11 * sign), 0, 0, 0, 0.113, 0.038, 2.14, 0x113c40, .cloth);
-    }
-    rect(waist, 0, 0.016, 0.017, 1.76, 0.298, 0.149, welt, .leather);
-    rect(waist, 0, 0.018, 0.046, 1.74, 0.234, 0.154, cuff, .leather);
-    for ([_]f32{ -1, 1 }) |side| {
-        const leg = waist.move(side * 0.36, -0.385, 0.16).yaw(0.12 * side);
-        segment(leg.move(0, 0, -0.52), 0.70, 0.58, 1.40, 0.81, 0x332631, .cloth);
-        segment(leg.move(0, 0.17, -0.29), 0.655, 0.32, 0.99, 0.74, 0x145252, .cloth);
-        rect(leg, 0, 0.28, 0.47, 0.553, 0.048, 0.074, 0x916040, .leather);
-        for (0..7) |j| {
-            const x = side * (0.25 + 0.091 * d.fl(j));
-            rect(waist, x, 0.124, 0.126, 0.047, 0.011, 0.009, 0xd79e5d, .flat);
-        }
-        rect(waist, side * 0.55, 0, 0.132, 0.089, 0.35, 0.059, welt, .leather);
-        rect(waist, side * 0.55, 0.11, 0.169, 0.045, 0.042, 0.019, gilt, .brass);
-    }
-    const clasp = waist.move(0, 0.02, 0.16).pitch(-0.36);
-    d.box(clasp, 0.39, 0.293, 0.082, gilt, .brass);
-    rect(clasp, 0, 0, 0.045, 0.334, 0.246, 0.034, welt, .leather);
-    d.box(clasp.move(0, 0, 0.071).roll(d.pi * 0.25), 0.155, 0.155, 0.061, 0x177671, .metal);
-    rect(hook, 0, 0, -0.073, 0.226, 0.166, 0.20, welt, .leather);
-    rect(hook, 0, 0.03, -0.044, 0.221, 0.15, 0.116, 0x88502c, .leather);
-    rect(hook, 0, 0.085, 0.03, 0.24, 0.037, 0.095, gilt, .brass);
-}
-
 fn tip(t: T, width: f32, len: f32) void {
     segment(t, width, width * 0.85, len * 0.81, 0.9, knuckle, .flat);
     segment(t.move(0, 0, len * 0.8), width * 0.906, width * 0.77, len * 0.20, 0.67, 0xce8c68, .flat);

@@ -29,6 +29,7 @@ static bool placeMug(float x,float yaw) {
     body_read(crest,&p);
     if (std::abs(p.x-x)>.001f || std::abs(p.z-2)>.001f) return false;
     body_place(cup,0,.485f,0,yaw);
+    body_place(cup,0,.485f,0,yaw);
     body_read(cup,&p);
     if (p.speed || body_spin(cup) || p.y!=.485f || std::abs(p.qy-std::sin(yaw/2))>.0001f) return false;
     body_launch(crest,0,-5,0,0);
@@ -78,6 +79,7 @@ int main() {
         int id=body_add(0,float(i),0,0,.2f,.2f,.2f,0,0,.3f,.2f);
         if(id!=(i==64?-1:i))return 5;
     }
+    physics_close();
     physics_close();
     puts("PASS full body table reports -1 and tears down without an invalid handle");
     for(const Shot &shot:{center,left,right}) {

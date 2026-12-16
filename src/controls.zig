@@ -84,8 +84,7 @@ pub fn cancellable(g: *const r.Game, in: d.Input) bool {
 }
 
 pub fn cancelRequested(g: *r.Game, in: d.Input) bool {
-    if (g.help or (g.phase != .aim and g.phase != .rolling)) return false;
-    if ((in.cancel != 0 or in.keys & 1 != 0) and cancellable(g, in)) {
+    if (!g.help and (in.cancel != 0 or in.keys & 1 != 0) and cancellable(g, in)) {
         cancel(g);
         return true;
     }
@@ -190,14 +189,42 @@ fn adjust(g: *r.Game, in: d.Input) bool {
 // A pull near the edge must still be able to reach full force. Intersect
 // the drag direction with the safe rectangle; the input scale is smooth
 // as the player steers along its boundary.
-fn force(p: d.Point, dx: f32, dy: f32, len: f32) f32 {
+fn force(p: d.Point, dx: f32, dy: f32, len: f32, in: d.Input) f32 {
     if (@round(len) <= returnRadius) return 0;
+    // The blit crops a centered area, including overscan on wider/taller screens.
+    const x = p.x - d.viewport.cx;
+    const y = p.y - d.viewport.cy;
     var travel: f32 = 170;
-    if (dx != 0) travel = @min(travel, (if (dx > 0) p.x - 12 else 1268 - p.x) * len / @abs(dx));
-    if (dy != 0) travel = @min(travel, (if (dy > 0) 708 - p.y else p.y - 12) * len / @abs(dy));
+    if (dx != 0) travel = @min(travel, (in.viewWidth / 2 - 12 + (if (dx > 0) x else -x)) * len / @abs(dx));
+    if (dy != 0) travel = @min(travel, (in.viewHeight / 2 - 12 + (if (dy > 0) -y else y)) * len / @abs(dy));
     // Ease into a short shot while leaving the full-strength endpoint fixed.
     const stretch = d.clamp((len - returnRadius) / @max(12, travel - returnRadius));
     return 0.04 + 0.96 * stretch * (0.72 + 0.28 * stretch);
+}
+
+test "force reaches full strength at the actual crop edge on both axes" {
+    const expect = @import("std").testing.expect;
+    var in = d.Input{ .dt = 0, .x = 0, .y = 0, .keys = 0, .down = 0, .pressed = 0, .released = 0, .cancel = 0 };
+    for (r.sides) |side| {
+        const p = d.Point{ .x = d.viewport.cx + side * (d.viewport.cx - 42), .y = d.viewport.cy + side * (d.viewport.cy - 42) };
+        in.viewWidth = d.viewport.width;
+        in.viewHeight = d.viewport.height;
+        try expect(force(p, -side * 30, 0, 30, in) == 1);
+        try expect(force(p, 0, side * 30, 30, in) == 1);
+        in.viewWidth = 1560; // 19.5:9
+        try expect(force(p, -side * 30, 0, 30, in) < 0.2);
+        try expect(force(p, -side * 170, 0, 170, in) == 1);
+        in.viewHeight = d.viewport.fullHeight;
+        try expect(force(p, 0, side * 30, 30, in) < 0.2);
+        try expect(force(p, 0, side * 102, 102, in) == 1);
+    }
+}
+
+test "repeated fine aim rotations retain unit length" {
+    var g = r.Game{ .phase = .aim, .controls = .{ .precision = true }, .aim = d.X };
+    const in = d.Input{ .dt = 1.0 / 60.0, .x = 0, .y = 0, .keys = 0, .turn = 1, .down = 0, .pressed = 0, .released = 0, .cancel = 0 };
+    for (0..10_000) |_| _ = update(&g, in);
+    try @import("std").testing.expect(@abs(d.dot(g.aim, g.aim) - 1) < 1e-6);
 }
 
 // SDL can deliver an entire flick and return between two draws. The
@@ -229,7 +256,7 @@ fn pull(g: *r.Game, in: d.Input) bool {
     const len2 = dx * dx + dy * dy;
     if (in.pressed == 0) c.held += in.dt;
     if (len2 > clickSlop * clickSlop) c.pulled = true;
-    g.power = force(g.start, dx, dy, @sqrt(len2));
+    g.power = force(g.start, dx, dy, @sqrt(len2), in);
     if (g.power > 0) {
         g.aim = d.norm(c.right * s(dx) + c.forward * s(dy));
         snap(g);
@@ -285,7 +312,7 @@ fn readInput(g: *r.Game, in: d.Input) bool {
     if (c.precision) {
         const angle = in.turn * in.dt * 0.72 + dx * 0.004;
         const right = d.cross(g.aim, d.Y);
-        g.aim = g.aim * s(@cos(angle)) + right * s(@sin(angle));
+        g.aim = d.norm(g.aim * s(@cos(angle)) + right * s(@sin(angle)));
         g.power = @min(1, @max(0.04, g.power + in.wheel * 0.01 + in.lift * in.dt * 0.52));
         return in.keys & 2 != 0;
     }

@@ -1,4 +1,5 @@
 #import <Foundation/Foundation.h>
+#include "game_constants.h"
 
 static NSString *playerSession;
 // Non-secret, single-use hint returned by the server after authentication.
@@ -34,7 +35,7 @@ static NSURL *endpoint() {
     NSMutableArray<NSData *> *inbox[3];
     NSMutableArray<NSData *> *outbox;
     int seat, waiting;
-    BOOL failed, leaving, ranked, paused, single, ended, login;
+    BOOL failed, leaving, ranked, paused, pauseSeen, single, ended, login, received;
     uint64_t game;
     uint32_t receipt[6];
 }
@@ -54,36 +55,47 @@ static NSURL *endpoint() {
 }
 
 - (void)open:(NSURL *)url layout:(uint8_t)layout operation:(uint8_t)op reference:(uint64_t)ref {
-    NSURLSessionConfiguration *config = NSURLSessionConfiguration.ephemeralSessionConfiguration;
-    config.HTTPShouldSetCookies = NO;
-    config.URLCredentialStorage = nil;
-    config.timeoutIntervalForRequest = 12;
-    session = [NSURLSession sessionWithConfiguration:config delegate:self delegateQueue:nil];
-    for (auto &queue : inbox) queue = [NSMutableArray array];
-    outbox = [NSMutableArray array];
-    if (op!='S') {
-        NSURLComponents *rankedURL=[NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO];
-        rankedURL.path=@"/shards/v1/ranked";
-        url=rankedURL.URL;
+    @synchronized(self) {
+        if (url && op!='S') {
+            NSURLComponents *rankedURL=[NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO];
+            rankedURL.path=@"/shards/v1/ranked";
+            url=rankedURL.URL;
+        }
+        if (!url) { failed=YES; return; }
+        ranked = op == 'R' || op == 'U';
+        single = op == 'P' || op == 'G';
+        for (auto &queue : inbox) queue = [NSMutableArray array];
+        outbox = [NSMutableArray array];
+        NSURLSessionConfiguration *config = NSURLSessionConfiguration.ephemeralSessionConfiguration;
+        config.HTTPShouldSetCookies = NO;
+        config.URLCredentialStorage = nil;
+        config.timeoutIntervalForRequest = 12;
+        session = [NSURLSession sessionWithConfiguration:config delegate:self delegateQueue:nil];
+        NSMutableURLRequest *request=[NSMutableURLRequest requestWithURL:url];
+        if (op!='S' && playerSession)
+            [request setValue:[@"Bearer " stringByAppendingString:playerSession] forHTTPHeaderField:@"Authorization"];
+        if (ranked) [request setValue:@"2" forHTTPHeaderField:@"X-Shards-Results"];
+        socket = [session webSocketTaskWithRequest:request];
+        socket.maximumMessageSize = wire::snapshotBytes;
+        [socket resume];
+        uint8_t hello[12] = {'S',op,wire::version,layout};
+        memcpy(hello+4, &ref, 8);
+        [self send:[NSData dataWithBytes:hello length:op == 'P' || op == 'S' ? 4 : 12]];
+        [self receive];
+        // A stalled hello after a successful upgrade is bounded too. A fresh
+        // socket after HTTP renewal gets its own deadline.
+        __weak SSRelay *visit = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 15*NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+            [visit expireHello];
+        });
     }
-    NSMutableURLRequest *request=[NSMutableURLRequest requestWithURL:url];
-    if (op!='S' && playerSession)
-        [request setValue:[@"Bearer " stringByAppendingString:playerSession] forHTTPHeaderField:@"Authorization"];
-    if (op=='R'||op=='U') [request setValue:@"2" forHTTPHeaderField:@"X-Shards-Results"];
-    socket = [session webSocketTaskWithRequest:request];
-    socket.maximumMessageSize = 1684;
-    [socket resume];
-    ranked = op == 'R' || op == 'U';
-    single = op == 'P' || op == 'G';
-    uint8_t hello[12] = {'S',op,11,layout};
-    memcpy(hello+4, &ref, 8);
-    [self send:[NSData dataWithBytes:hello length:op == 'P' || op == 'S' ? 4 : 12]];
-    [self receive];
 }
 
 - (void)finish {
     [socket cancelWithCloseCode:NSURLSessionWebSocketCloseCodeNormalClosure reason:nil];
     [session invalidateAndCancel];
+    socket=nil;
+    session=nil;
 }
 
 - (void)stop {
@@ -91,15 +103,21 @@ static NSURL *endpoint() {
     [self finish];
 }
 
+- (void)expireHello {
+    @synchronized(self) {
+        if (!failed && !leaving && !waiting && !seat && !inbox[0].count) [self stop];
+    }
+}
+
 - (BOOL)accept:(NSData *)data {
     const auto *b = (const uint8_t *)data.bytes;
-    if ((single || ranked) && data.length == 1 && b[0]=='I') {login=YES;return NO;}
+    if ((single || ranked) && !seat && !waiting && data.length == 1 && b[0]=='I') {login=YES;return NO;}
     if (single) {
-        if (data.length != 98 || b[0] != 'A') return NO;
+        if (data.length != wire::accountBytes || b[0] != 'A') return NO;
         [inbox[0] addObject:data];
         return YES;
     }
-    if (ranked && data.length == 1 && b[0] == 'D') {
+    if (ranked && data.length == 1 && (b[0] == 'D' || b[0] == 'X')) {
         ended = YES;
         return NO;
     }
@@ -116,24 +134,27 @@ static NSURL *endpoint() {
         return YES;
     }
     if (ranked && (data.length == 13 || data.length == 18) && b[0] == 'T') {
+        if (received || (data.length == 18 && b[13]>15)) return NO;
         memcpy(receipt,b+1,12);
         if (data.length == 18) {
             receipt[3]=b[13];
             memcpy(&receipt[4],b+14,4);
             receipt[5]=1;
         }
+        received=YES;
         paused=NO;
         return YES;
     }
     if (ranked && data.length == 2 && b[0] == 'P') {
         paused = b[1] != 0;
+        if (paused) pauseSeen=YES;
         return YES;
     }
     unsigned slot = 0;
     if (seat == 1 && !ranked) {
-        if (data.length != 44 || (b[0] < 2 || b[0] > 4)) return NO;
+        if (data.length != wire::moveBytes || (b[0] < 2 || b[0] > 4)) return NO;
         slot = b[0]-2;
-    } else if (data.length != 1684) return NO;
+    } else if (data.length != wire::snapshotBytes) return NO;
     if (inbox[slot].count >= 64) return NO;
     [inbox[slot] addObject:data];
     return YES;
@@ -142,7 +163,11 @@ static NSURL *endpoint() {
 - (void)receive {
     [socket receiveMessageWithCompletionHandler:^(NSURLSessionWebSocketMessage *msg,NSError *error){
         @synchronized(self) {
-            if (self->leaving || self->failed) return;
+            if (self->failed) return;
+            if (self->leaving) {
+                if (error) [self finish];
+                return;
+            }
             if (error || ![self accept:msg.data]) {
                 [self stop];
                 return;
@@ -161,6 +186,7 @@ static NSURL *endpoint() {
     auto *msg = [[NSURLSessionWebSocketMessage alloc] initWithData:outbox.firstObject];
     [socket sendMessage:msg completionHandler:^(NSError *error) {
         @synchronized(self) {
+            if (!self->socket) return;
             if (error) { [self stop]; return; }
             [self->outbox removeObjectAtIndex:0];
             [self flush];
@@ -178,11 +204,19 @@ static NSURL *endpoint() {
 }
 
 - (int)status {
-    @synchronized(self) { return login ? -3 : failed ? -1 : (seat ? seat+3 : waiting); }
+    @synchronized(self) {
+        if (login) return -3;
+        if (ended) return -2;
+        // Preserve a paid seat even when the socket closes before the first
+        // frame. The game can then drain a replay or resume the same match.
+        if (failed && !(ranked && seat)) return -1;
+        return seat ? seat+3 : waiting;
+    }
 }
 
 - (int)read:(int)slot into:(void *)dst length:(unsigned)n {
     @synchronized(self) {
+        if (slot<0 || slot>=3) return -1;
         NSData *data = inbox[slot].firstObject;
         if (login) return -3;
         if (!data) return ended ? -2 : failed ? -1 : 0;
@@ -197,13 +231,37 @@ static NSURL *endpoint() {
     @synchronized(self) { return game; }
 }
 - (int)progress:(uint32_t *)dst {
-    @synchronized(self) { memcpy(dst,receipt,sizeof(receipt)); return paused; }
+    @synchronized(self) {
+        // A legacy receipt can be all zeros. Presence is independent of its
+        // contents, and an accepted packet survives a subsequent close.
+        if (received) { memcpy(dst,receipt,sizeof(receipt)); return 2; }
+        if (failed) return -1;
+        // Preserve a pause boundary even if P1 and P0 arrived in one frame.
+        if (pauseSeen) { pauseSeen=NO; return 1; }
+        return paused ? 1 : 0;
+    }
+}
+
+- (void)expireDrain {
+    @synchronized(self) {
+        if (leaving && session) [self finish];
+    }
 }
 
 - (void)leave {
     @synchronized(self) {
+        if (leaving) return;
         leaving = YES;
-        if (!seat || !outbox.count) [self finish];
+        if (failed || ranked || seat!=1 || !outbox.count) {
+            [self finish];
+            return;
+        }
+        // Only a casual host has a final departure frame to drain. A dead
+        // peer must not keep the session and its delegate alive indefinitely.
+        __weak SSRelay *visit = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+            [visit expireDrain];
+        });
     }
 }
 @end
@@ -214,7 +272,7 @@ static SSRelay *current;
 static struct {
     unsigned layout,op;
     uint64_t reference;
-    bool retried;
+    bool retried, renewalFailed;
 } request;
 
 static void connectRelay() {
@@ -223,29 +281,37 @@ static void connectRelay() {
     [current open:endpoint() layout:request.layout operation:request.op reference:request.reference];
 }
 
+static void renewed(SSRelay *rejected,NSString *device,NSInteger http,NSDictionary *reply) {
+    if(deviceToken!=device)return; // signed out or switched during the request
+    renewing=false;
+    if(http==401){
+        rejectLogin();
+        return;
+    }
+    if(http!=200 || !validToken(reply[@"session"])){
+        if(current==rejected)request.renewalFailed=true;
+        return;
+    }
+    playerSession=reply[@"session"];
+    if(current==rejected){
+        request.retried=true;
+        connectRelay();
+    }
+}
+
 // The authority sends I only before accepting a hello. Retry that original
 // hello once, never an accepted move, a socket close or an ambiguous error.
 static int authenticated(int result) {
     if(result!=-3)return result;
     if(!deviceToken){playerSession=nil;return -3;}
-    if(request.retried)return -1;
+    if(request.renewalFailed)return -1;
+    if(request.retried){rejectLogin();return -3;}
     if(renewing)return 0;
     renewing=true;
     SSRelay *rejected=current;
     NSString *device=deviceToken;
     accountPost(@"login",@{},device,^(NSInteger http,NSDictionary *reply){
-        if(deviceToken!=device)return; // signed out or switched during the request
-        renewing=false;
-        if(http==401){
-            forgetDevice(device);
-            clearLogin();
-            status=Ready;
-            return;
-        }
-        if(current==rejected)request.retried=true;
-        if(http!=200 || !validToken(reply[@"session"]))return;
-        playerSession=reply[@"session"];
-        if(current==rejected)connectRelay();
+        renewed(rejected,device,http,reply);
     });
     return 0;
 }
@@ -255,12 +321,11 @@ extern "C" int relay_configured() {
     return available;
 }
 extern "C" void relay_open(unsigned layout, unsigned op, uint64_t reference) {
-    if(renewing && current && op=='U' && request.op==op && request.reference==reference)return;
-    request={layout,op,reference,false};
+    request={layout,op,reference,false,false};
     connectRelay();
 }
 extern "C" uint64_t relay_match() { return [current matchID]; }
-extern "C" int relay_progress(uint32_t *dst) { return [current progress:dst]; }
+extern "C" int relay_progress(uint32_t *dst) { return current ? [current progress:dst] : -1; }
 extern "C" int relay_status() { return authenticated([current status]); }
 extern "C" int relay_read(int slot,void *p,unsigned n) {
     return authenticated([current read:slot into:p length:n]);

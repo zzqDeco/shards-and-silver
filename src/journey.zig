@@ -1,4 +1,6 @@
 const layout = @import("layout.zig");
+const inn = @import("inn.zig");
+const table = @import("table.zig");
 // Shared world-space marks for the travellers, door and first-person lens.
 const std = @import("std");
 const d = @import("draw.zig");
@@ -68,7 +70,7 @@ fn roam(g: *const r.Game) View {
     const a = g.inn;
     const walk = standing(a);
     if (a.seat) |seat| {
-        const seated = View{ .eye = seat.pos + v(0, 3.96, 0), .yaw = seat.yaw, .pitch = 0.46, .zoom = 1.35, .bar = 1 };
+        const seated = View{ .eye = seat.pos + v(0, inn.seatedEye, 0), .yaw = seat.yaw, .pitch = 0.46, .zoom = 1.35, .bar = 1 };
         return walk.blend(seated, ease(a.sit));
     }
     return walk.blend(stool(g.clock), ease(a.sit));
@@ -104,7 +106,7 @@ fn board(g: *const r.Game, hall: View) View {
 
 fn tray(g: *const r.Game) View {
     const i = g.localPlayer();
-    const eye = r.seats[i] + v(0, 5.36, 0);
+    const eye = r.seats[i] + v(0, inn.seatedEye / inn.tableScale, 0);
     const center = (r.spawn(g.table, i) + r.cupAnchor(g.table, i).p) * s(0.5);
     return View.toward(eye, center + inward(i) * s(1.39), 1.52);
 }
@@ -116,8 +118,7 @@ fn walkIn(g: *const r.Game, t: f32) View {
     return view;
 }
 
-// Look up from the cup to the two arriving silhouettes. Keep the far and
-// side chairs inside the same frame while the knights pull them forward.
+// Follow the actual approach of all guests, including both side stools.
 pub fn guests(g: *const r.Game, time: f32) View {
     const seat = tray(g);
     const i = g.localPlayer();
@@ -125,13 +126,12 @@ pub fn guests(g: *const r.Game, time: f32) View {
     var target = d.zero;
     for (0..g.players) |id| {
         if (id == i) continue;
-        const right = d.cross(inward(id), d.Y);
-        const age = time - d.fl(r.arrivalIndex(g, id)) * 0.32;
-        target += r.seats[id] + right * s(2.10 * (1 - span(age, 0.40, 1.22)));
+        const age = time - d.fl(r.arrivalIndex(g, id)) * r.guestStagger;
+        const guest = table.approach(table.seat(g, id), age);
+        target += r.boardPoint(g, guest.move(0, 3.56, 0).p);
     }
     target /= s(d.fl(g.players - 1));
-    target[1] = 0.53;
-    const look = View.toward(seat.eye, target, 1.39);
+    const look = View.toward(seat.eye, target, if (g.players == 2) 1.39 else 1.22);
     return seat.blend(look, span(time, 0, 0.76));
 }
 
@@ -142,7 +142,7 @@ pub fn setting(g: *const r.Game, initial: View) View {
     const close = span(g.time, 0.04, 0.62) * (1 - span(g.time, 0.83, 1.72));
     const forward = inward(g.localPlayer());
     const eye = home.eye + d.Y * s(1.32 - 0.83 * close) - forward * s(0.75) - d.cross(forward, d.Y) * s(1.24 * close);
-    return initial.blend(View.toward(eye, look, 1.24 + 1.07 * close), span(g.time, 0, 0.60));
+    return initial.blend(View.toward(eye, look, 1.24 + 0.56 * close), span(g.time, 0, 0.60));
 }
 
 pub fn enter(g: *const r.Game) View {

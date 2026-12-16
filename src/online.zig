@@ -5,12 +5,14 @@ const ui = @import("ui.zig");
 const d = @import("draw.zig");
 const r = @import("rules.zig");
 const controls = @import("controls.zig");
+const wire = @import("wire.zig");
 extern fn account_logout() void;
 extern fn account_resume(layout: *u32, role: *u32) u64;
 extern fn relay_configured() c_int;
 extern fn relay_open(layout: u32, op: u32, reference: u64) void;
 extern fn relay_match() u64;
-extern fn relay_progress(receipt: *[6]u32) c_int;
+const Progress = enum(c_int) { closed = -1, active, paused, received };
+extern fn relay_progress(receipt: *[6]u32) Progress;
 extern fn relay_status() c_int;
 extern fn relay_read(slot: c_int, p: *anyopaque, n: u32) c_int;
 extern fn relay_write(p: *const anyopaque, n: u32) void;
@@ -38,8 +40,12 @@ pub const State = struct {
     matchID: u64 = 0,
     // LP before/after, placements, forfeited seats, token prize, detailed receipt.
     receipt: [6]u32 = @splat(0),
+    receivedReceipt: bool = false,
+    receiptClosed: bool = false,
     paused: bool = false,
+    rejoin: enum { none, backoff, connecting, awaiting_snapshot } = .none,
     retry: f32 = 0,
+    backoff: f32 = 0.5,
     elapsed: f32 = 0,
     queue: enum { off, connecting, waiting, unavailable } = .off,
     mode: Mode = .solo,
@@ -76,6 +82,21 @@ pub const State = struct {
     pub fn visibleTables(self: *const State) []const u32 {
         return self.found[self.offset..@min(self.offset + 4, self.foundCount)];
     }
+
+    fn poseDue(self: *State, dt: f32, phase: r.State, online: bool, impact: bool) bool {
+        if (self.links == 1) return false;
+        const interval: f32 = if (online) 1.0 / 18.0 else 1.0 / 30.0;
+        const event = self.live != self.sentLive or phase != self.sentPhase or
+            self.links != self.sentLinks or (!online and impact);
+        self.nextPose -= dt;
+        if (!event and self.nextPose > 0) return false;
+        // Keep fractional frame time, without a catch-up burst after a stall.
+        self.nextPose = if (event or self.nextPose <= -interval) interval else self.nextPose + interval;
+        self.sentLive = self.live;
+        self.sentPhase = phase;
+        self.sentLinks = self.links;
+        return true;
+    }
 };
 fn departure(g: *const r.Game, seat: u32) ?Notice {
     if (g.phase == .finish) return null;
@@ -99,9 +120,12 @@ fn leave(g: *r.Game, hint: ?Notice) void {
         g.net = .{ .mode = .entering, .length = g.net.length, .digits = g.net.digits, .errorHint = hint };
         return;
     }
+    const noBoard = g.net.rejoin != .none and !g.net.live;
     if (g.inn.mode == .online) relay_close() else if (g.net.mode == .host) net_drain() else net_close();
     g.net = .{ .errorHint = hint, .mode = if (hint == null) .solo else .failed };
     if (g.phase != .returning) g.enter(if (g.phase == .choose) .welcome else .returning);
+    // No real board was shown during a cold reconnect. Don't animate leaving one.
+    if (noBoard) g.enter(.welcome);
 }
 
 pub const Move = extern struct {
@@ -222,7 +246,7 @@ pub const Snapshot = extern struct {
 
 comptime {
     // server/room.go routes snapshots by their embedded recipient.
-    if (@sizeOf(Move) != 44 or @sizeOf(Snapshot) != 1684 or @offsetOf(Snapshot, "gesture") != 20)
+    if (@sizeOf(Move) != wire.moveBytes or @sizeOf(Snapshot) != wire.snapshotBytes or @offsetOf(Snapshot, "gesture") != wire.roleOffset)
         @compileError("Update the relay protocol before changing the wire format");
 }
 
@@ -314,7 +338,9 @@ fn sync(g: *r.Game, p: *const Snapshot, state: r.State) void {
         g.contacts[g.contactCount] = h;
         g.contactCount += 1;
     }
-    if (p.drop > g.drop) r.sound(4, 0.55);
+    const buffered = state == .rolling and g.inn.mode == .online;
+    const dropped = p.drop > 0 and (p.drop > g.drop or p.lost != g.lost);
+    if (!buffered and (dropped or (changed and p.drop > 0 and g.net.motion.pendingDrop()))) r.sound(4, 0.55);
     g.drop = p.drop;
     g.lost = p.lost;
     for (0..r.maxPlayers) |i| {
@@ -330,7 +356,7 @@ fn sync(g: *r.Game, p: *const Snapshot, state: r.State) void {
     const pawn = p.poses[p.player];
     g.velocity = if (state == .rolling and p.time == 0) g.shotVelocity else d.v(pawn.vx, pawn.vy, pawn.vz);
     if (changed) g.net.motion.count = 0;
-    if (state == .rolling and g.inn.mode == .online) g.net.motion.record(g, &p.poses);
+    if (buffered) g.net.motion.record(g, &p.poses, p.contacts[0..p.count], dropped);
     if (r.tracing() and changed and state == .settle) {
         _ = printf(
             "LAN guest round %d shots=%d/%d/%d/%d awards=%d,%d,%d,%d totals=%d/%d/%d/%d nearest=%d,%d,%d,%d alive=%u\n",
@@ -381,47 +407,85 @@ pub fn resumeSignedIn(g: *r.Game) void {
 }
 
 pub fn restoreSeat(g: *r.Game, id: u64, table: usize, role: u8) void {
+    if (id == 0 or role == 0 or role > r.maxPlayers or table >= r.maps.len) return;
     const inn = @import("inn.zig");
     const seat = inn.desks[0].chairs()[0];
-    g.* = .{
-        .language = g.language,
-        .muted = g.muted,
-        .clock = g.clock,
-        .inn = .{ .mode = .online, .ranked = true, .seat = seat, .pos = d.v(seat.pos[0] + 1.45, inn.entrance[1], seat.pos[2] + 0.4), .yaw = seat.yaw, .sit = 1 },
-        .table = table,
-        .nextTable = 1 - table,
-        .role = role,
-        .net = .{ .matchID = id, .mode = .guest, .links = r.fullMask, .waiting = r.fullMask, .locked = true, .paused = true, .elapsed = 0.01 },
-    };
+    g.* = g.resetPreserving();
+    g.inn = .{ .mode = .online, .ranked = true, .seat = seat, .pos = d.v(seat.pos[0] + 1.45, inn.entrance[1], seat.pos[2] + 0.4), .yaw = seat.yaw, .sit = 1 };
+    g.table = table;
+    g.nextTable = 1 - table;
+    g.role = role;
+    g.net = .{ .matchID = id, .mode = .guest, .links = r.fullMask, .waiting = r.fullMask, .locked = true, .paused = true, .rejoin = .backoff };
     g.layout();
     g.enter(.aim);
 }
 
+fn pauseSeat(g: *r.Game) void {
+    // The referee clears unconsumed moves at the pause boundary. Never
+    // re-send the old release if the same turn is still active on resume.
+    g.net.pending = null;
+    g.net.lastAction = null;
+    g.net.heartbeat = 0;
+    if (g.phase == .aim and g.player == g.localPlayer()) controls.cancel(g);
+    g.net.paused = true;
+}
+
+fn interrupted(g: *r.Game) void {
+    if (g.net.rejoin != .none) {
+        g.net.retry = g.net.backoff;
+        g.net.backoff = @min(8, 2 * g.net.backoff);
+    }
+    pauseSeat(g);
+    g.net.rejoin = .backoff;
+}
+
+fn pausedInput(g: *r.Game, in: d.Input) void {
+    g.clock += in.dt;
+    _ = r.toolbar(g, in);
+}
+
+// Only a failed attempt arms the retry timer. The native transport bounds
+// each handshake separately, including the one after a token refresh.
 fn reconnect(g: *r.Game, in: d.Input) void {
     g.net.elapsed += in.dt;
     if (g.net.elapsed >= 120) return leave(g, .disconnected);
-    g.net.retry -= in.dt;
-    if (g.net.retry <= 0) {
-        relay_open(@intCast(g.table), 'U', g.net.matchID);
-        g.net.retry = 1.5;
+    if (g.net.rejoin == .backoff) {
+        g.net.retry -= in.dt;
+        if (g.net.retry <= 0) {
+            relay_open(@intCast(g.table), 'U', g.net.matchID);
+            g.net.rejoin = .connecting;
+        }
         return;
     }
     const status = relay_status();
-    if (status == -3) {
-        account_logout();
-        return leave(g, .disconnected);
-    }
-    if (status == g.role + 3 and relay_match() == g.net.matchID) {
-        g.net.retry = 0;
-        g.net.elapsed = 0;
-        g.net.lastAction = null;
-        if (r.tracing()) _ = printf("Ranked rejoined original seat=%u\n", @as(c_uint, g.role));
+    if (status == 0) return;
+    if (status == -1) return interrupted(g);
+    if (status < 0 or status != g.role + 3 or relay_match() != g.net.matchID) return leave(g, .disconnected);
+    g.net.rejoin = .awaiting_snapshot;
+    if (r.tracing()) _ = printf("Ranked rejoined original seat=%u\n", @as(c_uint, g.role));
+}
+
+fn pollReceipt(g: *r.Game) void {
+    if (g.net.receivedReceipt or g.net.receiptClosed) return;
+    switch (relay_progress(&g.net.receipt)) {
+        .closed => g.net.receiptClosed = true,
+        .received => {
+            g.net.receivedReceipt = true;
+            g.inn.profile.rank = .{ .lp = g.net.receipt[1], .played = g.net.receipt[2] };
+            if (r.tracing()) _ = printf("Ranked result before=%u after=%u played=%u\n", g.net.receipt[0], g.net.receipt[1], g.net.receipt[2]);
+        },
+        .active, .paused => {},
     }
 }
 fn guest(g: *r.Game, in: d.Input) void {
     const ranked = g.net.matchID != 0;
-    if (ranked and g.net.elapsed > 0) return reconnect(g, in);
+    g.contactCount = 0;
+    if (ranked and (g.net.rejoin == .backoff or g.net.rejoin == .connecting)) {
+        pausedInput(g, in);
+        return reconnect(g, in);
+    }
     if (ranked and g.phase == .finish) {
+        pollReceipt(g);
         localInput(g, in);
         if (g.phase == .returning) leave(g, null);
         return;
@@ -429,16 +493,12 @@ fn guest(g: *r.Game, in: d.Input) void {
     const status = if (g.inn.mode == .online) 1 else net_status(0);
     if (status < 0) return leave(g, if (g.net.mode == .joining) .rejected else if (g.phase == .finish) null else .disconnected);
     if (status == 0) return;
-    g.contactCount = 0;
     var p: Snapshot = undefined;
     while (true) {
         const got = read(g, 0, &p, @sizeOf(Snapshot));
         if (ranked and got < 0) {
-            if (g.phase == .finish) break;
             if (got == -2 or got == -3) return leave(g, .disconnected);
-            g.net.paused = true;
-            g.net.elapsed = 0.01;
-            return;
+            return interrupted(g);
         }
         if (got < 0) return leave(g, if (g.net.mode == .joining) .rejected else if (g.phase == .finish) null else .disconnected);
         if (got == 0) break;
@@ -446,6 +506,7 @@ fn guest(g: *r.Game, in: d.Input) void {
         if (!p.valid() or (p.gesture.role == 1 and g.net.matchID == 0)) return leave(g, .invalid_table);
         const role = p.gesture.role;
         const state: r.State = @fromBackingInt(@intCast(p.gesture.phase));
+        if (ranked and (p.gesture.table != g.table or (state != .aim and state != .rolling and state != .settle and state != .finish))) return leave(g, .invalid_table);
         g.net.links = p.connected_mask;
         g.net.waiting = p.ready_mask;
         if (g.net.mode == .joining) {
@@ -502,20 +563,37 @@ fn guest(g: *r.Game, in: d.Input) void {
             _ = printf("LAN opening positionError=%.6f\n", @as(f64, @sqrt(gap)));
         }
         g.net.live = true;
+        if (g.net.rejoin == .awaiting_snapshot) {
+            g.net.rejoin = .none;
+            g.net.elapsed = 0;
+            g.net.retry = 0;
+            g.net.backoff = 0.5;
+        }
         sync(g, &p, state);
         if (ranked and state == .finish) {
-            _ = relay_progress(&g.net.receipt);
-            g.inn.profile.rank = .{ .lp = g.net.receipt[1], .played = g.net.receipt[2] };
-            if (r.tracing()) _ = printf("Ranked result before=%u after=%u played=%u\n", g.net.receipt[0], g.net.receipt[1], g.net.receipt[2]);
-            return;
+            g.net.paused = false;
+            return pollReceipt(g);
         }
         // Show the launch itself before draining subsequent motion.
         if (state == .rolling and p.time == 0) break;
     }
     if (g.net.mode == .joining) return;
     if (ranked) {
-        g.net.paused = relay_progress(&g.net.receipt) != 0;
-        if (g.net.paused) return;
+        var unused: [6]u32 = undefined;
+        const progress = relay_progress(&unused);
+        if (progress == .paused) {
+            pauseSeat(g);
+        } else if (g.net.rejoin == .awaiting_snapshot) {
+            // A drop during setup can leave the referee waiting for this
+            // seat's readiness. Moves are ignored while another seat is away.
+            g.net.heartbeat -= in.dt;
+            if (!g.net.live and progress == .active and g.net.heartbeat <= 0) {
+                const ready = Move{ .role = g.role, .table = @intCast(g.table), .phase = @backingInt(r.State.aim), .serial = 0, .round = 0 };
+                relay_write(&ready, @sizeOf(Move));
+                g.net.heartbeat = 1;
+            }
+        } else g.net.paused = progress != .active;
+        if (g.net.paused) return pausedInput(g, in);
     }
     room(g);
     switch (g.phase) {
@@ -527,7 +605,7 @@ fn guest(g: *r.Game, in: d.Input) void {
     const action = g.net.pending orelse Move.capture(g, false);
     g.net.heartbeat -= in.dt;
     // Pointer changes and releases are immediate. An idle client only
-    // acknowledges its seat once a second; repeat a paused shot until ack.
+    // acknowledges its seat once a second. A pause retires any pending release.
     if (g.net.lastAction == null or !@import("std").meta.eql(g.net.lastAction.?, action) or g.net.heartbeat <= 0) {
         write(g, 0, &action, @sizeOf(Move), false);
         g.net.lastAction = action;
@@ -559,10 +637,10 @@ fn receive(g: *r.Game, slot: c_int, bit: u32) bool {
             continue;
         }
         if (g.phase != .aim or g.player != role - 1 or m.serial != g.totalShots or m.round != g.round) continue;
-        if (g.help and m.release == 1) continue;
         if (r.tracing() and g.power > 0 and m.power == 0) _ = printf("LAN guest cleared serial=%d strike=%.4f,%.4f role=%d\n", m.serial, @as(f64, m.ox), @as(f64, m.oz), role);
         m.apply(g);
         if (m.release == 1) {
+            g.aim = d.norm(g.aim);
             g.fire(g.aim * d.s(r.launchSpeed(g.power)));
             g.net.launchSpin = body_spin(g.bodies[g.player].id);
             if (r.tracing()) _ = printf("LAN guest shot accepted serial=%d strike=%.4f,%.4f spin=%.4f role=%d\n", m.serial, @as(f64, m.ox), @as(f64, m.oz), @as(f64, g.net.launchSpin), role);
@@ -573,6 +651,7 @@ fn receive(g: *r.Game, slot: c_int, bit: u32) bool {
 fn host(g: *r.Game, in: d.Input) void {
     const requested = if (g.net.canStartShort and !g.help and in.pressed != 0 and ui.duo.hot(in)) g.net.links else 0;
     if (g.phase == .aim and !g.net.live) localInput(g, in) else r.update(g, in);
+    if (g.failure != null) return;
     if (g.phase == .returning) {
         share(g, 0);
         return leave(g, null);
@@ -617,6 +696,7 @@ fn host(g: *r.Game, in: d.Input) void {
         if ((g.net.waiting == r.fullMask or (requested == g.net.links and g.net.canStartShort)) and net_lock() != 0) {
             g.net.locked = true;
             g.beginMatch(g.net.ready);
+            if (g.failure != null) return;
             g.net.canStartShort = false;
             if (r.tracing()) _ = printf("LAN begin players=%d table=%d\n", @as(c_int, @intCast(g.players)), @as(c_int, @intCast(g.table)));
         }
@@ -634,15 +714,9 @@ fn host(g: *r.Game, in: d.Input) void {
         @memcpy(g.net.hits[g.net.hitCount..][0..n], g.contacts[0..n]);
         g.net.hitCount += n;
     }
-    g.net.nextPose -= in.dt;
-    const event = if (g.inn.mode == .online) g.net.live != g.net.sentLive else g.contactCount != 0 or g.time == 0;
-    if (g.net.links != 1 and (g.net.nextPose <= 0 or g.phase != g.net.sentPhase or g.net.links != g.net.sentLinks or event)) {
-        g.net.sentLive = g.net.live;
+    if (g.net.poseDue(in.dt, g.phase, g.inn.mode == .online, g.contactCount != 0)) {
         share(g, null);
         g.net.hitCount = 0;
-        g.net.sentPhase = g.phase;
-        g.net.sentLinks = g.net.links;
-        g.net.nextPose = if (g.inn.mode == .online) 1.0 / 18.0 else 1.0 / 30.0;
     }
 }
 
@@ -681,6 +755,7 @@ fn open(g: *r.Game) void {
     room(g);
     g.role = 1;
     g.reset(g.nextTable);
+    if (g.failure != null) return;
     if (r.tracing()) _ = printf("LAN table=%u bodies=%u role=1\n", @as(u32, @intCast(g.table)), @as(u32, @intCast(g.n)));
 }
 fn dial(g: *r.Game, code: u32) void {
@@ -729,6 +804,7 @@ fn enqueue(g: *r.Game, in: d.Input) void {
     // 0 connecting, 1..3 waiting, 4..7 assigned to seats 1..4.
     const status = relay_status();
     switch (status) {
+        -3 => return leave(g, .disconnected),
         0 => {},
         1...3 => {
             if (r.tracing() and g.net.queue != .waiting) _ = printf("Online queued layout=%u\n", @as(u32, @intCast(g.table)));
@@ -762,7 +838,7 @@ fn membership(g: *r.Game) void {
             account.status = .pending;
         },
         .pending => {
-            var packet: [98]u8 = undefined;
+            var packet: [wire.accountBytes]u8 = undefined;
             const result = relay_read(0, &packet, packet.len);
             if (result == 0) return;
             relay_close();
