@@ -14,12 +14,13 @@ mkdir "$mac/macos" "$mac/ios"
 cp -R ios/{en,zh-Hans}.lproj "$mac/ios/"
 cp macos/{Info.plist,Crest.icns} "$mac/macos/"
 cp LICENSE ThirdPartyNotices.txt "$mac/"
-cp scripts/{bundle,kosmic}.sh "$mac/scripts/"
+cp scripts/{bundle,kosmic}.sh scripts/endpoint.py "$mac/scripts/"
 cp build/macosx/{Shards,driver.txt} "$mac/build/macosx/"
 grep -qx kosmic "$mac/build/macosx/driver.txt"
 cp Play.command "$mac/"
 out="$PWD/build/packages"
-(cd "$work" && zip -qr "$out/Shards-$version-macOS-arm64.zip" Shards-Mac)
+(cd "$work" && zip -qr mac.zip Shards-Mac)
+mv "$work/mac.zip" "$out/Shards-$version-macOS-arm64.zip"
 # Use an explicit source allowlist even when packaging in a signed local checkout.
 python3 - "$out/Shards-$version-iOS-source.zip" <<'PY'
 import sys,zipfile,pathlib
@@ -28,7 +29,7 @@ with zipfile.ZipFile(sys.argv[1],'w',zipfile.ZIP_DEFLATED) as out:
     for name in roots:
         node=pathlib.Path(name)
         for f in sorted(node.rglob('*')) if node.is_dir() else [node]:
-            if not f.is_file() or f.is_symlink() or 'xcuserdata' in f.parts or f.name in ('.DS_Store','Local.xcconfig'): continue
+            if not f.is_file() or f.is_symlink() or '__pycache__' in f.parts or 'xcuserdata' in f.parts or f.name in ('.DS_Store','Local.xcconfig'): continue
             if f.suffix in ('.p12','.cer','.key','.mobileprovision','.pem','.xcuserstate'): raise SystemExit('Unexpected private file')
             out.write(f,'Shards-iOS/'+str(f))
 PY

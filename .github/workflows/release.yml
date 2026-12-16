@@ -26,6 +26,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: scripts/release-guard.sh
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.x'
+          cache-dependency-path: server/go.sum
       - name: Rebuild both targets and run the tests
         run: |
           command -v cmake || brew install cmake
@@ -38,6 +42,8 @@ jobs:
         run: |
           scripts/release-guard.sh
           tag="${GITHUB_REF_NAME#release/}"
+          cp scripts/release-notes.md "$RUNNER_TEMP/notes.md"
+          printf '\nBuilt from %s.\n' "$GITHUB_SHA" >> "$RUNNER_TEMP/notes.md"
           gh release create "$tag" --target "$GITHUB_SHA" --title "Shards & Silver $tag" \
-            --notes "Mac arm64 版首次运行按校验值下载本地 Vulkan 运行库。iOS 提供源码与 Xcode 工程，需要自行签名，不含可直接安装的 IPA。构建提交 $GITHUB_SHA。" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
             build/packages/*.zip build/packages/SHA256SUMS-*.txt
