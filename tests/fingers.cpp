@@ -4,6 +4,7 @@
 #include <cassert>
 #include <cstdio>
 #include <initializer_list>
+#include <climits>
 
 static void viewport() {
     // Real point locations on the 956 x 440 pt simulator, sampled independently
@@ -18,6 +19,13 @@ static void viewport() {
     assert(std::abs(wide.logical(340.f/2601,81.f/1080).x)<.001f);
     assert(std::abs(tall.logical(.5f,190.f/1101).y)<.001f);
     assert(wide.logical(0,.5f).x<0 && tall.logical(.5f,0).y<0);
+    for(auto size : {Presentation(1,100),Presentation(100,1),Presentation(0,0),
+                     Presentation(INT_MAX,1),Presentation(1,INT_MAX)}) {
+        assert(size.dw>=1 && size.dh>=1 && size.dw<=size.w && size.dh<=size.h);
+        const auto a=size.logical(0,0), b=size.logical(1,1);
+        assert(std::isfinite(a.x) && std::isfinite(a.y) && std::isfinite(b.x) && std::isfinite(b.y));
+        assert(b.x>a.x && b.y>a.y);
+    }
 }
 int main(){
     viewport();
@@ -57,10 +65,18 @@ int main(){
     }
     Fingers fingers;
     Input input{};
+    std::vector<PointerSample> samples;
     assert(fingers.route(input,1,true,false,false,343,595));
+    point(input,samples,{343,595},1);
+    point(input,samples,{382,610},0);
+    assert(samples.size()==2);
     assert(fingers.route(input,2,true,false,false,1024,608,true));
+    point(input,samples,{1024,608},1);
+    assert(samples.empty() && input.pressX==1024 && input.pressY==608);
     assert(!fingers.route(input,1,false,true,false,343,595));
     assert(fingers.pointer==2 && fingers.route(input,2,false,true,false,1024,608));
+    point(input,samples,{1024,608},2);
+    assert(samples.size()==2 && samples.front().x==1024 && samples.back().x==1024);
     // The replacement is restricted to button presses. A second finger
     // cannot take control of a held shot or cause it to fire.
     assert(fingers.route(input,3,true,false,false,680,305));

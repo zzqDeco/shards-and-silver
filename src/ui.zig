@@ -10,7 +10,7 @@ pub const Rect = struct {
 
     // Cover the raised trim and leave room for a thumb, up to the gutter
     // between neighbors. Do not change artwork, pointer picking or sliders.
-    fn padded(self: Rect, dx: f32, dy: f32) Rect {
+    pub fn padded(self: Rect, dx: f32, dy: f32) Rect {
         var r = self;
         r.padX = dx;
         r.padY = dy;
@@ -25,7 +25,7 @@ pub const Rect = struct {
         return if (in.pressed != 0) self.contains(in.pressX, in.pressY, in.touch != 0) else self.contains(in.x, in.y, in.touch != 0);
     }
 };
-fn area(x: f32, y: f32, w: f32, h: f32) Rect {
+pub fn area(x: f32, y: f32, w: f32, h: f32) Rect {
     return .{ .x = x, .y = y, .w = w, .h = h };
 }
 pub const back = area(76, 54, 100, 56).padded(15, 14);
@@ -36,16 +36,17 @@ pub const mute = area(1216, 54, 60, 56).padded(5, 12);
 pub const rim = area(333, 92, 142, 144);
 pub const dialRadius = 49;
 pub const less = area(456, 106, 62, 60).padded(3, 9);
-pub const powerBar = area(640, 106, 296, 62);
+pub const powerBar = area(d.viewport.cx, 106, 296, 62);
 pub const more = area(824, 106, 62, 60).padded(3, 9);
 pub const flick = area(954, 102, 156, 76).padded(10, 10);
-pub const layout = area(640, 441, 238, 54).padded(11, 5);
+pub const layout = area(d.viewport.cx, 441, 238, 54).padded(11, 5);
 pub const host = area(494, 523, 264, 64).padded(12, 11);
 pub const join = area(786, 523, 264, 64).padded(12, 11);
+pub const confirmRanked = area(d.viewport.cx, 523, 264, 64).padded(12, 11);
 pub const duo = area(1106, 640, 244, 62).padded(12, 11);
-pub const next = area(640, 541, 310, 72).padded(12, 11);
-pub const rematch = area(640, 520, 320, 70).padded(12, 6);
-pub const leave = area(640, 595, 260, 60).padded(12, 4);
+pub const next = area(d.viewport.cx, 541, 310, 72).padded(12, 11);
+pub const rematch = area(d.viewport.cx, 520, 320, 70).padded(12, 6);
+pub const leave = area(d.viewport.cx, 595, 260, 60).padded(12, 4);
 
 pub fn key(i: usize) Rect {
     return area(476 + 164 * d.fl(i % 3), 320 + 74 * d.fl(i / 3), 148, 66).padded(8, 4);
@@ -58,9 +59,9 @@ pub fn pad(x: f32) Rect {
 }
 
 pub const closeTable = area(923, 198, 124, 56).padded(12, 8);
-pub const resumeWalk = area(640, 352, 308, 66).padded(12, 9);
-pub const account = area(640, 436, 308, 66).padded(12, 9);
-pub const quit = area(640, 520, 308, 66).padded(12, 9);
+pub const resumeWalk = area(d.viewport.cx, 352, 308, 66).padded(12, 9);
+pub const account = area(d.viewport.cx, 436, 308, 66).padded(12, 9);
+pub const quit = area(d.viewport.cx, 520, 308, 66).padded(12, 9);
 pub const interact = area(1044, 565, 294, 98).padded(14, 14);
 pub const stand = area(1024, 608, 260, 85).padded(14, 14);
 pub const checkIn = area(343, 595, 326, 80).padded(14, 14);
@@ -83,6 +84,7 @@ test "mobile targets cover the button trim without widening mouse clicks" {
     try expect(!stand.contains(1024, 685, true));
     try expect(!help.contains(1181, 54, true) and mute.contains(1181, 54, true));
     try expect(!host.contains(640, 523, true) and !join.contains(640, 523, true));
+    try expect(confirmRanked.contains(640, 523, false) and !confirmRanked.contains(host.x, host.y, true));
 }
 
 fn separated(a: Rect, b: Rect) bool {

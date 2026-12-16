@@ -1,0 +1,98 @@
+const r = @import("rules.zig");
+const ui = @import("ui.zig");
+const expect = @import("std").testing.expect;
+
+pub fn walking(game: *const r.Game, locked: bool) bool {
+    return !locked and game.phase == .welcome and game.inn.mode == .floor and !game.help;
+}
+
+// A resting thumb must not lock the next button. While queuing, only
+// the practice board knows which controls and help overlay are visible.
+pub fn menu(game: *const r.Game, board: *const r.Game, locked: bool, x: f32, y: f32) bool {
+    const visible = if (game.phase == .wait) board else game;
+    if (locked or visible.help) return true;
+    const toolbar = ui.help.contains(x, y, true) or ui.mute.contains(x, y, true);
+    switch (game.phase) {
+        .choose, .finish, .settle => return true,
+        .welcome => return game.inn.mode != .floor or toolbar or ui.language.contains(x, y, true) or
+            ui.pause.contains(x, y, true) or (ui.interact.contains(x, y, true) and game.inn.nearby() != null),
+        .wait => {
+            if (board.drag or board.controls.precision or (board.controls.orbit and board.controls.pulled)) return false;
+            return toolbar or ui.back.contains(x, y, true) or
+                (board.phase != .setting and ui.reset.contains(x, y, true)) or
+                (board.net.canStartShort and ui.duo.contains(x, y, true));
+        },
+        else => return false,
+    }
+}
+
+fn needsNetwork(game: *const r.Game) bool {
+    return switch (game.net.mode) {
+        .joining, .host, .guest => true,
+        else => game.net.queue == .connecting or game.net.queue == .waiting,
+    };
+}
+
+// Drain snapshots and keep LAN hosts simulating while minimized or waiting
+// for the drawable. Never consume UI actions or write to the previous frame.
+pub fn background(game: *r.Game, warmup: *@import("warmup.zig").Range, locked: bool, dt: f32) ?[*:0]const u8 {
+    if (locked or !needsNetwork(game)) return null;
+    const neutral = @import("draw.zig").Input{ .dt = dt, .x = 0, .y = 0, .keys = 0, .down = 0, .pressed = 0, .released = 0, .cancel = 1 };
+    const visible = warmup.update(game, neutral);
+    visible.net.motion.count = 0;
+    return game.failure orelse visible.failure;
+}
+
+test "current floor owns the stick and all visible touch buttons" {
+    var game = r.Game{ .phase = .welcome };
+    const board = r.Game{};
+    try expect(walking(&game, false) and !walking(&game, true));
+    for ([_]ui.Rect{ ui.pause, ui.language, ui.help, ui.mute }) |target| {
+        try expect(menu(&game, &board, false, target.x, target.y));
+    }
+    try expect(!menu(&game, &board, false, 410, 440));
+    game.help = true;
+    try expect(!walking(&game, false) and menu(&game, &board, false, 410, 440));
+    game.help = false;
+    game.inn.mode = .menu;
+    try expect(!walking(&game, false));
+}
+
+test "practice toolbar uses the visible board and preserves drags" {
+    const game = r.Game{ .phase = .wait, .help = true };
+    var board = r.Game{ .phase = .setting };
+    try expect(!walking(&game, false));
+    for ([_]ui.Rect{ ui.back, ui.help, ui.mute }) |target| {
+        try expect(menu(&game, &board, false, target.x, target.y));
+    }
+    try expect(!menu(&game, &board, false, ui.reset.x, ui.reset.y));
+    try expect(!menu(&game, &board, false, ui.duo.x, ui.duo.y));
+    board.phase = .aim;
+    board.net.canStartShort = true;
+    try expect(menu(&game, &board, false, ui.reset.x, ui.reset.y));
+    try expect(menu(&game, &board, false, ui.duo.x, ui.duo.y));
+    try expect(!menu(&game, &board, false, 500, 300));
+    board.drag = true;
+    try expect(!menu(&game, &board, false, ui.reset.x, ui.reset.y));
+    board.drag = false;
+    board.controls.precision = true;
+    try expect(!menu(&game, &board, false, ui.back.x, ui.back.y));
+    board.controls.precision = false;
+    board.help = true;
+    try expect(menu(&game, &board, false, 500, 300));
+}
+
+test "only active queues and network sessions run on skipped frames" {
+    var game = r.Game{};
+    try expect(!needsNetwork(&game));
+    game.net.queue = .connecting;
+    try expect(needsNetwork(&game));
+    game.net.queue = .waiting;
+    try expect(needsNetwork(&game));
+    game.net.queue = .unavailable;
+    try expect(!needsNetwork(&game));
+    for ([_]@import("online.zig").Mode{ .joining, .host, .guest }) |mode| {
+        game.net.mode = mode;
+        try expect(needsNetwork(&game));
+    }
+}

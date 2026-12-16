@@ -7,8 +7,8 @@ bool syntheticTouch;
 constexpr Uint32 replayMouse=0x5353;
 void push(float x,float y,int state){
     SDL_Event e{};
-    const float scale=std::min(view.w/1280.f,view.h/720.f);
-    const float px0=(x-640)*scale+view.w*.5f,py0=(y-360)*scale+view.h*.5f;
+    const float scale=std::min(float(view.w)/view_size::width,float(view.h)/view_size::height);
+    const float px0=(x-view_size::cx)*scale+view.w*.5f,py0=(y-view_size::cy)*scale+view.h*.5f;
     if(syntheticTouch){
         e.type=state==1?SDL_FINGERDOWN:state==2?SDL_FINGERUP:SDL_FINGERMOTION;
         e.tfinger.x=px0/view.w;
@@ -51,8 +51,12 @@ struct Session {
     explicit Session(int argc,char **argv) {
         for(int i=1;i<argc;i++){
             std::string arg=argv[i];
-            if(arg=="--desk"){replay=false;dir=argv[++i];}
-            else if(arg=="--out")dir=argv[++i];
+            if(arg=="--desk" || arg=="--out"){
+                if(i+1>=argc || !*argv[i+1] || !strncmp(argv[i+1],"--",2))
+                    throw std::runtime_error("Missing directory for "+arg);
+                if(arg=="--desk")replay=false;
+                dir=argv[++i];
+            }
             else if(arg=="--tour"){tour=true;film=true;host=true;}
             else if(arg=="--ranked")ranked=true;
             else if(arg=="--relay")relay=true;
@@ -176,12 +180,12 @@ struct Session {
             if(first&&host){
                 const Camera &c=f.camera;
                 auto project=[&](const float *a){return (second?.35f:.30f)*a[0]-a[2];};
-                dx=(x-640)*project(c.front)-360*c.right[3]*project(c.right);
-                dy=(y-360)*project(c.front)+360*c.right[3]*project(c.up);
+                dx=(x-view_size::cx)*project(c.front)-view_size::cy*c.right[3]*project(c.right);
+                dy=(y-view_size::cy)*project(c.front)+view_size::cy*c.right[3]*project(c.up);
                 float length=std::hypot(dx,dy);
                 dx*=157/length;dy*=157/length;
             }else if(!first){
-                dx=(x-640)*.095f;dy=(y-360)*.095f;
+                dx=(x-view_size::cx)*.095f;dy=(y-view_size::cy)*.095f;
                 dy+=dy>0?24:-24;
             }
             printf("Input press seat=%d serial=%d pos=%.2f,%.2f\n",f.local,f.shots,x,y);
@@ -228,7 +232,7 @@ struct Session {
                 if(f.inn!=5)throw std::runtime_error("Route to online table blocked");
                 click(ui::join);
             }
-            if(age==at(10.f))click(ui::host);
+            if(age==at(10.f))click(ui::confirmRanked);
         }
         if(f.state==Wait && f.range<0)throw std::runtime_error("Local table exposed the LAN lobby");
         if(f.state==Wait && f.range==Aim){
@@ -268,7 +272,7 @@ struct Session {
             if(back)break;
             if(age==at(8.63f)&&(host||relay)&&second)click(ui::layout);
             else if(age==at(8.8f)&&!discover)click((host||relay)&&!ranked?ui::host:ui::join);
-            else if(ranked&&age==at(9.8f))click(ui::host);
+            else if(ranked&&age==at(9.8f))click(ui::confirmRanked);
             else if(discover&&age>=at(8.8f)&&f.rooms>0)click(505,324);
             if(age==at(7.75f))printf("Approach x=%.2f z=%.2f\n",f.eyeX,f.eyeZ);
             if(age==at(9.5f))printf("Floor mode=%d rooms=%d\n",f.inn,f.rooms);
@@ -280,7 +284,7 @@ struct Session {
                 if(keypad==10 && f.retry){
                     if(++retryAge<at(.5f))break;
                     printf("Retry after rejection on same keypad\n");
-                    click(640,208); // Replace only the middle digit.
+                    click(view_size::cx,208); // Replace only the middle digit.
                     keypad++;
                     break;
                 }

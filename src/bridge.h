@@ -22,6 +22,7 @@ struct Input {
     float wheel,turn,lift,lookX,lookY;
     const PointerSample *samples;
     size_t sampleCount;
+    float viewWidth,viewHeight;
 };
 struct Pose { float x,y,z,qx,qy,qz,qw,speed,vx,vy,vz; };
 struct Hit { float x,y,z,speed; int a,b; float nx,ny,nz; };

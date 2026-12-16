@@ -16,6 +16,7 @@
 #include <string>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <cmath>
 #include <stdexcept>
 #if __APPLE__
@@ -27,11 +28,14 @@ bool attachGameWindow(SDL_Window *);
 extern "C" void account_window(void *);
 extern "C" void account_bounds(float,float,float,float);
 extern "C" int game_at_door();
+extern "C" int game_can_walk();
+extern "C" const char *game_background(float dt);
+void platform_frame(const std::function<void()> &step);
 extern "C" void net_close();
 extern "C" void relay_close();
 namespace {
 struct Viewport {
-    int w=1280,h=720;
+    int w=view_size::width,h=view_size::height;
     PointerSample logical(float x,float y) const { return vk_presentation().logical(x/w,y/h); }
 } view;
 void adjust(SDL_Window *win){
@@ -40,18 +44,25 @@ void adjust(SDL_Window *win){
     if(width<=0 || height<=0)return;
     view.w=width; view.h=height;
 }
-void point(Input& in,std::vector<PointerSample>& samples,PointerSample p,int state){
-    const PointerSample previous{in.x,in.y};
-    in.x=p.x;in.y=p.y;
-    if(state==1){
-        in.down=in.pressed=1;
-        in.pressX=in.x;in.pressY=in.y;
-    }else if(in.down){
-        if(samples.empty())samples.push_back(previous);
-        samples.push_back({in.x,in.y});
+// Construct before MouseLook so that the cursor is restored first. Stop
+// CoreAudio before the static mixer can be destroyed, even on exceptions.
+struct Runtime {
+    SDL_Window *window=nullptr;
+    bool renderer=false,physics=false,audio=false;
+    ~Runtime() {
+        if(audio)sound_close();
+        relay_close();
+        net_close();
+        if(physics)physics_close();
+        if(renderer){
+            // Waiting for a lost device can fail during exception unwinding.
+            try { vk_stop(); }
+            catch(const std::exception &e) { fprintf(stderr,"Vulkan shutdown: %s\n",e.what()); }
+        }
+        if(window)SDL_DestroyWindow(window);
+        SDL_Quit();
     }
-    if(state==2){in.down=0;in.released=1;}
-}
+};
 // SDL's relative mode hides and confines the cursor. Always leave it before
 // tearing down the window, including when a renderer error unwinds main.
 struct MouseLook {
@@ -105,6 +116,7 @@ int main(int argc,char **argv) try {
     SDL_SetHint(SDL_HINT_ENABLE_SCREEN_KEYBOARD,"0");
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS,"0");
     SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS,"0");
+    Runtime runtime;
     if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS)||SDL_Vulkan_LoadLibrary(nullptr))
         throw std::runtime_error(SDL_GetError());
     // SDL2 enables the Cocoa field editor on video init. Movement uses
@@ -112,12 +124,14 @@ int main(int argc,char **argv) try {
     SDL_StopTextInput();
     Uint32 flags=SDL_WINDOW_VULKAN|SDL_WINDOW_ALLOW_HIGHDPI|((background||TARGET_OS_IPHONE)?SDL_WINDOW_HIDDEN:SDL_WINDOW_SHOWN);
     if(!windowed)flags|=SDL_WINDOW_FULLSCREEN_DESKTOP;
-    SDL_Window *win=SDL_CreateWindow("Shards & Silver",SDL_WINDOWPOS_CENTERED_DISPLAY(0),SDL_WINDOWPOS_CENTERED_DISPLAY(0),1280,720,flags);
+    SDL_Window *win=SDL_CreateWindow("Shards & Silver",SDL_WINDOWPOS_CENTERED_DISPLAY(0),SDL_WINDOWPOS_CENTERED_DISPLAY(0),view_size::width,view_size::height,flags);
     if(!win)throw std::runtime_error(SDL_GetError());
+    runtime.window=win;
 #if TARGET_OS_IPHONE
     if(!attachGameWindow(win))throw std::runtime_error(SDL_GetError());
 #endif
     vk_start(win);
+    runtime.renderer=true;
 #if TARGET_OS_IPHONE
     // SDL replaces its initial view when creating the Vulkan surface.
     SDL_ShowWindow(win);
@@ -133,6 +147,7 @@ int main(int argc,char **argv) try {
     adjust(win);
     printf("window=%dx%d fullscreen=%d\n",view.w,view.h,!windowed);
     physics_init();
+    runtime.physics=true;
     stm_setup();
     Input input{};
     std::vector<PointerSample> samples;
@@ -154,6 +169,7 @@ int main(int argc,char **argv) try {
     if(!offline){
         if(silent)sound_mute(1);
         sound_init();
+        runtime.audio=true;
     }
     uint64_t last=stm_now();
     bool quit=false,hidden=false;
@@ -164,16 +180,25 @@ int main(int argc,char **argv) try {
     auto releaseInput=[&]{
         look.set(false);
         fingers.cancel(input);
+        deferredPress=false;
         input.keys=0;
         input.lookX=input.lookY=input.wheel=0;
+        input.samples=nullptr;
+        input.sampleCount=0;
         samples.clear();
     };
-    while(!quit && !frame.quit) {
+    auto skipFrame=[&](Uint32 delay){
+        releaseInput();
+        if(const char *failure=game_background(input.dt))throw std::runtime_error(failure);
+        SDL_Delay(delay);
+    };
+    const std::function<void()> step=[&]{
         input.pressed=input.released=input.keys=0;
         input.lookX=input.lookY=input.wheel=0;
         samples.clear();
 #ifdef SHARDS_TEST
-        if(session.before(frame))break;
+        if(session.before(frame)){quit=true;return;}
+        if(session.replay)input.touch=syntheticTouch;
 #endif
         const bool entry=game_at_door()!=0;
         bool snap=false;
@@ -238,47 +263,46 @@ int main(int argc,char **argv) try {
                     const auto p=vk_presentation().logical(f.x,f.y);
                     const bool begin=e.type==SDL_FINGERDOWN,end=e.type==SDL_FINGERUP;
                     const bool menu=begin && fingers.pointer!=-1 && game_menu_press(p.x,p.y);
-                    if(fingers.route(input,f.fingerId,begin,end,frame.walkTouch,p.x,p.y,menu))
+                    const bool walking=begin && input.touch && game_can_walk();
+                    if(fingers.route(input,f.fingerId,begin,end,walking,p.x,p.y,menu))
                         point(input,samples,p,begin?1:end?2:0);
                     break;
                 }
             }
         }
-        if(quit)break;
-        if(hidden){SDL_Delay(70);continue;}
-        const auto* keys=SDL_GetKeyboardState(nullptr);
+        if(quit)return;
+        input.dt=std::min(.067f,float(stm_sec(stm_laptime(&last))));
         const auto flagsNow=SDL_GetWindowFlags(win);
-        const bool focused=(flagsNow&SDL_WINDOW_INPUT_FOCUS)&&!(flagsNow&(SDL_WINDOW_MINIMIZED|SDL_WINDOW_HIDDEN));
+        const bool obscured=flagsNow&(SDL_WINDOW_MINIMIZED|SDL_WINDOW_HIDDEN);
+        if(hidden || (obscured && !background))return skipFrame(50);
+        const auto* keys=SDL_GetKeyboardState(nullptr);
+        const bool focused=(flagsNow&SDL_WINDOW_INPUT_FOCUS)&&!obscured;
         input.turn=input.lift=0;
         if(focused && !entry){
             input.keys|=keys[SDL_SCANCODE_W]<<6|keys[SDL_SCANCODE_A]<<7|keys[SDL_SCANCODE_S]<<8|keys[SDL_SCANCODE_D]<<9;
             input.turn=keys[SDL_SCANCODE_RIGHT]-keys[SDL_SCANCODE_LEFT];
             input.lift=keys[SDL_SCANCODE_UP]-keys[SDL_SCANCODE_DOWN];
         }
-        input.dt=std::min(.067f,float(stm_sec(stm_laptime(&last))));
 #ifdef SHARDS_TEST
         if(session.replay){
             if(SDL_IsTextInputActive() || SDL_EventState(SDL_TEXTEDITING,SDL_QUERY)==SDL_ENABLE)
                 throw std::runtime_error("Gameplay started text composition");
             input.dt=1.f/session.fps;
-            input.touch=syntheticTouch;
         }
 #endif
         frame.vertices=vk_begin();
-        if(!frame.vertices){
-            releaseInput();
-            SDL_Delay(16);
-            continue;
-        }
+        if(!frame.vertices)return skipFrame(16);
+        const auto &viewport=vk_presentation();
+        input.viewWidth=viewport.cropW;
+        input.viewHeight=viewport.cropH;
         input.samples=samples.data();
         input.sampleCount=samples.size();
         if(entry){
-            const auto &viewport=vk_presentation();
             const auto start=viewport.logical(0,0), end=viewport.logical(1,1);
             account_bounds(start.x,start.y,end.x,end.y);
         }
         game_update(&input,&frame);
-        if(entry && !game_at_door()){
+        if(entry!=(game_at_door()!=0)){
             SDL_StopTextInput();
             releaseInput();
         }
@@ -300,15 +324,14 @@ int main(int argc,char **argv) try {
         }
         vk_frame(frame,path.empty()?nullptr:path.c_str());
 #endif
-    }
+    };
+    while(!quit && !frame.quit)platform_frame(step);
     if(look.active){
         look.set(false);
         SDL_PumpEvents(); // Cocoa updates its cursor rectangles on the next pump.
     }
-    relay_close();net_close();if(!offline)sound_close();physics_close();vk_stop();SDL_DestroyWindow(win);SDL_Quit();
     return 0;
 } catch(const std::exception &error) {
     fprintf(stderr,"Shards & Silver: %s\n",error.what());
-    SDL_Quit();
     return EXIT_FAILURE;
 }

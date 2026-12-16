@@ -23,7 +23,7 @@ float contact(vec2 pixel) {
     const vec2 taps[4]=vec2[](vec2(3.,0.),vec2(0.,3.),vec2(6.,6.),vec2(-6.,6.));
     for(int i=0;i<4;i++){
         vec2 p=taps[i]*pixel;
-        float size=length(taps[i])*z/(c.right.w*360.);
+        float size=length(taps[i])*z/(c.right.w*viewCenter.y);
         sum+=max(0.,occlusion(p,z,size)+occlusion(-p,z,size));
     }
     return 1.-.096*sum;
@@ -48,8 +48,8 @@ void main(){
         rgb*=1.-c.up.w*(1.-smoothstep(.15,.45,uv.x))*smoothstep(.15,.63,abs(q.y))*.40;
         outColor=vec4(rgb,1.);
     }else if(mat>.5){
-        vec2 base=vec2(mod(mat,50.),floor(mat/50.));
-        float a=texture(letters,(base+uv)/50.).r;
+        vec2 base=vec2(mod(mat,fontColumns),floor(mat/fontColumns));
+        float a=texture(letters,(base+uv)/fontColumns).r;
         outColor=vec4(tint.rgb,tint.a*a);
     }else outColor=tint;
 }

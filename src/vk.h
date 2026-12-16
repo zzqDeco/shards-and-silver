@@ -1,23 +1,26 @@
 #pragma once
 #include "bridge.h"
+#include "game_constants.h"
 #include <algorithm>
 
 // The HUD is centered on the cropped image. Map touches from the whole
 // UIKit view through the very same pixel rectangle used by the final blit.
 struct Presentation {
-    static constexpr int width=1600, height=864;
+    static constexpr int width=view_size::fullWidth, height=view_size::fullHeight;
     int w,h,cropW,cropH,dw,dh,x,y;
-    Presentation(int w=1280,int h=720):w(w),h(h) {
+    Presentation(int pixelW=view_size::width,int pixelH=view_size::height):
+        w(std::max(1,pixelW)),h(std::max(1,pixelH)) {
         const double ratio=double(w)/h;
-        cropW=std::clamp(int(720*ratio+1)&~1,1280,width);
-        cropH=std::clamp(int(1280/ratio+1)&~1,720,height);
-        dw=std::min(w,h*width/720);
-        dh=std::min(h,w*height/1280);
+        cropW=int(std::clamp<double>(view_size::height*ratio+1,view_size::width,width))&~1;
+        cropH=int(std::clamp<double>(view_size::width/ratio+1,view_size::height,height))&~1;
+        // Even a one-pixel strip needs a non-empty blit and inverse mapping.
+        dw=std::clamp<int64_t>(int64_t(h)*width/view_size::height,1,w);
+        dh=std::clamp<int64_t>(int64_t(w)*height/view_size::width,1,h);
         x=(w-dw)/2;
         y=(h-dh)/2;
     }
     PointerSample logical(float u,float v) const {
-        return {640+((u*w-x)/dw-.5f)*cropW,360+((v*h-y)/dh-.5f)*cropH};
+        return {view_size::cx+((u*w-x)/dw-.5f)*cropW,view_size::cy+((v*h-y)/dh-.5f)*cropH};
     }
 };
 const Presentation& vk_presentation();

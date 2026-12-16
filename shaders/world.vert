@@ -13,7 +13,7 @@ layout(push_constant) uniform Scene {vec4 eye,right,up,front,key,fill;} c;
 void main(){
     vec3 d=position-c.eye.xyz;
     float z=dot(d,c.front.xyz);
-    gl_Position=vec4(dot(d,c.right.xyz)*c.right.w*.5625,-dot(d,c.up.xyz)*c.right.w,(z-nearPlane)*depthScale,z);
-    gl_Position.xy*=vec2(1280./1600.,720./864.);
+    gl_Position=vec4(dot(d,c.right.xyz)*c.right.w*(viewSize.y/viewSize.x),-dot(d,c.up.xyz)*c.right.w,(z-nearPlane)*depthScale,z);
+    gl_Position.xy*=viewScale;
     pos=position; n=normal; tint=color; mat=material;
 }
