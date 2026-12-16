@@ -12,6 +12,12 @@ case ${1:-mac} in
         scripts/build.sh
       else
         # The Mac release contains the executable and fetches its runtime once.
+        if [[ -z ${SHARDS_ONLINE_URL:-} ]]; then
+          echo "Enter your host's game address, for example wss://games.example.org/shards/v1/play"
+          IFS= read -r SHARDS_ONLINE_URL || exit 2
+        fi
+        export SHARDS_ONLINE_URL
+        python3 scripts/endpoint.py
         scripts/kosmic.sh
         scripts/bundle.sh
       fi

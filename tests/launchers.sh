@@ -7,7 +7,7 @@ trap 'python3 -c "import shutil,sys; shutil.rmtree(sys.argv[1])" "$tmp"' EXIT
 root="$tmp/game with spaces"
 mkdir -p "$root/scripts" "$tmp/bin"
 cp Play.command "$root"
-cp scripts/*.command "$root/scripts"
+cp scripts/endpoint.py scripts/*.command "$root/scripts"
 export TRACE="$tmp/log" PATH="$tmp/bin:$PATH"
 cat > "$tmp/bin/stub" <<'STUB'
 #!/bin/bash
@@ -40,7 +40,13 @@ if "$root/Play.command" typo 2>/dev/null; then exit 1; fi
 "$root/scripts/Install iPhone.command"
 grep -q '^install-phone.sh ' "$TRACE"
 mv "$root/scripts/build.sh" "$tmp"
-"$root/Play.command"
+unset SHARDS_ONLINE_URL
+for bad in "" "ws://example.org/shards/v1/play" "wss://me@example.org/shards/v1/play" "wss://example.org:99999/shards/v1/play" "wss://example.org/shards/v1/play?x=1"; do
+  if "$root/Play.command" <<<"$bad" >/dev/null 2>&1; then exit 1; fi
+done
+if grep -q '^kosmic.sh ' "$TRACE"; then exit 1; fi
+"$root/Play.command" <<<'wss://example.org/shards/v1/play'
+SHARDS_ONLINE_URL=wss://localhost:9443/shards/v1/play "$root/Play.command" </dev/null
 grep -q '^kosmic.sh ' "$TRACE"
 grep -q '^bundle.sh ' "$TRACE"
 echo 'PASS Mac source and archive, simulator selection and arguments, explicit iPhone handoff'
