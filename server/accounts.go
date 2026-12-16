@@ -49,9 +49,11 @@ type loginResponse struct {
 	player   string
 	Active   *activeSeat `json:"active,omitempty"`
 	Session  string      `json:"session"`
+	Device   string      `json:"device,omitempty"`
 	Recovery string      `json:"recovery,omitempty"`
 }
 type session struct {
+	device  [32]byte
 	id      string
 	expires time.Time
 	ctx     context.Context
@@ -147,7 +149,7 @@ var errDenied = errors.New("account request rejected")
 
 // Registration, recovery-code rotation and the initial credit each share
 // one durable transaction. The secret material itself is never logged.
-func (a *house) authenticate(action string, v loginRequest) (loginResponse, error) {
+func (a *house) authenticate(action string, v loginRequest, remember bool) (loginResponse, error) {
 	var reply loginResponse
 	s := a.book
 	s.mu.Lock()
@@ -159,97 +161,94 @@ func (a *house) authenticate(action string, v loginRequest) (loginResponse, erro
 		}
 	}
 	s.mu.Unlock()
-	existing := w.ID != ""
 	salt := w.Login.Salt
 	if action != "login" {
 		rand.Read(salt[:])
 	}
-	verifier := derive(v.Password, salt)
+	verified := derive(v.Password, salt)
+
+	// Serialize issuance with recovery and sign-out, without holding the
+	// standings lock during password derivation. Keep concurrent payouts.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	current, exists := s.Ledger.Players[w.ID]
 	switch action {
 	case "login":
-		if subtle.ConstantTimeCompare(verifier.Hash[:], w.Login.Hash[:]) != 1 || !existing {
+		if subtle.ConstantTimeCompare(verified.Hash[:], current.Login.Hash[:]) != 1 || !exists {
 			return reply, errDenied
 		}
-	case "register", "recover":
-		if action == "register" {
-			if existing {
-				return reply, errDenied
-			}
-			w.Name = v.Name
-			w.ID = hex.EncodeToString(randomBytes(16))
-		} else {
-			code := sha256.Sum256([]byte(v.Recovery))
-			if !existing || subtle.ConstantTimeCompare(code[:], w.Recovery[:]) != 1 {
+	case "recover":
+		code := sha256.Sum256([]byte(v.Recovery))
+		if !exists || subtle.ConstantTimeCompare(code[:], current.Recovery[:]) != 1 {
+			return reply, errDenied
+		}
+		current.Devices = nil
+	case "register":
+		for _, other := range s.Ledger.Players {
+			if other.Name == v.Name {
 				return reply, errDenied
 			}
 		}
-		reply.Recovery = base64.RawURLEncoding.EncodeToString(randomBytes(24))
-		if err := a.writeIdentity(action, w, verifier, sha256.Sum256([]byte(reply.Recovery))); err != nil {
-			return loginResponse{}, err
-		}
+		current.Name = v.Name
+		current.ID = hex.EncodeToString(randomBytes(16))
 	default:
 		return reply, errDenied
 	}
-	reply.player = w.ID
-	reply.Session = base64.RawURLEncoding.EncodeToString(randomBytes(32))
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if action == "recover" {
-		for key, other := range a.sessions {
-			if other.id == w.ID {
-				delete(a.sessions, key)
-				other.close()
-			}
+	if action != "login" {
+		reply.Recovery = base64.RawURLEncoding.EncodeToString(randomBytes(24))
+		current.Login = verified
+		current.Recovery = sha256.Sum256([]byte(reply.Recovery))
+	}
+	var device, evicted [32]byte
+	if remember {
+		reply.Device = base64.RawURLEncoding.EncodeToString(randomBytes(32))
+		device = sha256.Sum256([]byte(reply.Device))
+		evicted = current.remember(device, a.now())
+	}
+	if action != "login" || remember {
+		next := s.Ledger.clone()
+		next.Players[current.ID] = current
+		if action == "register" {
+			next.post(current.ID, "welcome", 0, a.rules.Initial, a.now())
+		}
+		if err := s.commitLedger(next); err != nil {
+			return loginResponse{}, err
 		}
 	}
-	life, closeSession := context.WithTimeout(context.Background(), 12*time.Hour)
-	a.sessions[sha256.Sum256([]byte(reply.Session))] = session{w.ID, a.now().Add(12 * time.Hour), life, closeSession}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if action == "recover" || evicted != [32]byte{} {
+		a.endSessions(current.ID, evicted)
+	}
+	a.issue(&reply, current.ID, device)
 	return reply, nil
 }
 
 func randomBytes(n int) []byte { b := make([]byte, n); rand.Read(b); return b }
-
-func (a *house) writeIdentity(action string, w wallet, v verifier, recovery [32]byte) error {
-	s := a.book
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	next := s.Ledger.clone()
-	if action == "recover" {
-		// Keep any awards, claims and entry holds accrued during derivation.
-		current := next.Players[w.ID]
-		if current.Recovery != w.Recovery {
-			return errDenied
-		}
-		w = current
-	} else {
-		for _, other := range next.Players {
-			if other.Name == w.Name {
-				return errDenied
-			}
-		}
-	}
-	w.Login = v
-	w.Recovery = recovery
-	next.Players[w.ID] = w
-	if action == "register" {
-		next.post(w.ID, "welcome", 0, a.rules.Initial, a.now())
-	}
-	return s.commitLedger(next)
-}
 
 func (a *house) account(w http.ResponseWriter, r *http.Request, l *league) {
 	w.Header().Set("Cache-Control", "no-store")
 	op := r.PathValue("action")
 	if op == "logout" {
 		if key, ok := bearer(r); ok {
-			a.mu.Lock()
-			if s, ok := a.sessions[key]; ok {
-				delete(a.sessions, key)
-				s.close()
+			if err := a.signOut(key); err != nil {
+				w.WriteHeader(503)
+				return
 			}
-			a.mu.Unlock()
 		}
 		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	// Reuse the existing HTTPS login route. A device grant is never a
+	// WebSocket access token, and no token travels in the URL.
+	if op == "login" && len(r.Header.Values("Authorization")) != 0 {
+		key, ok := bearer(r)
+		if !ok {
+			w.WriteHeader(401)
+			return
+		}
+		body, err := a.resumeDevice(key)
+		respondLogin(w, l, body, err)
 		return
 	}
 	kind, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
@@ -280,7 +279,11 @@ func (a *house) account(w http.ResponseWriter, r *http.Request, l *league) {
 		w.WriteHeader(429)
 		return
 	}
-	body, err := a.authenticate(op, input)
+	body, err := a.authenticate(op, input, r.Header.Get("X-Shards-Remember") == "1")
+	respondLogin(w, l, body, err)
+}
+
+func respondLogin(w http.ResponseWriter, l *league, body loginResponse, err error) {
 	if err != nil {
 		if errors.Is(err, errDenied) {
 			w.WriteHeader(401)

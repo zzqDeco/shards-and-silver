@@ -30,6 +30,7 @@ type wallet struct {
 	Recovery [32]byte
 	Balance  int64
 	Claimed  uint64
+	Devices  []deviceGrant `json:",omitempty"`
 }
 type posting struct {
 	Account, Kind string
