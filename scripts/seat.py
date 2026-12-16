@@ -83,7 +83,7 @@ def main():
         parser.error("座位名只允许英文字母、数字、下划线和连字符")
     try:
         actions = commands(args.action, args.values)
-        desk = ROOT / "build/v4/desks" / args.seat
+        desk = ROOT / "build/v5/desks" / args.seat
         desk.mkdir(parents=True, exist_ok=True)
         # The desk protocol has one outstanding request per seat.
         with (desk / "client").open("a+") as client:

@@ -1,8 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-out="build/lan/Shards & Silver.app"
-mkdir -p build/lan
+out="build/corner/Shards & Silver.app"
+mkdir -p build/corner
 stage=$(mktemp -d build/bundle.XXXXXX)
 app="$stage/Shards & Silver.app"
 base="$app/Contents"

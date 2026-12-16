@@ -3,8 +3,8 @@
 <plist version="1.0">
 <dict>
   <key>CFBundleName</key><string>Shards &amp; Silver</string>
-  <key>CFBundleDisplayName</key><string>Shards &amp; Silver</string>
-  <key>CFBundleIdentifier</key><string>games.emberhall.shardsandsilver.macdemo</string>
+  <key>CFBundleDisplayName</key><string>Shards &amp; Silver · Corner</string>
+  <key>CFBundleIdentifier</key><string>games.emberhall.shardsandsilver.macdemo.corner</string>
   <key>CFBundleExecutable</key><string>Shards</string>
   <key>CFBundleIconFile</key><string>Crest.icns</string>
   <key>CFBundleDevelopmentRegion</key><string>en</string>
