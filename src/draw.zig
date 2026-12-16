@@ -184,6 +184,7 @@ pub fn cameraRoll(frame: *Frame, from: V, target: V, zoom: f32, time: f32, bar: 
     scene.out = frame;
     scene.daylight = sun;
     scene.out.count = 0;
+    scene.out.split = 0;
     scene.eye = from;
     scene.front = norm(target - from);
     scene.right = rightHint;
@@ -361,6 +362,19 @@ pub fn line(x: f32, y: f32, x2: f32, y2: f32, width: f32, c: u32, alpha: u32) vo
     const b = v(x2, y2, 0);
     const d = norm(v(y - y2, x2 - x, 0)) * s(width * 0.5);
     quadN(a - d, b - d, b + d, a + d, zero, c, .flat, alpha);
+}
+
+test "a new camera clears the previous frame's UI split" {
+    const std = @import("std");
+    defer scene = .{};
+    var vertices: [12]Vertex = undefined;
+    var frame: Frame = .{ .vertices = &vertices, .count = 0, .split = 0, .camera = undefined, .quit = 0 };
+    cameraRoll(&frame, zero, Z, 1, 0, 0, 0, zero, X);
+    quad(zero, X, X + Y, Y, 0xffffff, .pane);
+    ui();
+    try std.testing.expect(frame.split == 6 and frame.count == 12);
+    cameraRoll(&frame, zero, Z, 1, 0, 0, 0, zero, X);
+    try std.testing.expect(frame.split == 0 and frame.count == 0);
 }
 
 test "boxes behind eye still supply light-facing geometry and overflow stops writes" {

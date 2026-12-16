@@ -123,22 +123,22 @@ void main(){
     vec3 view=V/dist;
     vec3 rgb=tint.rgb;
     float t=c.eye.w;
-    if(mat==PANE){outColor=vec4(village(view),1.);return;}
-    if(mat==INK) {outColor=tint;return;}
+    // The street has its own lighting, but the air between eye and glass
+    // carries the same mist and lantern glow as the surrounding frame.
+    if(mat==PANE) rgb=village(view);
+    else if(mat==INK) {outColor=tint;return;}
     // Only obstructing game pieces have translucent surfaces. Keep their
     // footprints and a faint cool edge while leaving the aim line visible.
-    if(tint.a<.2) {
+    else if(tint.a<.2) {
         float facing=dot(view,n);
         float rim=1.-facing;
         float alpha=facing>0.?tint.a*(.27+1.35*rim*rim)*smoothstep(.12,1.45,dist):0.;
         outColor=vec4(mix(tint.rgb,vec3(.60,.94,.99),.58),alpha);
         return;
-    }
-    if(mat==EMBER) {
+    } else if(mat==EMBER) {
         outColor=vec4(mix(tint.rgb,vec3(1.,.76,.32),.12),tint.a);
         return;
-    }
-    if(mat!=LIT){
+    } else if(mat!=LIT){
         vec3 base=surface(pos,tint.rgb,span);
         float fire=lantern(firePoint-pos)*(4.8+.16*sin(t*6.)+.09*sin(t*11.));
         float bar=0.;
@@ -191,5 +191,5 @@ void main(){
     }
     aura+=1.43*haze(firePoint,view,dist,2.45);
     rgb+=vec3(.57,.214,.026)*aura*(1.-rgb);
-    outColor=vec4(rgb,tint.a);
+    outColor=vec4(rgb,mat==PANE?1.:tint.a);
 }

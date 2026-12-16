@@ -132,9 +132,15 @@ bool makeSwap(int w,int h) {
     if(caps.maxImageCount) s.minImageCount=std::min(s.minImageCount,caps.maxImageCount);
     s.imageFormat=it->format; s.imageColorSpace=it->colorSpace;
     s.imageExtent=vk.size; s.imageArrayLayers=1;
-    s.imageUsage=VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    // The passes render offscreen. Only the border clear and final blit
+    // write to the presentable image.
+    s.imageUsage=VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     s.preTransform=caps.currentTransform;
-    s.compositeAlpha=VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+    for(auto mode:{VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR,VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR,
+                   VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR,VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR}){
+        if(caps.supportedCompositeAlpha&mode){s.compositeAlpha=mode;break;}
+    }
+    if(!s.compositeAlpha)throw std::runtime_error("No supported composite alpha mode");
     s.presentMode=VK_PRESENT_MODE_FIFO_KHR; s.clipped=VK_TRUE;
     if(vk.swap)dropSwap();
     VkSwapchainKHR next;

@@ -27,14 +27,15 @@ void open(void *pixels) {
     }
 }
 void close() {
-    CFRelease(fonts.face);CFRelease(fonts.latin);
+    if(fonts.face)CFRelease(fonts.face);
+    if(fonts.latin)CFRelease(fonts.latin);
     fonts={};
     atlas={};
 }
 static bool draw(uint32_t code) {
     // Plane-end noncharacters can map to a system LastResort hex box.
     if((code&0xffff)>=0xfffe)return false;
-    UniChar chars[2];
+    UniChar chars[2]{};
     const auto length=CFStringGetSurrogatePairForLongCharacter(code,chars)?2:1;
     CTFontRef font=code<128?fonts.latin:fonts.face;
     CTFontRef fallback=nullptr;
@@ -69,6 +70,8 @@ static bool draw(uint32_t code) {
 
 extern "C" int glyph(uint32_t code) {
     using namespace ui_font;
+    if(!atlas.pixels || !fonts.face || !fonts.latin)return 1;
+    if(code>0x10ffff || (code>=0xd800 && code<=0xdfff))return 1;
     auto found=fonts.indices.find(code);
     if(found!=fonts.indices.end())return found->second;
     if(atlas.used==capacity){

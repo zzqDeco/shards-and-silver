@@ -125,7 +125,7 @@ vec3 shop(vec3 col, vec2 p, float seed) {
     // Each house has its own shutters, mullions and sash lights.
     float wx=ax-width*.62;
     vec2 w=abs(vec2(wx,y-1.57));
-    bool lit=hash(vec2(lot,sign(x)+seed))>.17;
+    bool lit=hash(vec2(lot,(x>=0.?1.:-1.)+seed))>.17;
     if(w.x<.891 && w.y<.813) col=roof;
     if(w.x<.62 && w.y<.802) {
         col=oakTrim;
@@ -220,8 +220,8 @@ vec3 fir(vec3 col,vec2 p,float seed) {
 
 // Firewood by a merchant's handcart. The axle sits just above the snow.
 vec3 cart(vec3 col,vec2 p, float side) {
-    float lot=floor((p.x+3.)/15.);
     p=floor(p*31.)/31.;
+    float lot=floor((p.x+3.)/15.);
     float x=mod(p.x+3.,15.)-cartPosition(lot,side), y=p.y;
     if(y<0. || abs(x)>2.25 || y>2.08) return col;
     vec3 timber=vec3(.426,.23,.153);
