@@ -22,7 +22,10 @@ if [[ -f "$ziglib/../../LICENSE" ]]; then
 else
     cp "$ziglib/../LICENSE" "$out/notices/Zig.txt"
 fi
-cp "$(go env GOROOT)/LICENSE" "$out/notices/Go.txt"
+goroot=$(go env GOROOT)
+# Homebrew keeps the license one directory above libexec.
+if [[ ! -f "$goroot/LICENSE" && $goroot == */libexec ]]; then goroot=${goroot%/libexec}; fi
+cp "$goroot/LICENSE" "$out/notices/Go.txt"
 cp "$(go list -m -f '{{.Dir}}' github.com/coder/websocket)/LICENSE.txt" "$out/notices/coder-websocket.txt"
 (
     cd "$out"
