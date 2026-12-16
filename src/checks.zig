@@ -2,12 +2,13 @@ const r = @import("rules.zig");
 const d = @import("draw.zig");
 const camera = @import("camera.zig");
 const controls = @import("controls.zig");
+const staging = @import("staging.zig");
 extern fn printf([*:0]const u8, ...) c_int;
 extern fn body_spin(id: c_int) f32;
 extern fn body_read(id: c_int, out: *d.Pose) void;
 extern fn body_contacts(id: c_int) u64;
 extern fn body_added(id: c_int) c_int;
-extern fn body_drop(id: c_int) void;
+extern fn body_launch(id: c_int, x: f32, z: f32, ox: f32, oz: f32) void;
 
 const idle = d.Input{ .dt = 1.0 / 60.0, .x = 0, .y = 0, .keys = 0, .down = 0, .pressed = 0, .released = 0, .cancel = 0 };
 fn press(p: d.Point) d.Input {
@@ -45,21 +46,22 @@ fn step(g: *r.Game, in: d.Input) void {
 fn rest(g: *r.Game, ticks: usize) void {
     for (0..ticks) |_| step(g, idle);
 }
-fn seatedGame() r.Game {
-    var g = r.Game{};
+fn seatedGame(players: usize) r.Game {
+    var g = r.Game{ .players = players };
     g.layout();
-    g.enter(.arrive);
-    rest(&g, 420);
+    g.enter(.setting);
+    const ticks: usize = @intFromFloat(r.setSeconds / idle.dt);
+    rest(&g, ticks + 100);
     return g;
 }
 fn face(g: *const r.Game, offset: f32) d.Point {
-    const b = g.bodies[0];
-    return d.project(r.origin(g) + b.pos() + d.v(offset, b.dim[1] / 2, 0));
+    const b = g.bodies[g.player];
+    return d.project(b.pos() + d.v(offset, b.dim[1] / 2, 0));
 }
 fn pullFrom(g: *const r.Game, target: d.V, pixels: f32) d.Input {
     // Project into the same plane as the pressed crest face.
     const p = face(g, 0);
-    const q = d.project(r.origin(g) + d.v(target[0], g.bodies[0].pos()[1] + 0.1, target[2]));
+    const q = d.project(d.v(target[0], g.bodies[g.player].pos()[1] + 0.1, target[2]));
     const pull = d.norm(d.v(p.x - q.x, p.y - q.y, 0)) * d.s(pixels);
     var in = drag(p, pull[0], pull[1]);
     in.touch = 1;
@@ -69,17 +71,129 @@ fn bit(b: r.Body) u64 {
     return @as(u64, 1) << @intCast(b.id);
 }
 
-fn start(g: *r.Game, table: usize) !void {
+// The hall camera is in world units. At the table it works in the same
+// unscaled coordinates as pointer picking and physics.
+fn checkView(eye: d.V, forward: d.V) !void {
+    const delta = eye - d.eye;
+    if (d.dot(delta, delta) > 0.01 or d.dot(forward, d.front) < 0.99) return error.SceneCameraCut;
+}
+
+// Check either side of the transition, allowing one frame for float rounding.
+fn finishPhase(g: *r.Game, from: r.State, seconds: f32, to: r.State) !void {
+    if (g.phase != from) return error.UnexpectedPhase;
+    const ticks: usize = @intFromFloat(@round((seconds - g.time) / idle.dt));
+    rest(g, ticks - 1);
+    if (g.phase != from) return error.EarlyTransition;
+    const eye = if (from == .returning) r.stage(g).at(d.eye) else d.eye;
+    const forward = if (from == .returning) d.norm(r.stage(g).dir(d.front)) else d.front;
     step(g, idle);
-    step(g, tap(196, 614));
-    if (g.phase != .buy) return error.PaymentNotStarted;
-    rest(g, 220);
-    if (g.phase != .choose) return error.MissingTransit;
-    for (0..50) |_| {
-        if (g.phase != .choose) break;
+    if (g.phase == from) step(g, idle);
+    if (g.phase != to) return error.MissingTransition;
+    try checkView(eye, forward);
+}
+
+fn returnToInn(g: *r.Game) !void {
+    const from = d.eye;
+    const facing = d.front;
+    const phase = g.phase;
+    const age = g.time;
+    step(g, if (g.phase == .finish) tap(640, 595) else tap(76, 54));
+    if (g.leftFrom != phase or g.leftAt < age or g.leftAt > age + idle.dt) return error.LostDeparture;
+    const jump = from - d.eye;
+    if (d.dot(jump, jump) > 1e-6 or d.dot(facing, d.front) < 0.99999) return error.JumpLeavingTable;
+    if (phase == .walk and age < 0.2 and g.returnDuration() > 1.35) return error.IdleAtCounter;
+    try finishPhase(g, .returning, g.returnDuration(), .welcome);
+    if (g.role != 0 or g.n != 0 or g.totalShots != 0 or g.joining or g.placed != 0) return error.StaleSeat;
+}
+
+fn testMenu() !void {
+    var g = r.Game{};
+    step(&g, tap(196, 614));
+    const outside = d.eye;
+    try finishPhase(&g, .opening, r.openSeconds, .welcome);
+    const stool = d.eye;
+    if (outside[2] - stool[2] < 6) return error.MissingEntranceWalk;
+    step(&g, tap(1146, 54));
+    if (!g.help) return error.MissingHelp;
+    step(&g, tap(196, 614));
+    if (g.help or g.phase != .welcome) return error.StartThroughHelp;
+    step(&g, tap(442, 614));
+    try finishPhase(&g, .buy, 3.85, .choose);
+    if (!g.joining) return error.JoinRoute;
+    var back = idle;
+    back.keys = 1;
+    step(&g, back);
+    if (g.phase != .welcome or g.joining) return error.CancelJoin;
+    step(&g, tap(155, 530));
+    if (g.phase != .welcome or g.nextTable != 1) return error.LayoutButton;
+    var enter = idle;
+    enter.keys = 2;
+    step(&g, enter);
+    if (g.phase != .buy or g.joining or g.nextTable != 1) return error.KeyboardStart;
+    step(&g, back);
+    if (g.phase != .welcome) return error.CancelBuy;
+    step(&g, tap(196, 614));
+    try finishPhase(&g, .buy, 3.85, .choose);
+    g.role = 1;
+    g.reset(g.nextTable);
+    rest(&g, 146);
+    try returnToInn(&g);
+    g.role = 1;
+    g.reset(0);
+    rest(&g, 8);
+    try returnToInn(&g);
+    const offset = d.eye - stool;
+    if (d.dot(offset, offset) > 0.01) return error.DidNotReturnToBar;
+    _ = printf("PASS opening, help, join, layout button, keyboard start, cancel purchase, turn back immediately and mid-walk\n");
+}
+
+fn landing(g: *r.Game, i: usize, seconds: f32) !void {
+    const cup = &g.bodies[r.cupIndex(i)];
+    const host = g.role == 1;
+    const mask = g.placed;
+    if (g.seated(i) or (host and body_added(cup.id) != 0)) return error.CupNotCarried;
+    for (0..400) |_| {
+        if (g.placed != mask) break;
         step(g, idle);
     }
-    if (g.phase != .walk or g.table != table) return error.MissingAutomaticWalk;
+    const expected = mask | (@as(u32, 1) << @intCast(i));
+    if (g.placed != expected or @abs(g.time - seconds) > 0.02) return error.CupSequence;
+    const at = r.cupAnchor(g.table, i);
+    var pose = cup.pose;
+    if (host) {
+        if (body_added(cup.id) == 0) return error.CupNotAdded;
+        body_read(cup.id, &pose);
+    }
+    const offset = pose.pos() - at.p;
+    if (d.dot(offset, offset) > 1e-6 or d.dot(d.rigid(pose).x, at.x) < 0.99999) return error.CupLanding;
+}
+
+fn start(g: *r.Game, role: u8, table: usize, players: usize) !void {
+    if (g.phase == .opening) try finishPhase(g, .opening, r.openSeconds, .welcome);
+    step(g, tap(if (role == 1) 196 else 442, 614));
+    try finishPhase(g, .buy, 3.85, .choose);
+    rest(g, 60);
+    if (g.phase != .choose or g.joining != (role != 1)) return error.RoomNotRequested;
+    if (role == 1 and g.nextTable != table) return error.WrongTable;
+    // Seat assignment and the ready signal normally come from the room.
+    g.role = role;
+    g.reset(table);
+    const eye = r.boardPoint(g, d.eye);
+    const ahead = r.boardPoint(g, d.eye + d.front);
+    camera.update(g, d.out, idle.dt);
+    try checkView(eye, d.norm(ahead - eye));
+    const seat = g.localPlayer();
+    try landing(g, seat, r.placeTime);
+    try finishPhase(g, .walk, r.walkSeconds, .wait);
+    rest(g, 30 * 60);
+    if (g.phase != .wait or g.totalShots != 0 or g.placed != @as(u32, 1) << @intCast(seat)) return error.StartedWithoutPeer;
+    g.beginMatch(players);
+    for (0..players) |i| {
+        if (i == seat) continue;
+        try landing(g, i, r.arriveTime(g, i));
+    }
+    try finishPhase(g, .arrive, r.arriveSeconds, .setting);
+    try setup(g, role, table, players);
 }
 
 fn testCups() !void {
@@ -87,28 +201,8 @@ fn testCups() !void {
     if (d.dot(spacing, spacing) < 0.01) return error.IdenticalCupPlacements;
     var g = r.Game{};
     for (0..2) |table| {
-        try start(&g, table);
-        var waited: usize = 0;
-        var mask: u32 = 0;
-        for ([_]f32{ 3.08, 2.92, 4.27 }, 0..) |landing, i| {
-            const id = g.bodies[r.cupIndex(i)].id;
-            if (g.placed != mask or body_added(id) != 0) return error.CupNotCarried;
-            for (0..400) |_| {
-                if (g.placed != mask) break;
-                if (g.phase == .wait) waited += 1;
-                step(&g, idle);
-            }
-            mask |= @as(u32, 1) << @intCast(i);
-            if (g.placed != mask or body_added(id) == 0 or @abs(g.time - landing) > 0.02) return error.CupSequence;
-            const at = r.cupAnchor(table, i);
-            var pose: d.Pose = undefined;
-            body_read(id, &pose);
-            const offset = pose.pos() - at.p;
-            if (d.dot(offset, offset) > 1e-6 or d.dot(d.rigid(pose).x, at.x) < 0.99999) return error.CupLanding;
-            _ = printf("cup table=%d id=%d landed=(%.2f,%.2f) at=%.3f\n", @as(c_int, @intCast(table)), id, @as(f64, at.p[0]), @as(f64, at.p[2]), @as(f64, g.time));
-        }
-        rest(&g, 180);
-        if (waited < 89 or waited > 92 or g.phase != .aim or g.player != 0 or g.totalShots != 0) return error.MatchBeforeArrival;
+        try start(&g, 1, table, 3);
+        rest(&g, 120);
 
         const cup = &g.bodies[r.cupIndex(0)];
         const at = cup.pos();
@@ -120,13 +214,15 @@ fn testCups() !void {
         const delta = cup.pos() - at;
         if (body_contacts(g.bodies[0].id) & bit(cup.*) == 0 or d.dot(delta, delta) < 0.04) return error.CupDidNotMove;
         if (g.shots[0] != 1 or g.phase != .aim or g.scores[0] != 0) return error.CupPenalty;
-        _ = printf("PASS cup table=%d id=%d landed=(%.2f,%.2f) first strike moved=%.3f\n", @as(c_int, @intCast(table)), cup.id, @as(f64, at[0]), @as(f64, at[2]), @as(f64, @sqrt(d.dot(delta, delta))));
-        step(&g, tap(76, 54));
+        rest(&g, 30 * 60);
+        if (g.player != 1 or g.totalShots != 1 or g.phase != .aim) return error.GuestFiredWithoutInput;
+        _ = printf("PASS cup layout=%zu id=%d landed=(%.2f,%.2f) first strike moved=%.3f\n", table, cup.id, @as(f64, at[0]), @as(f64, at[2]), @as(f64, @sqrt(d.dot(delta, delta))));
+        try returnToInn(&g);
     }
 }
 
 fn testTracking() !void {
-    var g = seatedGame();
+    var g = seatedGame(3);
     const target = r.maps[g.table].timbers[1].p;
     var pull = pullFrom(&g, target, 158);
     pull.released = 0;
@@ -168,15 +264,14 @@ fn testReturnToSeat() !void {
     const edgeZ = r.halfL - r.radius;
     var farthest: f32 = 0;
     var smallest: f32 = 1280;
-    for (0..2) |table| for ([_]u8{ 0, 2 }) |role| {
+    for (0..2) |table| for ([_]u8{ 1, 2, 3 }) |role| {
         var g = r.Game{ .role = role, .table = table };
         g.layout();
         g.player = g.localPlayer();
-        g.enter(.arrive);
+        g.enter(.setting);
         camera.update(&g, d.out, idle.dt);
         g.enter(.aim);
         const pawn = &g.bodies[g.player];
-        const origin = r.origin(&g);
         for (0..100) |_| camera.update(&g, d.out, idle.dt);
         const seat = d.eye;
         for ([_]f32{ -edgeX, 0, edgeX }) |x| for ([_]f32{ -edgeZ, 0, edgeZ }) |z| {
@@ -187,7 +282,7 @@ fn testReturnToSeat() !void {
             for (0..100) |_| camera.update(&g, d.out, idle.dt);
             const delta = d.eye - seat;
             farthest = @max(farthest, @sqrt(d.dot(delta, delta)));
-            const center = origin + pawn.pos() + d.v(0, 0.10, 0);
+            const center = pawn.pos() + d.v(0, 0.10, 0);
             const p = d.project(center);
             if (p.x < 70 or p.x > 1210 or p.y < 100 or p.y > 650) return error.CrestNotInReach;
             const diameter = 2 * (d.project(center + d.right * d.s(r.radius)).x - p.x);
@@ -202,12 +297,12 @@ fn testReturnToSeat() !void {
             if (controls.update(&g, release(slide)) or g.drag or g.controls.cancelled) return error.EdgePadFire;
         };
     };
-    _ = printf("Seat after 36 moves: eye shift max=%.3f, crest diameter min=%.1f px\n", @as(f64, farthest), @as(f64, smallest));
+    _ = printf("Seat after 54 moves: eye shift max=%.3f, crest diameter min=%.1f px\n", @as(f64, farthest), @as(f64, smallest));
     if (farthest > 1.6 or smallest < 60) return error.CameraLeftSeat;
 }
 
 fn testObstruction() !void {
-    var g = seatedGame();
+    var g = seatedGame(3);
     // Simulate the near mug after a slide into the camera's line of sight.
     // Only the displayed pose changes; the crest and its release stay live.
     const mug = r.cupIndex(0);
@@ -234,68 +329,180 @@ fn testObstruction() !void {
     _ = printf("PASS low-view occlusion, overhead clearance, same release after mid-pull switch\n");
 }
 
-fn testMatch() !void {
+fn testGuests() !void {
     var g = r.Game{};
-    try start(&g, 0);
-    var rounds: usize = 0;
+    for ([_]u8{ 2, 2, 3 }, [_]usize{ 2, 3, 3 }) |role, players| {
+        try start(&g, role, 1, players);
+        rest(&g, 30 * 60);
+        if (g.phase != .aim or g.player != 0 or g.totalShots != 0) return error.AutonomousShot;
+        // Neither the active host's crest nor the guest's own is playable.
+        for ([_]usize{ 0, g.localPlayer() }) |i| {
+            const p = d.project(g.bodies[i].pos() + d.v(0, 0.1, 0));
+            step(&g, drag(p, 10, 82));
+            if (g.drag or g.controls.precision or g.phase != .aim or g.totalShots != 0) return error.FiredOutOfTurn;
+        }
+        // A new layout is signalled by the host. The guest only has static
+        // poses during setup and must not access any Jolt body handles.
+        g.enter(.finish);
+        rest(&g, 65);
+        const eye = d.eye;
+        const forward = d.front;
+        g.restart();
+        camera.update(&g, d.out, idle.dt);
+        try checkView(eye, forward);
+        try setup(&g, role, 0, players);
+        try returnToInn(&g);
+    }
+    _ = printf("PASS guest seats 1/2, walk and return, 30s idle in waiting room and on another seat's turn, out-of-turn input ignored\n");
+}
+
+fn checkSeats(g: *const r.Game, players: usize) !void {
+    if (g.players != players or g.player >= players) return error.GhostTurn;
+    if (players == 2 and (g.seated(2) or g.bodies[2].alive or g.bodies[r.cupIndex(2)].alive or
+        g.shots[2] != 0 or g.scores[2] != 0 or g.gains[2] != 0)) return error.GhostSeat;
+}
+
+fn setup(g: *r.Game, role: u8, table: usize, players: usize) !void {
+    try checkSeats(g, players);
+    if (g.phase != .setting or g.table != table or g.role != role) return error.WrongSetup;
+    if (g.round != 0 or g.player != 0 or g.totalShots != 0) return error.MatchNotReset;
+    for (0..players) |i| {
+        if (!g.seated(i) or !g.bodies[i].alive or !g.bodies[r.cupIndex(i)].alive) return error.MissingSeat;
+        if (g.scores[i] != 0 or g.shots[i] != 0 or g.gains[i] != 0) return error.StaleMatch;
+    }
+    for (g.awarded, g.bodies[r.coinStart..r.cupStart], r.maps[table].coins[0]) |owner, coin, at| {
+        const offset = (coin.pos() - at) * d.v(1, 0, 1);
+        if (owner != -1 or !coin.alive or d.dot(offset, offset) > 0.0004) return error.StaleCoinLayout;
+    }
+
+    // A pointer release and the confirm shortcut cannot interrupt setup.
+    step(g, pullFrom(g, d.zero, 95));
+    var confirm = idle;
+    confirm.keys = 2;
+    step(g, confirm);
+    if (g.phase != .setting or g.totalShots != 0) return error.InterruptedSetup;
+    for (g.bodies[r.shardStart..r.logStart], 0..) |prop, i| {
+        const until: usize = @intFromFloat(@round((r.propTime(i) - g.time) / idle.dt));
+        rest(g, until);
+        if (staging.owner(g, i) >= players) return error.EmptyChairPlacedProp;
+        if (!d.visible(prop.pos())) return error.MissedPropPlacement;
+    }
+
+    // A touch that starts just before control passes to the player must
+    // not be inherited by the first turn.
+    const remaining: usize = @intFromFloat(@round((r.setSeconds - g.time) / idle.dt));
+    rest(g, remaining - 2);
+    var held = press(face(g, 0));
+    held.touch = 1;
+    step(g, held);
+    for (g.bodies, 0..) |body, i| {
+        if (!body.alive) continue;
+        const visual = staging.pose(g, i, g.time) orelse return error.UnfinishedSetup;
+        const actual = d.rigid(body.pose);
+        const delta = visual.p - actual.p;
+        if (d.dot(delta, delta) > 1e-6 or d.dot(visual.x, actual.x) < 0.99999 or d.dot(visual.y, actual.y) < 0.99999) return error.UnfinishedSetup;
+    }
+    try finishPhase(g, .setting, r.setSeconds, .aim);
+    held.y += 80;
+    step(g, release(held));
+    if (g.phase != .aim or g.totalShots != 0 or g.drag or g.controls.precision or g.power != 0) return error.FiredDuringSetup;
+}
+
+// Route each seat's scripted pointer through the game, including the hit
+// test and the release frame. No player acts without these input samples.
+fn play(g: *r.Game) !void {
+    const table = g.table;
+    const players = g.players;
     var scores = [_]u8{ 0, 0, 0 };
-    var lastTurn: usize = 99;
     var maxStep: f32 = 0;
     var contacts: usize = 0;
     var handovers: usize = 0;
     var launches: usize = 0;
-    var shots = [_]u8{ 0, 0, 0 };
-    for (0..15000) |_| {
-        const pos = d.eye;
-        const prior = g.phase;
-        var in = idle;
-        if (g.phase == .aim) {
-            if (lastTurn != g.round) {
-                if (g.player != g.round) return error.StarterOrder;
-                lastTurn = g.round;
-            }
-            if (g.player == 0 and g.time > 1.6) {
-                in = drag(face(&g, 0), 0, 35);
-            }
-        }
-        const earlyTap = prior == .settle and g.time == 0;
-        if (earlyTap or (prior == .settle and g.time > 2)) in = tap(640, 541);
-        step(&g, in);
-        if (earlyTap and g.phase != .settle) return error.SkippedRoundSummary;
-        if (prior == .aim and g.phase == .rolling) {
+    for (0..3) |round| {
+        var shots = [_]u8{ 0, 0, 0 };
+        for (0..3 * players) |turn| {
+            const player = (round + turn) % players;
+            if (g.phase != .aim or g.round != round or g.player != player or g.localPlayer() != player) return error.TurnOrder;
+            try checkSeats(g, players);
+            rest(g, 135);
+            if (g.phase != .aim or g.totalShots != launches) return error.AutonomousShot;
+
+            // Small inward flicks leave every seat in play. The final shot
+            // aims at the player's tankard for a contact during settlement.
+            const final = turn + 1 == 3 * players;
+            const target = if (final) g.bodies[r.cupIndex(player)].pos() else d.zero;
+            var pull = pullFrom(g, target, if (final) 105 else 26);
+            pull.touch = @intFromBool(player != 0);
+            var down = press(.{ .x = pull.pressX, .y = pull.pressY });
+            down.touch = pull.touch;
+            step(g, down);
+            if (!g.drag or g.totalShots != launches) return error.SeatCannotGrab;
+            pull.pressed = 0;
+            pull.down = 1;
+            pull.released = 0;
+            for (0..36) |_| step(g, pull);
+            if (!g.drag or g.power <= 0 or g.totalShots != launches) return error.SeatCannotPull;
+            step(g, release(pull));
+            shots[player] += 1;
             launches += 1;
-            shots[g.player] += 1;
-        }
-        if (prior == .settle and g.phase == .aim) shots = .{ 0, 0, 0 };
-        if (g.totalShots != launches) return error.LaunchCountMismatch;
-        // Transition into settlement is the only time money changes hands.
-        if (g.phase == .settle and prior != .settle) {
-            rounds += 1;
-            const before = scores;
-            for (g.awarded, 0..) |owner, i| {
-                if (owner != g.nearest(i)) return error.AwardedToWrongCrest;
-                if (owner >= 0) scores[@intCast(owner)] += @intCast(i + 1);
+            if (g.phase != .rolling or g.totalShots != launches) return error.LaunchCountMismatch;
+            for (g.shots, shots) |actual, expected| if (actual != expected or actual > 3) return error.PlayerCountMismatch;
+
+            // Resolve movement as host, then switch to the receiving seat.
+            g.role = 1;
+            for (0..720) |_| {
+                const eye = d.eye;
+                r.update(g, idle);
+                if (g.phase == .aim) g.role = @intCast((player + 1) % players + 1);
+                camera.update(g, d.out, idle.dt);
+                contacts += g.contactCount;
+                try checkSeats(g, players);
+                if (!(@abs(d.dot(d.front, d.front) - 1) < 0.001 and @abs(d.dot(d.right, d.right) - 1) < 0.001)) return error.InvalidCameraBasis;
+                const delta = d.eye - eye;
+                maxStep = @max(maxStep, @sqrt(d.dot(delta, delta)));
+                if (g.phase == .settle) break;
+                for (g.scores, scores) |actual, expected| if (actual != expected) return error.PrematureCredit;
+                if (g.phase == .aim) break;
             }
-            for (g.gains, 0..) |gain, i| if (scores[i] - before[i] != gain) return error.DisplayedGainMismatch;
+            if (g.phase != (if (final) r.State.settle else r.State.aim)) return error.MissingHandOff;
+            if (!final) handovers += 1;
         }
-        if (prior == .rolling and g.phase == .aim) handovers += 1;
-        if (g.phase == .rolling) contacts += g.contactCount;
-        for (0..3) |i| {
-            if (g.scores[i] != scores[i]) return error.PrematureOrRepeatedCredit;
-            if (g.shots[i] != shots[i]) return error.PlayerCountMismatch;
-            if (g.shots[i] > 3) return error.ExtraShot;
+        const before = scores;
+        for (g.awarded, r.coinValues, 0..) |owner, value, i| {
+            if (owner != g.nearest(i)) return error.AwardedToWrongCrest;
+            if (owner >= 0) scores[@intCast(owner)] += value;
         }
-        if (!(@abs(d.dot(d.front, d.front) - 1) < 0.001 and @abs(d.dot(d.right, d.right) - 1) < 0.001)) return error.InvalidCameraBasis;
-        const delta = d.eye - pos;
-        maxStep = @max(maxStep, @sqrt(d.dot(delta, delta)));
-        if (g.phase == .finish) break;
+        step(g, tap(640, 541));
+        if (g.phase != .settle) return error.SkippedRoundSummary;
+        rest(g, 120);
+        for (g.gains, 0..) |gain, i| {
+            if (g.scores[i] != scores[i]) return error.RepeatedCredit;
+            if (scores[i] - before[i] != gain) return error.DisplayedGainMismatch;
+        }
+        step(g, tap(640, 541));
+        if (round < 2) g.role = @intCast((round + 1) % players + 1);
     }
-    if (g.phase != .finish or rounds != 3 or g.totalShots > 27 or handovers == 0 or contacts == 0) return error.IncompleteMatch;
-    _ = printf("whole match PASS shots=%d, starters=0,1,2 handovers=%d contacts=%d cameraMaxStep=%.3f score=%d/%d/%d\n", @as(c_int, @intCast(g.totalShots)), @as(c_int, @intCast(handovers)), @as(c_int, @intCast(contacts)), @as(f64, maxStep), @as(c_int, scores[0]), @as(c_int, scores[1]), @as(c_int, scores[2]));
-    step(&g, tap(640, 520));
-    if (g.phase != .aim or g.placed != 7 or g.table != 0 or g.totalShots != 0 or g.scores[0] + g.scores[1] + g.scores[2] != 0) return error.ReplayNotReset;
-    step(&g, tap(76, 54));
-    if (g.phase != .welcome) return error.ReturnToInn;
+    if (g.phase != .finish or g.totalShots != 9 * players or handovers != 9 * players - 3 or contacts == 0) return error.IncompleteMatch;
+    _ = printf("PASS layout %zu: %zu seats, shots=%zu handovers=%zu contacts=%zu cameraMaxStep=%.3f score=%d/%d/%d\n", table, players, g.totalShots, handovers, contacts, @as(f64, maxStep), @as(c_int, scores[0]), @as(c_int, scores[1]), @as(c_int, scores[2]));
+}
+
+fn testMatch(players: usize) !void {
+    var g = r.Game{};
+    try start(&g, 1, 0, players);
+    for ([_]usize{ 1, 0 }) |next| {
+        try play(&g);
+        const seated = g.placed;
+        const eye = d.eye;
+        const forward = d.front;
+        const right = d.right;
+        step(&g, tap(640, 520));
+        try checkView(eye, forward);
+        if (d.dot(right, d.right) < 0.9999) return error.SpinOnRematch;
+        if (g.placed != seated) return error.ReplayLostSeats;
+        try setup(&g, 1, next, players);
+    }
+    try returnToInn(&g);
+    _ = printf("PASS %zu seats held across rematches, layouts 0/1/0, no shot during setup\n", players);
 }
 
 fn expectCancelled(g: *const r.Game) !void {
@@ -305,7 +512,7 @@ fn expectCancelled(g: *const r.Game) !void {
 }
 
 fn testControl() !void {
-    var g = seatedGame();
+    var g = seatedGame(3);
     const seated = d.eye;
     step(&g, tap(1070, 54));
     rest(&g, 70);
@@ -388,7 +595,7 @@ fn testControl() !void {
 }
 
 fn testMouse() !void {
-    var g = seatedGame();
+    var g = seatedGame(3);
     const seated = d.eye;
     step(&g, drag(.{ .x = 240, .y = 185 }, 110, 65));
     if (g.drag or g.totalShots != 0 or g.controls.precision) return error.EmptySpaceShot;
@@ -443,7 +650,7 @@ fn testMouse() !void {
 }
 
 fn testQuickGestures() !void {
-    var g = seatedGame();
+    var g = seatedGame(3);
     var held = press(face(&g, 0));
     step(&g, held);
     held.pressed = 0;
@@ -491,6 +698,8 @@ fn testSpin() !void {
     for ([_]f32{ 0, -0.21, 0.21 }, 0..) |offset, i| {
         var g = r.Game{};
         g.layout();
+        g.enter(.setting);
+        camera.update(&g, d.out, idle.dt);
         g.enter(.aim);
         g.controls.top = true;
         rest(&g, 100);
@@ -509,33 +718,82 @@ fn testSpin() !void {
     if (@abs(spins[0]) > 0.01 or spins[1] * spins[2] > -1 or @abs(spins[1] + spins[2]) > 0.02) return error.OffsetTorque;
 }
 
-fn testEdges() !void {
+// Deliberate board positions isolate planar scoring from Jolt's settling
+// tolerance. The physical exit tests below use live bodies instead.
+fn testScoring() !void {
     var g = r.Game{};
     g.layout();
-    // A strict draw does not assign the coin, and heights must not break the draw.
+    for (g.bodies[0..3], [_]f32{ -4, 0, 4 }) |*crest, x| {
+        crest.pose.x = x;
+        crest.pose.z = 0;
+    }
+    for (g.bodies[r.coinStart..r.cupStart], [_]f32{ -4, 0, 4, -3 }) |*coin, x| {
+        coin.pose.x = x;
+        coin.pose.z = 1;
+    }
+    g.shots = .{ 3, 3, 3 };
+    g.advance();
+    if (g.phase != .settle or g.winner() != 2) return error.FourCoinWinner;
+    for (g.awarded, [_]i32{ 0, 1, 2, 0 }) |owner, expected| if (owner != expected) return error.FourCoinOwner;
+    for (g.scores, g.gains, [_]u8{ 2, 1, 3 }) |score, gain, expected| {
+        if (score != expected or gain != expected) return error.FourCoinCredit;
+    }
+
+    g = .{ .role = 1, .round = 2, .players = 2 };
+    g.layout();
+    // Equal score with all four coins awarded, including all three singles.
     g.bodies[0].pose.x = -1;
     g.bodies[1].pose.x = 1;
-    g.bodies[3].pose.x = 0;
     g.bodies[0].pose.z = 0;
     g.bodies[1].pose.z = 0;
-    g.bodies[3].pose.z = 0;
+    for (g.bodies[r.coinStart..r.cupStart], 0..) |*coin, i| {
+        coin.pose.x = if (i == 2) 1 else -1;
+        coin.pose.z = d.fl(i + 1);
+    }
+    g.shots = .{ 3, 3, 0 };
+    g.advance();
+    if (g.winner() != -1 or g.scores[0] != 3 or g.scores[1] != 3) return error.TiedFinal;
+    step(&g, tap(640, 541));
+    if (g.phase != .settle) return error.EarlySummarySkip;
+    rest(&g, 120);
+    step(&g, tap(640, 541));
+    if (g.phase != .finish or g.winner() != -1) return error.LostTie;
+    try returnToInn(&g);
+
+    // Exact planar tie on the 3 is unclaimed. A tiny real lead still wins.
+    g = .{ .players = 2 };
+    g.layout();
+    g.bodies[0].pose.x = -1;
+    g.bodies[1].pose.x = 1;
+    g.bodies[0].pose.z = 0;
+    g.bodies[1].pose.z = 0;
     g.bodies[0].pose.y = 1.4;
-    if (g.nearest(0) != -1) return error.Tie;
+    g.bodies[r.coinStart + 2].pose.x = 0;
     g.bodies[0].pose.x += 1e-6;
-    if (g.nearest(0) != 0) return error.NearestPlanarCrest;
+    if (g.nearest(2) != 0) return error.NearestPlanarCrest;
+    g.bodies[0].pose.x = -1;
+    g.shots = .{ 3, 3, 0 };
+    g.advance();
+    if (g.awarded[2] != -1 or g.scores[0] + g.scores[1] != 3) return error.DistanceTie;
     g.bodies[0].alive = false;
-    if (g.nearest(0) != 1) return error.OffTableCrest;
-    // With no crests or no coins the entire round pays zero.
-    for ([_]usize{ 0, 3 }) |first| {
+    if (g.nearest(2) != 1) return error.OffTableCrest;
+
+    for ([_]r.Kind{ .crest, .coin }) |kind| {
+        g = .{};
         g.layout();
-        for (g.bodies[first .. first + 3]) |*b| b.alive = false;
+        for (&g.bodies) |*b| {
+            if (b.kind == kind) b.alive = false;
+        }
         g.advance();
         if (g.phase != .settle or g.winner() != -1) return error.EmptyTable;
-        for (g.awarded, g.gains, g.scores) |owner, gain, score| {
-            if (owner != -1 or gain != 0 or score != 0) return error.EmptyTableCredit;
-        }
+        for (g.awarded) |owner| if (owner != -1) return error.EmptyTableOwner;
+        for (g.gains, g.scores) |gain, score| if (gain != 0 or score != 0) return error.EmptyTableCredit;
     }
-    g = seatedGame();
+    _ = printf("PASS 1/1/3/1 ownership, 3-3 score tie, exact and near planar ties, empty table\n");
+}
+
+fn testEdges() !void {
+    var g = seatedGame(3);
     step(&g, pullFrom(&g, g.bodies[0].pos() + d.v(0.19, 0, 1), 158));
     if (g.shotVelocity[2] <= 0) return error.ReverseDirection;
     for (0..180) |_| {
@@ -544,54 +802,56 @@ fn testEdges() !void {
         if (d.eye[1] <= 0) return error.FellWithCrest;
     }
     if (g.bodies[0].alive or g.player != 1 or g.phase != .aim or g.drop <= 0 or g.lost != 0) return error.KnockedOut;
-    _ = printf("PASS restart, strict tie, reverse flick, off-table elimination, empty table\n");
+
+    // The last opponent is still moving off the table while one coin is
+    // sliding. Even the sole survivor must wait for that coin to settle.
+    g = seatedGame(2);
+    body_launch(g.bodies[r.coinStart].id, -9, 0, 0, 0);
+    body_launch(g.bodies[r.coinStart + 3].id, 2.0, 0, 0, 0);
+    step(&g, pullFrom(&g, g.bodies[0].pos() + d.v(0.19, 0, 1), 158));
+    var waited = false;
+    for (0..300) |_| {
+        if (g.phase != .rolling) break;
+        step(&g, idle);
+        if (!g.bodies[0].alive and g.bodies[r.coinStart + 3].pose.vx > 0.1) {
+            if (g.phase != .rolling or g.scores[1] != 0) return error.EarlySurvivorCredit;
+            waited = true;
+        }
+    }
+    if (!waited or g.phase != .settle or g.bodies[0].alive or g.winner() != 1) return error.LastPeer;
+    if (g.bodies[r.coinStart].alive or g.awarded[0] != -1 or g.scores[1] != 5) return error.OffTableCoin;
+    rest(&g, 150);
+    if (g.totalShots != 1 or g.scores[1] != 5 or g.gains[1] != 5) return error.RepeatedSurvivorAward;
+    _ = printf("PASS reverse flick, three-seat elimination, real coin exit, sole peer paid 5 once after sleep\n");
 }
 
 fn testLastCrest() !void {
     var g = r.Game{};
     g.layout();
-    // The near player is alone with two silver coins. The missing 2 stays
-    // unclaimed, even though the remaining crest still has shots to spare.
     g.player = 2;
     g.bodies[1].alive = false;
     g.bodies[2].alive = false;
-    g.bodies[4].alive = false;
     g.advance();
-    if (g.phase != .settle or g.awarded[0] != 0 or g.awarded[1] != -1 or g.awarded[2] != 0) return error.LastPlayer;
-    if (g.gains[0] != 4 or g.scores[0] != 4 or g.winner() != 0) return error.OutCoinCredit;
+    if (g.phase != .settle or g.gains[0] != 6 or g.scores[0] != 6 or g.winner() != 0) return error.LastPlayer;
+    for (g.awarded) |owner| if (owner != 0) return error.LastPlayerOwner;
     rest(&g, 125);
     step(&g, tap(640, 541));
-    if (g.phase != .aim or g.round != 1 or g.player != 1 or g.scores[0] != 4) return error.SurvivorRound;
-    for (0..3) |i| {
-        if (g.gains[i] != 0 or g.awarded[i] != -1 or !g.bodies[i].alive or !g.bodies[i + 3].alive) return error.StaleAwards;
-    }
-
-    // A real backwards shot removes the local player, leaving one AI.
-    g = seatedGame();
-    g.bodies[2].alive = false;
-    body_drop(g.bodies[2].id);
-    step(&g, pullFrom(&g, g.bodies[0].pos() + d.v(0.19, 0, 1), 158));
-    for (0..180) |_| {
-        if (g.phase != .rolling) break;
-        step(&g, idle);
-    }
-    if (g.phase != .settle or g.bodies[0].alive or g.winner() != 1 or g.scores[1] != 6) return error.LastComputer;
-    rest(&g, 150);
-    if (g.totalShots != 1 or g.scores[1] != 6 or g.gains[1] != 6) return error.RepeatedSurvivorAward;
+    if (g.phase != .aim or g.round != 1 or g.player != 1 or g.scores[0] != 6) return error.SurvivorRound;
+    for (g.gains, g.bodies[0..3]) |gain, crest| if (gain != 0 or !crest.alive) return error.StaleCrest;
+    for (g.awarded, g.bodies[r.coinStart..r.cupStart]) |owner, coin| if (owner != -1 or !coin.alive) return error.StaleAwards;
 
     // The first player used all three shots but still contests coin 1.
-    g = .{};
+    g = .{ .players = 2 };
     g.layout();
-    g.bodies[2].alive = false;
-    g.shots = .{ 3, 2, 1 };
-    g.bodies[3].pose.x = g.bodies[0].pose.x;
-    g.bodies[3].pose.z = g.bodies[0].pose.z - 0.75;
+    g.shots = .{ 3, 2, 0 };
+    g.bodies[r.coinStart].pose.x = g.bodies[0].pose.x;
+    g.bodies[r.coinStart].pose.z = g.bodies[0].pose.z - 0.75;
     g.advance();
     if (g.phase != .aim or g.player != 1) return error.SpentCrestEliminated;
     g.shots[1] = 3;
     g.advance();
     if (g.phase != .settle or g.awarded[0] != 0) return error.SpentCrestLostCoin;
-    _ = printf("PASS sole player + missing coin, solo AI after real exit, single credit, next round, exhausted crest still scores\n");
+    _ = printf("PASS sole player paid all 6, next round, exhausted crest still scores\n");
 }
 
 fn stress() !void {
@@ -602,25 +862,29 @@ fn stress() !void {
     var banks = [_]u32{ 0, 0 };
     var falls = [_]u32{ 0, 0 };
     var maxSteps: usize = 0;
-    for (0..90) |index| {
-        g.round = (index / 15) % 3;
-        g.table = (index / 45) % 2;
+    const timbers = r.maps[0].timbers.len;
+    const targets = timbers + r.maps[0].shards.len + 1;
+    const perLayout = targets * 3;
+    const total = r.maps.len * perLayout;
+    for (0..total) |index| {
+        g.round = (index / targets) % 3;
+        g.table = index / perLayout;
         g.layout();
         g.player = 0;
         g.enter(.aim);
         const origin = g.bodies[0].pos();
-        // Each round covers all twelve timbers, both fixed shards and the
-        // highest-value coin. Vary the approach on successive layouts.
+        // Aim at each timber, each fixed prop and the highest-value coin.
         const map = &r.maps[g.table];
-        const trial = index % 15;
+        const trial = index % targets;
         const target = switch (trial) {
-            0...11 => map.timbers[trial].p,
-            12, 13 => map.shards[trial - 12],
-            else => map.coins[g.round][2],
+            0...timbers - 1 => map.timbers[trial].p,
+            targets - 1 => map.coins[g.round][2],
+            else => map.shards[trial - timbers],
         };
         const offset = (d.rand(index * 17) - 0.5) * 0.8;
         const direction = d.norm((target - origin + d.v(offset, 0, 0)) * d.v(1, 0, 1));
-        const before = [3]d.V{ g.bodies[3].pos(), g.bodies[4].pos(), g.bodies[5].pos() };
+        var before: [r.coinValues.len]d.V = undefined;
+        for (&before, g.bodies[r.coinStart..r.cupStart]) |*p, coin| p.* = coin.pos();
         const power = if (trial == 1) 1 else 0.6 + 0.4 * d.rand(index + 14);
         g.fire(direction * d.s(r.launchSpeed(power)));
         var n: usize = 0;
@@ -632,6 +896,9 @@ fn stress() !void {
             return error.NeverSlept;
         }
         maxSteps = @max(n, maxSteps);
+        for (g.bodies[r.shardStart..r.logStart], map.shards) |b, fixed| {
+            if (b.kind != .shard or !b.alive or @abs(b.pose.x - fixed[0]) + @abs(b.pose.z - fixed[2]) > 1e-5) return error.MovedFixture;
+        }
         var logs: u64 = 0;
         var other: u64 = 0;
         var knocked = false;
@@ -650,10 +917,9 @@ fn stress() !void {
         };
         falls[g.table] += @intFromBool(knocked);
         banks[g.table] += @intFromBool(touchedShard);
-        for (0..3) |i| {
-            const coin = g.bodies[i + 3];
+        for (before, g.bodies[r.coinStart..r.cupStart]) |p, coin| {
             const mask = body_contacts(coin.id);
-            const delta = coin.pos() - before[i];
+            const delta = coin.pos() - p;
             // Count coins moved by timber alone.
             if ((mask & logs) != 0 and (mask & other) == 0 and d.dot(delta, delta) > 0.0025) {
                 chains[g.table] += 1;
@@ -661,9 +927,9 @@ fn stress() !void {
             }
         }
     }
-    _ = printf("90 shots settled, slowest=%d steps\n", @as(c_int, @intCast(maxSteps)));
-    for (0..2) |table| {
-        _ = printf("45 shots table=%d tilted block=%u indirect coin=%u shard contact=%u\n", @as(c_int, @intCast(table)), falls[table], chains[table], banks[table]);
+    _ = printf("%zu shots settled, slowest=%zu steps\n", @as(usize, total), maxSteps);
+    for (0..r.maps.len) |table| {
+        _ = printf("%zu shots layout=%zu tilted block=%u indirect coin=%u shard contact=%u\n", @as(usize, perLayout), table, falls[table], chains[table], banks[table]);
         if (falls[table] == 0 or chains[table] == 0 or banks[table] == 0) return error.ContactCoverage;
     }
 }
@@ -671,7 +937,10 @@ fn stress() !void {
 pub fn run() !void {
     var f: d.Frame = undefined;
     d.out = &f;
-    try testMatch();
+    try testMenu();
+    try testGuests();
+    try testMatch(2);
+    try testMatch(3);
     try testCups();
     try testControl();
     try testMouse();
@@ -680,6 +949,7 @@ pub fn run() !void {
     try testReturnToSeat();
     try testObstruction();
     try testSpin();
+    try testScoring();
     try testEdges();
     try testLastCrest();
     try stress();

@@ -18,6 +18,7 @@ float shade(vec3 p) {
     vec3 q=lightSpace(p+.023*n);
     vec2 pixel=1./textureSize(sun,0);
     vec2 uv=q.xy*.5+.5;
+    if(any(greaterThan(abs(q.xy),vec2(1.))))return 0.;
     float sum=0.;
     // A shallow penumbra softens single-texel steps without losing the seam
     // between a stack of blocks and its footprint on the board.
@@ -47,13 +48,16 @@ float haze(vec3 light,vec3 view,float dist,float radius){
     return h*h*smoothstep(-radius,0.,along)*smoothstep(0.,radius,dist-along);
 }
 const vec3 firePoint=vec3(5.32,-.84,-12.74);
-const vec3 backLights[3]=vec3[](vec3(-16.,2.75,-10.4),vec3(-9.,2.75,-10.4),vec3(-2.,2.75,-10.4));
+const vec3 backLights[]=vec3[](vec3(-8.25,2.75,-11.15),vec3(-2.25,2.75,-11.15),vec3(-4.06,2.75,12.42),vec3(-4.27,2.31,16.60),vec3(-8.78,2.47,14.29));
 const vec3 barLights[3]=vec3[](vec3(12.6,2.6,-9.5),vec3(12.6,2.6,-3.1),vec3(12.6,2.6,1.8));
+const vec3 porch[2]=vec3[](vec3(7.30,2.23,19.16),vec3(12.66,1.42,18.95));
+const vec3 screenLight=vec3(7.,2.73,8.58);
+const vec3 boothLight=vec3(15.58,2.57,13.61);
 const vec3 panes[]=vec3[](
-    vec3(-29.16,2.,-6.),vec3(-29.16,2.,2.),vec3(-29.16,2.,10.),
+    vec3(-11.96,2.,-6.2),vec3(-11.96,2.,2.25),vec3(-11.96,2.,9.6),
     vec3(17.62,2.,-13.1),vec3(17.62,2.,14.75),
-    vec3(-26.65,2.,-14.14),vec3(-21.,2.,-14.14),vec3(-9.71,2.,-14.14),vec3(9.7,2.,-14.14),
-    vec3(-20.25,2.,17.07),vec3(8.75,2.,17.07));
+    vec3(-9.71,2.,-14.14),vec3(9.7,2.,-14.14),
+    vec3(-8.25,2.,17.07),vec3(1.5,2.,17.07));
 float moonlight() {
     float fill=0.;
     for(int i=0;i<panes.length();i++) {
@@ -142,12 +146,13 @@ void main(){
         vec3 base=surface(pos,tint.rgb,span);
         float fire=lantern(firePoint-pos)*(4.8+.16*sin(t*6.)+.09*sin(t*11.));
         float bar=lamp(vec3(11.4,1.03,8.3)-pos,1.05);
-        for(int i=0;i<3;i++){
-            bar+=lantern(backLights[i]-pos)+lantern(barLights[i]-pos);
-        }
+        for(int i=0;i<backLights.length();i++)bar+=lantern(backLights[i]-pos);
+        for(int i=0;i<barLights.length();i++)bar+=lantern(barLights[i]-pos);
+        float outside=smoothstep(17.85,18.55,pos.z);
+        bar+=.55*lantern(screenLight-pos)+.91*lantern(boothLight-pos);
         float table=lamp(c.key.xyz-pos,1.76)*c.key.w+lamp(c.fill.xyz-pos,1.72)*c.fill.w;
         table*=1.+.028*sin(t*6.2)+.019*sin(t*13.3);
-        float crown=lamp(vec3(0.,4.88,0.)-pos,3.)+lamp(vec3(-17.25,3.62,-2.313)-pos,2.4);
+        float crown=lamp(vec3(-1.72,4.88,4.75)-pos,3.);
         float shadow=shade(pos);
         float sky=max(0.,dot(n,normalize(sunlight)));
         float rim=max(0.,dot(n,vec3(.48,.49,-.73)));
@@ -161,6 +166,9 @@ void main(){
         // keeper's brim, even where it cuts off the overhead lanterns.
         vec3 bounce=vec3(9.26,.84,8.32)-pos;
         light+=vec3(.79,.52,.29)*max(n.z,0.)/(1.+2.*dot(bounce,bounce));
+        vec3 night=vec3(.104,.195,.338)+vec3(.14,.26,.41)*(.45*sky+.65*rim);
+        night+=vec3(1.28,.60,.19)*(lantern(porch[0]-pos)+lantern(porch[1]-pos));
+        light=mix(light,night,outside);
         light*=1.-vec3(.58,.50,.35)*rafters;
         light=mix(light,floor(light*8.+.5)/8.,.52);
         rgb=base*light;
@@ -181,9 +189,12 @@ void main(){
     vec3 air=vec3(.058,.059,.138);
     rgb=mix(rgb,air,mist*(mat==LIT?.38:1.));
     float aura=0.;
-    for(int i=0;i<3;i++){
-        aura+=haze(backLights[i],view,dist,1.28)+haze(barLights[i],view,dist,1.29);
+    for(int i=0;i<backLights.length();i++)aura+=haze(backLights[i],view,dist,1.28);
+    for(int i=0;i<barLights.length();i++)aura+=haze(barLights[i],view,dist,1.29);
+    if(c.eye.z>17.) {
+        for(int i=0;i<2;i++)aura+=.76*haze(porch[i],view,dist,.86);
     }
+    aura+=.38*haze(screenLight,view,dist,.81)+.54*haze(boothLight,view,dist,.94);
     aura+=1.43*haze(firePoint,view,dist,2.45);
     aura+=.35*haze(vec3(11.4,1.03,8.3),view,dist,.45);
     rgb+=vec3(.57,.214,.026)*aura*(1.-rgb);

@@ -17,12 +17,32 @@ const steel = 0x3b4251;
 const brass = 0xaf773b;
 const gold = 0xd79d50;
 
-pub fn seatOffset(age: f32) f32 {
-    return 1.42 * d.ease((age - 0.65) / 0.65) * (1 - d.ease((age - 2.24) / 0.5));
+// The chair, its knight and both hands share +Z towards the playing surface.
+pub fn seat(id: usize) T {
+    const forward = @import("journey.zig").inward(id);
+    return .{ .p = r.seats[id] * d.v(1, 0, 1), .x = d.cross(d.Y, forward), .z = forward };
 }
 
-pub fn slide(age: f32) f32 {
-    return 1.52 * d.ease((age - 0.65) / 0.65) * (1 - d.ease((age - 1.6) / 0.6));
+pub fn arrivalAge(g: *const r.Game, id: usize) f32 {
+    return 1.67 + (g.time - r.arriveTime(g, id));
+}
+
+// The local lens and the arriving knight pass beside the pulled-out
+// chair. Both use the same displacement when they settle onto the cushion.
+pub fn chairBack(g: *const r.Game, id: usize) f32 {
+    if (id == g.localPlayer()) {
+        const retrace = g.phase == .returning and g.turningBack();
+        if (g.phase == .walk or retrace) {
+            const t = if (retrace) g.leftAt - g.time else g.time;
+            return 1.22 * (d.ease((t - 1.94) / 0.42) - d.ease((t - 2.68) / 0.55));
+        }
+        if (g.phase == .returning and g.seated(id))
+            return 1.22 * (d.ease((g.time - 1.25) / 0.37) - d.ease((g.time - 2.16) / 0.41));
+        return 0;
+    }
+    if (g.phase != .arrive or id >= g.players) return 0;
+    const age = arrivalAge(g, id);
+    return 1.22 * (d.ease((age - 0.33) / 0.32) - d.ease((age - 1.24) / 0.32));
 }
 
 fn chair(t: T, player: usize) void {
@@ -44,10 +64,7 @@ fn chair(t: T, player: usize) void {
     bevel(t.move(0, -1.506, 0), 2.084, 0.221, 1.669, 0.053, oak, .wood);
     bevel(t.move(0, -1.325, 0), 2.02, 0.15, 1.58, 0.062, color, .leather);
     for (0..9) |i| rect(t, fl(i) * 0.216 - 0.864, -1.331, 0.791, 0.045, 0.043, 0.013, gold, .brass);
-    // A dolly can pass through the player's own chair while sitting down.
-    // Only the back is above the cushion and can obscure the play field.
     const back = t.move(0, -0.444, -0.9).pitch(-0.067);
-    if (d.dot(d.eye - back.p, d.eye - back.p) < 2.26 and d.eye[1] < 1.18) return;
     for (r.sides) |x| {
         const post = back.move(x * 0.859, 0, 0);
         bevel(post, 0.193, 2.115, 0.198, 0.032, oak, .beam);
@@ -133,22 +150,12 @@ fn corner(t: T, x: f32, z: f32) void {
     rect(quill, 0, 0, -0.255 * z, 0.018, 0.003, 0.294, brass, .inlay);
 }
 
-fn marquetry(t: T, variant: usize) void {
-    // Stag medallion on oiled oak, falcon diamond on red heartwood.
-    // Engraved marks stay dimmer than coin markers and the aiming guide.
-    const bronze: u32 = if (variant == 0) 0xa58450 else 0xc76f36;
-    if (variant == 0) {
-        d.arc(t.move(0, 0.003, 0), 1.055, 0.034, 48, 0x61301f, .inlay, 255, 0);
-        d.arc(t.move(0, 0.004, 0), 0.998, 0.019, 48, bronze, .inlay, 255, 0);
-        d.arc(t.move(0, 0.003, 0), 0.792, 0.036, 40, 0x623321, .inlay, 255, 5);
-    } else {
-        for (0..4) |i| {
-            const a = t.yaw((0.5 + fl(i)) * d.pi / 2);
-            rect(a, 0.827, 0.003, 0, 0.051, 0.003, 1.617, 0x58221a, .inlay);
-            rect(a, 0.751, 0.003, 0, 0.021, 0.003, 1.518, bronze, .inlay);
-            rect(a, 0.956, 0.003, 0, 0.042, 0.003, 0.671, bronze, .inlay);
-        }
-    }
+fn marquetry(t: T) void {
+    // The inn keeps one inlaid stag table across layouts and rounds.
+    const bronze: u32 = 0xa58450;
+    d.arc(t.move(0, 0.003, 0), 1.055, 0.034, 48, 0x61301f, .inlay, 255, 0);
+    d.arc(t.move(0, 0.004, 0), 0.998, 0.019, 48, bronze, .inlay, 255, 0);
+    d.arc(t.move(0, 0.003, 0), 0.792, 0.036, 40, 0x623321, .inlay, 255, 5);
     for (0..8) |i| {
         const a = t.yaw(fl(i) * d.tau / 8);
         const len: f32 = if (i % 2 == 0) 1.32 else 1.126;
@@ -160,13 +167,13 @@ fn marquetry(t: T, variant: usize) void {
         d.quad(start, low, tip, high, 0x71381f, .inlay);
         box(a.move(0.942, 0.007, 0).yaw(d.pi / 4), 0.069, 0.003, 0.069, bronze, .inlay);
     }
-    m.badge(t.move(0, 0.001, 0), variant, 0.097, if (variant == 0) 0x6b3925 else 0xa75931);
+    m.badge(t.move(0, 0.001, 0), 0, 0.097, 0x6b3925);
 }
 
-fn marks(t: T, origin: T, variant: usize) void {
+fn marks(t: T) void {
     // Faded ale rings, scratches and pools of old candle wax cluster at the rim.
-    for (r.maps[variant].mugs ++ [_]d.V{d.v(-4.84, 0, 3.39)}) |pos| {
-        const p = origin.move(pos[0], 0.002, pos[2]);
+    for (r.maps[0].mugs ++ [_]d.V{d.v(-4.84, 0, 3.39)}) |pos| {
+        const p = d.tr(pos[0], 0.002, pos[2]);
         d.arc(p, 0.383, 0.045, 24, 0x683326, .wood, 206, 7);
         d.arc(p.move(0.014, 0.001, 0.02), 0.34, 0.018, 24, 0x773923, .wood, 210, 4);
     }
@@ -183,23 +190,20 @@ fn marks(t: T, origin: T, variant: usize) void {
     }
 }
 
-pub fn table(origin: T, variant: usize, active: bool, arrival: f32, role: u8) void {
+pub fn table(g: *const r.Game) void {
     // Stretch the original joinery in plan only. Seats and cup rings stay
     // in the same world frame as the actors and rigid bodies.
-    var t = origin;
+    var t = T{};
     t.x *= d.s(r.halfW / 5.7);
     t.z *= d.s(r.halfL / 3.62);
-    const planks = [2][7]u32{
-        .{ 0x935031, 0x8f4a2b, 0x8a4728, 0x91522e, 0x995734, 0x874528, 0x924f2c },
-        .{ 0x77342c, 0x7b3326, 0x7f3828, 0x7f3525, 0x8b3c2a, 0x793027, 0x86372a },
-    };
-    const border: u32 = if (variant == 0) 0xba8c55 else 0xb36a3a;
+    const planks = [_]u32{ 0x935031, 0x8f4a2b, 0x8a4728, 0x91522e, 0x995734, 0x874528, 0x924f2c };
+    const border: u32 = 0xba8c55;
     joinery(t);
     bevel(t.move(0, -0.339, 0), 11.337, 0.276, 7.172, 0.045, walnut, .wood);
     rect(t, 0, -0.218, 0, 11.354, 0.25, 7.142, shadow, .wood);
     for (0..10) |i| {
         const p = t.move(0, -0.134, fl(i) * 0.724 - 3.258);
-        bevel(p, 11.4, 0.268, 0.715, 0.02, planks[variant][(i * 3 + 2) % 7], .oak);
+        bevel(p, 11.4, 0.268, 0.715, 0.02, planks[(i * 3 + 2) % planks.len], .oak);
         for (r.sides) |side| {
             rect(p, 5.405 * side, 0.131, 0, 0.086, 0.011, 0.086, shadow, .leather);
             cyl(p.move(5.405 * side, 0.138, 0), 0.029, 0.007, 6, brass, .brass);
@@ -217,16 +221,9 @@ pub fn table(origin: T, variant: usize, active: bool, arrival: f32, role: u8) vo
             box(pin.move(0, 0.003, 0).yaw(d.pi / 4), 0.042, 0.004, 0.042, gold, .inlay);
         }
     }
-    marquetry(t, variant);
-    marks(t, origin, variant);
-    const age = if (active) arrival else 0;
-    const north = if (role == 0) seatOffset(age) else 0;
-    chair(origin.move(r.seats[0][0], 0, r.seats[0][2]).yaw(d.pi), 0);
-    chair(origin.move(r.seats[1][0], 0, r.seats[1][2] - north), 1);
-    const sideAge = age - 1.35;
-    // Park the west table's chair under the top to leave the aisle clear.
-    // It first pulls out, then slides sideways while the knight turns.
-    const x = if (variant == 0) seatOffset(sideAge) else -1.18 * (1 - d.ease(sideAge / 0.65));
-    const z = if (variant == 1) slide(sideAge) else 0;
-    chair(origin.move(r.seats[2][0] + x, 0, r.seats[2][2] + z).yaw(-d.pi / 2), 2);
+    marquetry(t);
+    marks(t);
+    for (0..r.seats.len) |id| {
+        chair(seat(id).move(0, 0, -chairBack(g, id)), id);
+    }
 }

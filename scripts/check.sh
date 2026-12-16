@@ -5,6 +5,6 @@ scripts/deps.sh macosx
 scripts/zig.sh fmt --check src/*.zig
 scripts/test.sh
 scripts/build.sh
-codesign --verify --deep --strict "build/Shards & Silver.app"
+codesign --verify --deep --strict "build/lan/Shards & Silver.app"
 scripts/ios.sh unsigned
 test -x build/Xcode-iphoneos/Build/Products/Release-iphoneos/Shards.app/Shards

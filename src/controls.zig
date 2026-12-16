@@ -90,7 +90,7 @@ pub fn view(g: *r.Game, in: d.Input) bool {
 fn contact(g: *const r.Game, ray: V) ?V {
     const pawn = g.bodies[g.player];
     const axis = d.rigid(pawn.pose).y;
-    const eye = d.eye - (r.origin(g) + pawn.pos());
+    const eye = d.eye - pawn.pos();
     const height = d.dot(eye, axis);
     const slope = d.dot(ray, axis);
     const half = pawn.dim[1] * 0.5;

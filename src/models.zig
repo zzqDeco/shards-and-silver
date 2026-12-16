@@ -88,33 +88,51 @@ pub fn crest(body: T, id: usize) void {
     }
 }
 
-// Sculpt the denomination into both dies so a flipped coin is legible.
-const numeral = [3][7]u8{
-    .{ 4, 12, 20, 4, 4, 4, 31 },
-    .{ 14, 17, 1, 2, 4, 8, 31 },
-    .{ 30, 1, 1, 14, 1, 1, 30 },
-};
-pub fn coin(t: T, value: usize) void {
-    cyl(t, 0.279, 0.096, 24, 0x27364f, .metal);
-    // Groups of I, II or III on the edge are visible below the coin's face.
-    for (0..6) |i| {
-        const panel = t.yaw(d.tau * fl(i) / 6);
+// The mint uses the same radius and denomination as the table layout.
+// Only the diameter changes. Both faces finish exactly 0.066 from the centre.
+pub fn coin(t: T, index: usize) void {
+    const radius = r.coinRadii[index];
+    const value = r.coinValues[index];
+    const large = value == 3;
+    const steps: usize = if (large) 32 else 24;
+    const silver = 0xaebfd2;
+    const blue = 0x243652;
+    const border: u32 = if (large) 0xe7b064 else 0x627ea5;
+    cyl(t, radius - 0.004, 0.09, steps, blue, .metal);
+
+    // An I or III in each dark panel remains legible from the seated eye.
+    const panels = steps / 4;
+    for (0..panels) |i| {
+        const panel = t.yaw(d.tau * fl(i) / fl(panels));
         for (0..value) |j| {
-            const tick = panel.yaw((fl(j) - fl(value - 1) * 0.5) * 0.235);
-            rect(tick, 0.278, 0, 0, 0.012, 0.078, 0.032, 0xc7d3e2, .silver);
+            const a = (fl(j) - fl(value - 1) * 0.5) * 0.061 / radius;
+            rect(panel.yaw(a), radius - 0.006, 0, 0, 0.01, 0.071, 0.034, 0xc8d5ef, .silver);
         }
-        box(panel.yaw(d.pi / 6).move(0.278, 0, 0).pitch(d.pi / 4), 0.01, 0.025, 0.025, gold, .inlay);
+        const stud = panel.yaw(d.pi / fl(panels)).move(radius - 0.006, 0, 0);
+        box(stud.pitch(d.pi / 4), 0.01, 0.032, 0.032, border, .inlay);
     }
-    for (r.sides) |side| {
-        const die = if (side > 0) t else t.pitch(d.pi);
-        tube(die.move(0, 0.055, 0), 0.282, 0.258, 0.021, 24, 0x98a7bc, .silver);
-        arc(die.move(0, 0.066, 0), 0.246, 0.018, 24, 0x425270, .flat, 255, 0);
-        arc(die.move(0, 0.067, 0), 0.215, 0.013, 20, 0xf9dba2, .inlay, 255, 4);
-        for (numeral[value - 1], 0..) |row, j| {
-            for (0..5) |i| {
-                if (row & (@as(u8, 16) >> @intCast(i)) == 0) continue;
-                const digit = die.move((fl(i) - 2) * 0.041, 0.068, (fl(j) - 3) * 0.041);
-                box(digit, 0.042, 0.01, 0.042, 0x192338, .flat);
+
+    // A stepped serif and heavy inked strokes hold up when reduced to a
+    // handful of pixels. The triple crown has a second gilt rim and rivets.
+    const one = [_]u8{ 12, 28, 60, 12, 12, 12, 63 };
+    const three = [_]u8{ 62, 3, 3, 30, 3, 3, 62 };
+    const unit = radius * 0.159;
+    for ([_]T{ t, t.pitch(d.pi) }) |die| {
+        tube(die.move(0, 0.049, 0), radius, radius * 0.925, 0.019, steps, silver, .silver);
+        const face = die.move(0, 0.059, 0);
+        arc(face, radius * 0.899, radius * 0.094, steps, blue, .flat, 255, 0);
+        arc(face.move(0, 0.001, 0), radius * 0.87, radius * 0.048, steps, border, .inlay, 255, 4);
+        if (large) {
+            arc(face, radius * 0.785, radius * 0.02, steps, 0xaf733b, .brass, 255, 0);
+            for (0..8) |i| {
+                const jewel = face.yaw((fl(i) + 0.125) * d.pi / 4).move(radius * 0.856, 0.003, 0);
+                box(jewel.yaw(d.pi / 4), 0.032, 0.007, 0.032, 0xffdb79, .brass);
+            }
+        }
+        for (if (large) three else one, 0..) |row, j| {
+            for (0..6) |i| {
+                if (row & (@as(u8, 32) >> @intCast(i)) == 0) continue;
+                rect(face, (fl(i) - 2.5) * unit, 0.001, (fl(j) - 3) * unit, unit, 0.012, unit, 0x11192c, .flat);
             }
         }
     }

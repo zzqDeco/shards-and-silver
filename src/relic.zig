@@ -1,4 +1,4 @@
-// Twin relics of the inn. Local XY is the ornamental face. The low split
+// Relics of the inn. Local XY is the ornamental face. The low split
 // in the board uses the same footprint as the fixed contact in Jolt.
 const d = @import("draw.zig");
 const T = d.T;
@@ -18,6 +18,12 @@ const Style = struct {
 };
 const moon = Style{ .dark = 0x382329, .cast = 0xae6230, .rim = 0xffcd71, .core = 0x055959, .glow = 0x6afde0, .metal = .brass };
 const raven = Style{ .dark = 0x22182b, .cast = 0x343555, .rim = 0xc2c3df, .core = 0x951d32, .glow = 0xff9247, .metal = .silver };
+const dusk = Style{ .dark = 0x191c3d, .cast = 0x53678a, .rim = 0xb9e1ff, .core = 0x532f92, .glow = 0xda9eff, .metal = .silver };
+const styles = [_]Style{ moon, raven, dusk };
+
+pub fn glow(index: usize) u32 {
+    return styles[index].glow;
+}
 
 fn triangle(a: V, b: V, c: V, tint: u32, mat: d.Mat) void {
     d.quad(a, b, c, c, tint, mat);
@@ -222,16 +228,30 @@ fn binding(t: T, short: bool, style: Style) void {
     }
 }
 
-pub fn draw(t: T, len: f32) void {
+fn base(t: T, len: f32) T {
+    return (if (len < 1.6) t.yaw(d.pi) else t).move(0, -0.095, 0);
+}
+
+fn ornament(foot: T, len: f32) T {
     const short = len < 1.6;
-    const style = if (short) moon else raven;
-    const foot = (if (short) t.yaw(d.pi) else t).move(0, -t.p[1], 0);
-    breach(foot, len, style);
-    // Turn both crests toward the seated eye. The upper colliders use this
-    // frame in shardShape in physics.cpp.
     var reliefAxis = foot.move(-len * 0.325, 0, 0).roll(0.697).pitch(if (short) 0.966 else -0.966);
     reliefAxis.x *= s(if (short) 0.85 else 1.13);
-    enamel(reliefAxis, short, style);
-    crown(reliefAxis, short, style);
-    binding(reliefAxis, short, style);
+    return reliefAxis;
+}
+
+// The raised jewel is the common attachment point for the belt and glove.
+pub fn anchor(t: T, len: f32) V {
+    return ornament(base(t, len), len).at(v(0.829, 0, 0));
+}
+
+pub fn draw(t: T, index: usize, landed: bool) void {
+    const len = @import("rules.zig").shardWidths[index];
+    const short = len < 1.6;
+    const style = styles[index];
+    const foot = base(t, len);
+    if (landed) breach(foot, len, style);
+    const axis = ornament(foot, len);
+    enamel(axis, short, style);
+    crown(axis, short, style);
+    binding(axis, short, style);
 }
