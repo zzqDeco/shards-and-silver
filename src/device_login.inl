@@ -1,6 +1,7 @@
 // Scope the device token to this app, server and OS user. The Mac app is
 // unsandboxed. Other processes running as that user can still read this file.
 // Never store passwords, recovery codes, play sessions or player profiles.
+#include <CommonCrypto/CommonDigest.h>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -14,6 +15,28 @@ static bool validToken(id token) {
     static NSCharacterSet *invalid=[NSCharacterSet characterSetWithCharactersInString:
         @"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"].invertedSet;
     return [token rangeOfCharacterFromSet:invalid].location==NSNotFound;
+}
+
+// A bounded, case-insensitive-filesystem-safe key for a WSS origin.
+// The validated endpoint always has the same path.
+static NSString *originKey(NSURL *server) {
+    NSInteger port=server.port ? server.port.integerValue : ([server.scheme isEqual:@"wss"] ? 443 : 80);
+    NSString *origin=[NSString stringWithFormat:@"%@://%@:%ld",server.scheme.lowercaseString,server.host.lowercaseString,(long)port];
+    NSData *data=[origin dataUsingEncoding:NSUTF8StringEncoding];
+    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(data.bytes,(CC_LONG)data.length,digest);
+    char name[sizeof(digest)*2];
+    const char *hex="0123456789abcdef";
+    for(unsigned i=0;i<sizeof(digest);i++){
+        name[i*2]=hex[digest[i]>>4];
+        name[i*2+1]=hex[digest[i]&15];
+    }
+    return [[NSString alloc] initWithBytes:name length:sizeof(name) encoding:NSASCIIStringEncoding];
+}
+
+static NSString *legacyName(NSURL *server) {
+    NSString *base64=[[server.absoluteString dataUsingEncoding:NSUTF8StringEncoding] base64EncodedStringWithOptions:0];
+    return [base64 stringByReplacingOccurrencesOfString:@"/" withString:@"_"];
 }
 
 static NSURL *loginFile() {
@@ -36,8 +59,18 @@ static NSURL *loginFile() {
     if(lstat(folder.fileSystemRepresentation,&st) || !S_ISDIR(st.st_mode) ||
        st.st_uid!=geteuid() || (st.st_mode&077)!=0)return nil;
     if(![folder setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil])return nil;
-    NSString *origin=[[server.absoluteString dataUsingEncoding:NSUTF8StringEncoding] base64EncodedStringWithOptions:0];
-    return [folder URLByAppendingPathComponent:[origin stringByReplacingOccurrencesOfString:@"/" withString:@"_"]];
+    NSURL *file=[folder URLByAppendingPathComponent:originKey(server)];
+    // Upgrade 0.2.6/7 without following links, replacing a newer login or
+    // treating a case-insensitive alias as a token for this server.
+    if(lstat(file.fileSystemRepresentation,&st) && errno==ENOENT) {
+        NSString *name=legacyName(server);
+        NSArray *entries=[NSFileManager.defaultManager contentsOfDirectoryAtPath:folder.path error:nil];
+        if([entries containsObject:name]) {
+            NSURL *old=[folder URLByAppendingPathComponent:name];
+            if(renamex_np(old.fileSystemRepresentation,file.fileSystemRepresentation,RENAME_EXCL) && errno!=EEXIST)return nil;
+        }
+    }
+    return file;
 }
 
 static NSString *loadDevice(NSURL *file,bool &unavailable) {
@@ -66,16 +99,18 @@ static bool saveDevice(NSString *token) {
     NSURL *file=loginFile();
     if(!file)return false;
     NSURL *temp=[file.URLByDeletingLastPathComponent URLByAppendingPathComponent:NSUUID.UUID.UUIDString];
-    NSData *data=[token dataUsingEncoding:NSASCIIStringEncoding];
-    NSDataWritingOptions options=NSDataWritingWithoutOverwriting;
+    const char *path=temp.fileSystemRepresentation;
+    int fd=open(path,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0600);
+    if(fd<0)return false;
+    bool ok=[temp setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
 #if TARGET_OS_IPHONE
-    options|=NSDataWritingFileProtectionComplete;
+    ok=ok && [NSFileManager.defaultManager setAttributes:@{NSFileProtectionKey:NSFileProtectionComplete}
+                                             ofItemAtPath:temp.path error:nil];
 #endif
-    if(![data writeToURL:temp options:options error:nil])return false;
-    if(chmod(temp.fileSystemRepresentation,0600)==0 &&
-       [temp setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil] &&
-       rename(temp.fileSystemRepresentation,file.fileSystemRepresentation)==0)return true;
-    unlink(temp.fileSystemRepresentation);
+    // The only payload is a fixed-size ASCII grant. Never publish a short write.
+    ok=ok && write(fd,token.UTF8String,43)==43 && fsync(fd)==0;
+    if(close(fd)==0 && ok && !rename(path,file.fileSystemRepresentation))return true;
+    unlink(path);
     return false;
 }
 
