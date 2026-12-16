@@ -282,7 +282,9 @@ fn testFloor() !void {
         const pitch = g.inn.pitch;
         step(&g, look);
         if (@abs(g.inn.yaw - 0.4) > 0.001 or @abs(g.inn.pitch - (pitch - 0.32)) > 0.001) return error.RelativeLook;
-        step(&g, keyboard(1));
+        var pause = if (side >= 2) click(ui.pause) else keyboard(1);
+        pause.touch = @intFromBool(side >= 2);
+        step(&g, pause);
         step(&g, look);
         if (g.inn.mode != .menu or @abs(g.inn.yaw - 0.4) > 0.001) return error.FloorMenu;
         step(&g, click(ui.resumeWalk));

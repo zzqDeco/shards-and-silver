@@ -86,7 +86,12 @@ fn opening(g: *const r.Game) View {
     const latch = v(10.56, 0.94, 17.86);
     const focus = d.mix(d.mix(layout.door.move(0, 0.39, 0).p, latch, approach), r.bar.at(v(-0.27, 0.34, -0.24)), span(p, 1.48, 3.12));
     const bounce = 0.029 * @sin(p * d.tau / 0.46) * (@sin(approach * d.pi) + @sin(through * d.pi));
-    const view = atBar(head + d.Y * s(bounce), focus, 1.58 - 0.23 * through);
+    var view = atBar(head + d.Y * s(bounce), focus, 1.58 - 0.23 * through);
+    // Keep the knocker on the open side of the account screen, then
+    // centre on the latch as the player steps forward.
+    view.eye[2] += 1.28 * (1 - approach);
+    view.zoom -= 0.15 * (1 - approach);
+    view.yaw += 0.42 * (1 - approach);
     return view.blend(roam(g), turn);
 }
 

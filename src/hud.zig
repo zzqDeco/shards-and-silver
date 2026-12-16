@@ -15,7 +15,6 @@ const brass: u32 = 0xd9974e;
 const honey: u32 = 0xffcf79;
 const paper: u32 = 0xffefd0;
 const faded: u32 = 0xd0aa83;
-extern fn account_signed_in() c_int;
 extern fn glyph(u32) c_int;
 fn next(str: []const u8, i: *usize) u32 {
     const start = i.*;
@@ -68,7 +67,7 @@ pub fn text(x: f32, y: f32, size: f32, c: u32, str: []const u8) void {
         px += gap;
     }
 }
-fn fitted(x: f32, y: f32, size: f32, width: f32, c: u32, str: []const u8) void {
+pub fn fitted(x: f32, y: f32, size: f32, width: f32, c: u32, str: []const u8) void {
     const measured = textWidth(size, str);
     text(x, y, if (measured > width) size * width / measured else size, c, str);
 }
@@ -141,7 +140,7 @@ fn letter(ch: u8) [9]u8 {
         else => unreachable,
     };
 }
-fn sign(x: f32, y: f32, word: []const u8, step: f32, gold: bool) void {
+pub fn sign(x: f32, y: f32, word: []const u8, step: f32, gold: bool) void {
     const left = x - (fl(word.len) * 8 - 1) * step / 2;
     for (0..3) |pass| for (word, 0..) |ch, idx| {
         const rows = letter(ch);
@@ -158,7 +157,7 @@ fn sign(x: f32, y: f32, word: []const u8, step: f32, gold: bool) void {
         };
     };
 }
-fn filigree(x: f32, y: f32, w: f32) void {
+pub fn filigree(x: f32, y: f32, w: f32) void {
     diamond(x, y, 2.6, honey);
     diamond(x, y, 1.2, ink);
     for (r.sides) |dir| {
@@ -170,7 +169,7 @@ fn filigree(x: f32, y: f32, w: f32) void {
 }
 
 // Brass hanging signs for the actions. Let the wood, people and fire show through gaps.
-fn plaque(x: f32, y: f32, w: f32, h: f32, edge: u32) void {
+pub fn plaque(x: f32, y: f32, w: f32, h: f32, edge: u32) void {
     cut(x, y + 2, w + 4, h + 5, ink, 176);
     cut(x, y, w, h, edge, 234);
     cut(x, y, w - 4, h - 4, navy, 255);
@@ -190,7 +189,7 @@ fn folio(y: f32, w: f32, h: f32) void {
     };
 }
 
-fn button(in: d.Input, area: ui.Rect, title: []const u8) void {
+pub fn button(in: d.Input, area: ui.Rect, title: []const u8) void {
     const x = area.x;
     const y = area.y;
     const w = area.w;
@@ -259,7 +258,6 @@ fn calendar(g: *const r.Game, in: d.Input) void {
     }
     const note = switch (p.status) {
         .ready => format(&buf, "+{s}     {s}   {s}", .{ p.amount(1), w.balance, p.amount(0) }) catch unreachable,
-        .signin => w.needLogin,
         .unavailable => w.giftHint,
         else => w.dialing,
     };
@@ -268,7 +266,6 @@ fn calendar(g: *const r.Game, in: d.Input) void {
         text(cx, ui.checkIn.y, 25, 0xa4e5b1, w.claimed);
     } else if (!p.loading()) {
         button(in, ui.checkIn, switch (p.status) {
-            .signin => w.signIn,
             .ready => w.claim,
             else => w.retryGift,
         });
@@ -288,24 +285,27 @@ fn welcome(g: *const r.Game, in: d.Input) void {
     text(lang.x, lang.y - 1, 21, paper, g.locale().other().copy().language);
     const w = g.words();
     const a = g.inn;
-    if ((a.mode == .gift or a.mode == .entry) and !a.profile.loading() and account_signed_in() != 0) button(in, ui.account, w.signOut);
     if (g.net.errorHint) |hint| {
         cut(640, 139, 640, 47, ink, 215);
         fitted(640, 139, 21, 600, 0xffb588, hint.text(g.locale()));
     }
     switch (a.mode) {
         .menu => {
-            folio(360, 478, 330);
+            if (in.touch != 0) folio(360, 478, 330) else folio(395, 478, 416);
             text(640, 254, 33, honey, w.menu);
             filigree(640, 292, 210);
             button(in, ui.resumeWalk, w.resumeWalk);
-            button(in, ui.quit, w.quit);
+            if (in.touch == 0) button(in, ui.quit, w.quit);
+            button(in, ui.account, w.signOut);
         },
         .floor => {
             if (a.nearby()) |seat| {
                 button(in, ui.interact, seat.prompt(w));
             }
             if (in.touch != 0) {
+                const pause = ui.pause;
+                plaque(pause.x, pause.y, pause.w - 8, pause.h - 10, if (pause.hot(in)) honey else bronze);
+                for (r.sides) |dir| fill(pause.x + dir * 8 - 4, pause.y - 12, 8, 24, honey, 255);
                 const stick = @import("inn.zig").movement(in);
                 const x = if (in.stickHeld != 0) in.stickStartX else 139;
                 const y = if (in.stickHeld != 0) in.stickStartY else 569;
@@ -333,9 +333,8 @@ fn welcome(g: *const r.Game, in: d.Input) void {
                 fitted(640, 290, 29, 600, paper, profile.rank.label(w, &buf));
                 fitted(640, 357, 23, 650, honey, format(&buf, "{s}  {s}       {s}  {s}", .{ w.balance, profile.amount(0), w.entryFee, profile.amount(2) }) catch unreachable);
                 fitted(640, 423, 20, 637, faded, if (profile.canQueue()) w.searchInfo else w.ineligible);
-            } else fitted(640, 348, 23, 625, paper, if (profile.loading()) w.dialing else if (profile.status == .signin) w.needLogin else w.noRank);
-            if (!profile.loading()) button(in, ui.host, if (profile.status == .signin) w.signIn else if (profile.canQueue()) w.confirmRanked else w.practice);
-            if (profile.status == .signin) button(in, ui.join, w.practice);
+            } else fitted(640, 348, 23, 625, paper, if (profile.loading()) w.dialing else w.noRank);
+            if (!profile.loading()) button(in, ui.host, if (profile.canQueue()) w.confirmRanked else w.practice);
         },
         .online, .lan => {
             const lan = a.mode == .lan;

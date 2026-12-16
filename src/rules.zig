@@ -548,10 +548,6 @@ pub fn toolbar(g: *Game, input: d.Input) bool {
 fn crossed(g: *const Game, dt: f32, time: f32) bool {
     return g.time >= time and g.time - dt < time;
 }
-fn footsteps(g: *const Game, dt: f32, start: f32, end: f32) void {
-    const step = (g.time - start) / 0.46;
-    if (step >= 0 and g.time < end and @floor(step) > @floor(step - dt / 0.46)) sound(16, 0.43);
-}
 pub fn update(g: *Game, input: d.Input) void {
     const dt = input.dt;
     const press = input.pressed != 0;
@@ -620,7 +616,6 @@ pub fn update(g: *Game, input: d.Input) void {
         },
         .choose, .wait => {}, // Only the network layer can assign a seat or start a match.
         .walk => {
-            footsteps(g, dt, 0.39, walkSeconds - 0.94);
             if (crossed(g, dt, walkSeconds - 0.9)) sound(15, 0.54);
             if (crossed(g, dt, placeTime)) {
                 g.putDown(g.localPlayer());
