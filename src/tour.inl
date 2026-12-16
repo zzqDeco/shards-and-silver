@@ -41,10 +41,10 @@ struct Tour {
 #if TARGET_OS_IPHONE
         auto path=SDL_GetPrefPath("Ember","Shards");
         if(!path)throw std::runtime_error(SDL_GetError());
-        dir=std::string(path)+"v2/";
+        dir=std::string(path)+"v3/";
         SDL_free(path);
 #else
-        dir="captures/v2/";
+        dir="captures/v3/";
 #endif
         if(second)dir+="left/";
         if(reverse)dir+="reverse/";
@@ -54,8 +54,42 @@ struct Tour {
     void toggle(){
         if(asTouch)click(1070,54); else key(SDLK_v);
     }
-    // On the very first guest turn, cancel a real drag in two different
-    // ways. A leaked release would advance the serial before the next press.
+    float pad() const { return x<450?1125:155; }
+    void verifyCancel(const Frame &f,int serial){
+        if(!f.canShoot||f.shots!=serial||f.power!=0)throw std::runtime_error("Cancelled gesture advanced turn or kept power");
+    }
+    // Exercise cancellation through SDL, including a release outside the pad.
+    void cancelDemo(const Frame &f){
+        if(age==at(4.6f)){
+            x=f.pawnX;y=f.pawnY;
+            push(x,y,1);
+        }
+        if(age>at(4.6f)&&age<=at(5.3f)){
+            float t=float(age-at(4.6f))/(at(5.3f)-at(4.6f));
+            push(x-t*56,y+t*94,0);
+        }
+        if(age==at(5.5f)&&f.power<=0)throw std::runtime_error("Cancel test missed crest");
+        if(age>at(5.5f)&&age<=at(6.1f)){
+            float t=float(age-at(5.5f))/(at(6.1f)-at(5.5f));
+            push((1-t)*(x-56)+t*pad(),(1-t)*(y+94)+t*542,0);
+        }
+        if(age==at(6.45f))push(x-58,y+89,0);
+        if(age==at(6.75f))push(x-58,y+89,2);
+        if(age==at(7.42f)){
+            verifyCancel(f,0);
+            printf("cancel: pad locked, exit and release, serial=0\n");
+            if(!asTouch)click(f.pawnX,f.pawnY);
+        }
+        if(asTouch)return;
+        if(age==at(8.46f)){
+            if(f.power<=0)throw std::runtime_error("Precision click missed crest");
+            click(pad(),542);
+        }
+        if(age==at(9.2f)){
+            verifyCancel(f,0);
+            printf("cancel: precision click, serial=0\n");
+        }
+    }
     void guestControls(const Frame &f) {
         if(age==at(2.2f)||age==at(3.7f)){
             x=f.pawnX+.29f*f.pawnR;y=f.pawnY;
@@ -67,20 +101,33 @@ struct Tour {
         if(age==at(3.f))click(640,590);
         if(age==at(4.f))push(x,y,2);
         if(age==at(4.33f)) {
-            if(!f.canShoot||f.shots!=1||f.power!=0)throw std::runtime_error("Guest failed to cancel");
+            verifyCancel(f,1);
+            x=f.pawnX;y=f.pawnY;
+            push(x,y,1);
+        }
+        if(age==at(4.6f))push(x-30,y+73,0);
+        if(age==at(4.9f)){
+            if(f.power<=0)throw std::runtime_error("Guest pad test missed crest");
+            push(pad(),542,0);
+        }
+        if(age==at(5.3f))push(x-30,y+73,2);
+        if(age==at(5.6f)){
+            verifyCancel(f,1);
             printf("LAN guest help and drag cancellation verified at serial 1\n");
         }
     }
+    int openingPress() const { return at(lanTest||reverse?5.f:asTouch?7.8f:9.55f); }
     void aim(const Frame &f){
         const bool firstGuest=lanTest==2&&f.shots==1;
-        if(firstGuest && age<at(4.5f)){guestControls(f);return;}
+        if(firstGuest && age<at(5.8f)){guestControls(f);return;}
         const bool opening=f.shots==0;
-        const int elapsed=age-(firstGuest?at(4.5f):0);
+        const int elapsed=age-(firstGuest?at(5.8f):0);
         // Start seated, visit the overhead camera and deliberately return
         // before pressing. Later shots test off-centre input in the map view.
         if(opening && (elapsed==at(1.8f)||elapsed==at(3.5f)))toggle();
         if(!opening && elapsed==at(1.2f) && !f.topView)toggle();
-        const int press=at(opening?5.f:2.35f);
+        if(opening && !lanTest && !reverse)cancelDemo(f);
+        const int press=opening?openingPress():at(2.35f);
         const int pull=at(opening?1.15f:.42f);
         const int lift=press+at(opening?1.9f:.7f);
         if(elapsed==press){
@@ -89,13 +136,17 @@ struct Tour {
                 throw std::runtime_error("Tour: local crest or camera not ready");
             x=f.pawnX+(opening?0.f:.36f*f.pawnR);
             y=f.pawnY;
-            if(opening){
+            // Retreat both humans in the second LAN fixture. The computer
+            // must collect the silver without taking even its first shot.
+            const bool retreat=lanTest&&second&&f.round==0;
+            if(opening||retreat){
                 // Aim for the nearer stack or back over the table edge, using
                 // the perspective derivative at the actual pressed point.
                 const Camera &c=f.camera;
-                auto dot=[](const float *a){
+                auto dot=[retreat](const float *a){
+                    if(retreat)return lanTest==1?a[2]:-a[2];
                     if(reverse)return .19f*a[0]+a[2];
-                    return (second?-.856f:.856f)*a[0]-a[2];
+                    return (second?.04f:.30f)*a[0]-a[2];
                 };
                 dx=(x-640)*dot(c.front)-360*c.right[3]*dot(c.right);
                 dy=(y-360)*dot(c.front)+360*c.right[3]*dot(c.up);
@@ -103,7 +154,7 @@ struct Tour {
                 dx=x-(f.shots%2?742:535);
                 dy=y-355;
             }
-            const float factor=(opening?158.f:83.f)/std::hypot(dx,dy);
+            const float factor=(opening||retreat?171.f:83.f)/std::hypot(dx,dy);
             dx*=factor;dy*=factor;
             printf("tour press shot=%d pos=%.1f,%.1f pull=%.1f,%.1f top=%d\n",f.shots,x,y,dx,dy,f.topView);
             push(x,y,1);
@@ -133,6 +184,8 @@ struct Tour {
             case 1:
                 if(lanTest && f.capture==6)throw std::runtime_error("LAN tour failed");
                 if(lanTest==1){
+                    // Don't fast-forward the lobby timeout during a simulator cold launch.
+                    if(f.capture==1)SDL_Delay(1000/fps);
                     if(age==4)click(461,606);
                 }else if(lanTest==2){
                     if(age==4)click(819,606);
@@ -169,7 +222,8 @@ struct Tour {
                 if(f.state==4 && f.shots==1 && age==at(2.07f))return dir+"guest-table.ppm";
                 if(f.state==4 && f.shots==1 && age==at(2.67f))return dir+"guest-help.ppm";
                 if(f.state==4 && f.shots==1 && age==at(3.93f))return dir+"guest-cancel.ppm";
-                if(f.state==4 && f.shots==1 && age==at(7.4f))return dir+"guest-aim.ppm";
+                if(f.state==4 && f.shots==1 && age==at(5.1f))return dir+"guest-pad.ppm";
+                if(f.state==4 && f.shots==1 && age==at(8.7f))return dir+"guest-aim.ppm";
             }
             if(f.state==7 && age==5)return dir+(lanTest==1?"lan-host.ppm":"lan-guest.ppm");
             return "";
@@ -186,7 +240,8 @@ struct Tour {
             case 0: if(age==at(.9f))name="01-tavern";break;
             case 8:
                 if(age==at(.75f))name="01b-toss";
-                if(age==at(1.1f))name="01c-payment";
+                if(age==at(.98f))name="01c-payment";
+                if(age==at(2.31f))name="01ca-grip";
                 if(age==at(2.65f))name="01d-tankard";
                 break;
             case 1: if(age==at(.55f))name="02-tables";break;
@@ -208,8 +263,16 @@ struct Tour {
                 if(f.shots==0){
                     if(age==at(1.55f))name="05-table";
                     if(age==at(3.15f))name="06-overhead";
-                    if(age==at(5.f))name="07-press";
-                    if(age==at(6.5f))name="07-aim";
+                    if(!reverse){
+                        if(age==at(5.4f))name="06a-drag";
+                        if(age==at(6.26f))name="06b-cancel";
+                        if(age==at(6.61f))name="06c-locked";
+                        if(age==at(7.28f))name="06d-return";
+                        if(!asTouch && age==at(8.3f))name="06e-precision";
+                        if(!asTouch && age==at(9.3f))name="06f-reset";
+                    }
+                    if(age==openingPress())name="07-press";
+                    if(age==openingPress()+at(1.5f))name="07-aim";
                 }
                 if(f.shots==1){
                     if(age==at(.55f))name="11-transfer";

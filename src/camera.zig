@@ -34,6 +34,16 @@ const Rig = struct {
     fn target(self: Rig) V {
         return self.pivot + facing(self.yaw) * s(self.ahead);
     }
+    // Translate the lens in its image plane. The point of contact keeps
+    // exactly the same screen coordinates while the eye turns and descends.
+    fn pin(self: *Rig, hit: V, pixel: d.Point) void {
+        const offset = hit - self.eye();
+        const forward = d.norm(self.target() - self.eye());
+        const right = v(@cos(self.yaw), 0, @sin(self.yaw));
+        const up = d.cross(right, forward);
+        const ray = forward + (right * s(pixel.x - 640) + up * s(360 - pixel.y)) / s(360 * self.zoom);
+        self.pivot += offset - ray * s(d.dot(offset, forward));
+    }
     fn blend(a: Rig, b: Rig, t: f32) Rig {
         return .{
             .pivot = mix(a.pivot, b.pivot, t),
@@ -49,18 +59,18 @@ const Rig = struct {
     // tall one. The first frames of a map transition should barely move.
     fn climb(self: Rig, t: f32) Rig {
         if (t == 0) return self;
-        if (t == 1) {
-            var top = map;
-            top.yaw = mapBearing;
-            return top;
-        }
+        var top = map;
+        top.yaw = mapBearing;
+        // Keep the far rim below the view button without shrinking the map.
+        top.pivot = facing(mapBearing) * s(0.325);
+        if (t == 1) return top;
         const reach = self.back + self.ahead;
         const pitch = lerp(std.math.atan2(self.rise, reach), d.pi * 0.5, t);
         const range = lerp(@sqrt(self.rise * self.rise + reach * reach), map.rise, t);
-        return .{ .pivot = mix(self.target(), map.pivot, t), .back = range * @cos(pitch), .rise = range * @sin(pitch), .yaw = lerp(self.yaw, mapBearing, t), .ahead = 0, .zoom = lerp(self.zoom, map.zoom, t) };
+        return .{ .pivot = mix(self.target(), top.pivot, t), .back = range * @cos(pitch), .rise = range * @sin(pitch), .yaw = lerp(self.yaw, mapBearing, t), .ahead = 0, .zoom = lerp(self.zoom, map.zoom, t) };
     }
 };
-const map = Rig{ .pivot = d.zero, .back = 0, .rise = 13.7, .ahead = 0, .zoom = 2.94 };
+const map = Rig{ .pivot = d.zero, .back = 0, .rise = 17.7, .ahead = 0, .zoom = 2.94 };
 var rig = map;
 var prior = r.State.welcome;
 var previousTurn = map;
@@ -68,6 +78,25 @@ var topBlend: f32 = 0;
 var mapBearing: f32 = 0;
 const swapTime: f32 = 1.58;
 var exchange: f32 = 0;
+
+// A cancelled gesture may be followed by another before the eye has risen.
+// Begin each move at the visible pose, including the previous lens offset.
+var lean = struct {
+    active: bool = false,
+    pinned: bool = false,
+    start: Rig = map,
+    elapsed: f32 = 0,
+    duration: f32 = 0,
+    spin: f32 = 0,
+}{};
+
+// The first-person view advances once per tick. Drawing the hands only reads
+// this pose, including the contact held through the first frames of a shot.
+pub var gesture = struct {
+    reach: f32 = 0,
+    contact: V = d.zero,
+    tension: f32 = 0,
+}{};
 
 fn seat(g: *const r.Game, player: usize) Rig {
     const p = g.bodies[player].pos();
@@ -87,8 +116,8 @@ fn seat(g: *const r.Game, player: usize) Rig {
         .yaw = yaw,
         .back = back,
         .rise = 2.21 + g.controls.pitch,
-        .ahead = 3.34,
-        .zoom = 1.53 + (back - 3.53) * 0.115,
+        .ahead = 3.34 - 0.47 * @max(0, g.controls.pitch),
+        .zoom = 1.53 + (back - 3.53) * 0.22,
     };
 }
 
@@ -104,13 +133,13 @@ const Shot = struct {
 // tables share the frame. The step towards the counter starts at this pose.
 fn entrance(clock: f32) Shot {
     return .{
-        .eye = v(3.41 + 0.07 * @sin(clock * 0.43), 3.23 + 0.022 * @sin(clock * 0.87), 12.24),
-        .look = v(2.17, 0.31, 1.14),
+        .eye = v(4.26 + 0.07 * @sin(clock * 0.43), 3.62 + 0.022 * @sin(clock * 0.87), 15.30),
+        .look = v(2.71, 0.15, 1.43),
         .zoom = 1.51,
     };
 }
-const counter = Shot{ .eye = v(6.59, 2.20, 9.28), .look = v(7.21, 1.02, 5.94), .zoom = 1.88 };
-const aisle = Shot{ .eye = v(3, 4.25, 10), .look = v(-5.5, 0, -0.3), .zoom = 1.68 };
+const counter = Shot{ .eye = v(6.59, 2.20, 9.28) + r.counterShift, .look = v(7.21, 1.02, 5.94) + r.counterShift, .zoom = 1.88 };
+const aisle = Shot{ .eye = v(3.75, 4.25, 12.5), .look = v(-6.875, 0, -0.375), .zoom = 1.68 };
 
 fn arrival(g: *const r.Game) Shot {
     const origin = r.origin(g);
@@ -118,9 +147,9 @@ fn arrival(g: *const r.Game) Shot {
     const guest = g.localPlayer() == 1;
     const side: f32 = if (guest) -1 else 1;
     const place = if (guest) r.spawn(g.table, 1)[0] else -0.04;
-    const seatStart = Shot{ .eye = origin + v(place, 2.52, side * 6.74), .look = origin + v(-2.16 * side, 0.46, -2.0 * side), .zoom = 1.58 };
+    const seatStart = Shot{ .eye = origin + v(place, 2.52, side * (r.halfL + 3.12)), .look = origin + v(-2.7 * side, 0.46, -2.5 * side), .zoom = 1.58 };
     // Watch the hand put the tankard down, then look up towards the arrivals.
-    const seatedLook = origin + v(place + side * 0.62, 0.31, side * 1.87);
+    const seatedLook = origin + v(place + side * 0.62, 0.31, side * (r.halfL - 1.75));
     switch (g.phase) {
         .welcome => return entrance(g.clock),
         .buy => {
@@ -139,15 +168,15 @@ fn arrival(g: *const r.Game) Shot {
             if (guest) {
                 // Both routes share the aisle between the two tables, away
                 // from the counter. The guest then turns to face the host.
-                const end: f32 = -6.43;
+                const end: f32 = -r.halfW - 1.07;
                 a.eye[0] = lerp(aisle.eye[0], end, ease(p / 1.43)) + (seatStart.eye[0] - end) * ease((p - 2.06) / 1.34);
-                a.eye[2] = 10 - 16.74 * ease((p - 0.49) / 2.13);
+                a.eye[2] = lerp(aisle.eye[2], seatStart.eye[2], ease((p - 0.49) / 2.13));
                 // Look across the table before passing the side chair. A
                 // late turn would dip the carried mug into its backrest.
                 a.look = mix(aisle.look, seatStart.look, ease(p / 1.96));
             } else {
                 a.eye[0] = lerp(aisle.eye[0], seatStart.eye[0], step);
-                a.eye[2] = 10 - 1.45 * step - 1.81 * ease((p - 1.63) / 1.77);
+                a.eye[2] = lerp(aisle.eye[2], seatStart.eye[2] + 1.81, step) - 1.81 * ease((p - 1.63) / 1.77);
             }
             a.eye[1] = 4.25 - 0.89 * ease(p / 1.15) - 0.84 * sit + 0.042 * @sin(p * 11.8) * @sin(step * d.pi);
             a.look = mix(a.look, seatedLook, ease((p - 2.03) / 1.11));
@@ -171,17 +200,48 @@ fn arrival(g: *const r.Game) Shot {
     }
 }
 
+fn aimFromSeat(g: *const r.Game, seated: Rig, dt: f32) Rig {
+    const c = g.controls;
+    // Touching without pulling holds the current view. This also lets a
+    // second press stop the return trip without moving under the finger.
+    if (g.drag and !c.cancelled and g.power == 0) return rig;
+    const active = !c.cancelled and (g.drag or c.precision);
+    if (lean.active != active) {
+        lean = .{
+            .active = active,
+            .pinned = topBlend == 0,
+            .start = rig,
+            .duration = 0.48 + @abs(seated.back - 3.53) * 0.034,
+        };
+        if (!active) lean.duration = @max(lean.duration, @abs(turn(rig.yaw, seated.yaw)) * 0.39);
+    }
+    if (!active and lean.elapsed == lean.duration) return rig.blend(seated, 1 - @exp(-dt * 8));
+    lean.elapsed = @min(lean.duration, lean.elapsed + dt);
+    const t = ease(lean.elapsed / lean.duration);
+    if (!active) return if (t == 1) seated else lean.start.blend(seated, t);
+
+    const p = g.bodies[g.player].pos();
+    // A near-edge grab needs a little room below the finger for the rim
+    // when the camera orbits to the other side of the crest.
+    const room = ease((g.start.y - 474) / 92);
+    const low = Rig{ .pivot = v(p[0], 0.17, p[2]), .rise = 0.67, .back = 1.98 + 0.48 * room, .ahead = 2.96, .zoom = 2.28 - 0.18 * room };
+    var a = lean.start.blend(low, t);
+    const yaw = std.math.atan2(g.aim[0], -g.aim[2]);
+    const rate = @min(3.42, 10 / a.back);
+    const speed = std.math.clamp(turn(rig.yaw, yaw) * 8, -rate, rate);
+    lean.spin = lerp(lean.spin, speed, 1 - @exp(-dt * 22));
+    a.yaw = rig.yaw + lean.spin * dt * ease(lean.elapsed / 0.17);
+    if (lean.pinned) a.pin(p + c.contact, g.start);
+    return a;
+}
+
 fn aimed(g: *const r.Game, dt: f32) Rig {
     const p = g.bodies[g.player].pos();
     const live = g.player == g.localPlayer();
     var a: Rig = undefined;
-    if (live and (g.drag or g.controls.precision)) {
-        // Project the crest below the horizon so the rim, aim guide and
-        // distant targets all have air around them even at the lowest angle.
-        const yaw = std.math.atan2(g.aim[0], -g.aim[2]);
-        a = .{ .pivot = v(p[0], 0.17, p[2]), .yaw = yaw, .rise = 0.67, .back = 1.92, .ahead = 2.96, .zoom = 2.29 };
-    } else if (live) {
+    if (live) {
         a = seat(g, g.player);
+        if (exchange == 0) return aimFromSeat(g, a, dt);
     } else {
         // Spectating keeps left and right consistent. Approach a three-quarter
         // view of the active piece, leading its shot as the power builds.
@@ -200,13 +260,7 @@ fn aimed(g: *const r.Game, dt: f32) Rig {
         b.zoom -= 0.31 * arc;
         return b;
     }
-    const k = 1 - @exp(-dt * 8.0);
-    var b = rig.blend(a, k);
-    // A reversal takes the short arc. Limit its angular speed independently
-    // of the lean so dragging through centre cannot whip the whole room round.
-    const turnStep = turn(rig.yaw, a.yaw) * k;
-    b.yaw = rig.yaw + std.math.clamp(turnStep, -3.42 * dt, 3.42 * dt);
-    return b;
+    return rig.blend(a, 1 - @exp(-dt * 8));
 }
 
 fn tracking(g: *const r.Game, dt: f32) Rig {
@@ -267,8 +321,8 @@ pub fn obstructs(g: *const r.Game, index: usize) bool {
         .log => crosses(eye, ray, body, b.dim * s(0.5)),
         .cup => crosses(eye, ray, body, b.dim * v(1, 0.5, 1)) or
             crosses(eye, ray, body.move(0.49, 0, 0), v(0.11, 0.27, 0.05)),
-        .shard => crosses(eye, ray, body, v(b.dim[0] * 0.5, 0.87, b.dim[2] * 0.5)) or
-            crosses(eye, ray, body.move(0, 0.49, 0), v(0.44, 0.33, 0.46)),
+        .shard => crosses(eye, ray, body, v(b.dim[0] * 0.5, 0.99, b.dim[2] * 0.5)) or
+            crosses(eye, ray, body.move(0, 0.49, 0), v(0.44, 0.33, 0.50)),
     };
 }
 
@@ -287,9 +341,21 @@ pub fn update(g: *const r.Game, f: *d.Frame, dt: f32) void {
             rig = if (g.phase == .arrive) seat(g, g.localPlayer()) else map;
             exchange = 0;
             topBlend = 0;
+            gesture = .{};
             return;
         },
         .aim => {
+            if (was != .aim) {
+                lean = .{};
+                gesture = .{};
+            }
+            const touching = g.player == g.localPlayer() and !g.controls.cancelled and (g.drag or g.controls.precision);
+            if (touching) {
+                const hit = r.origin(g) + g.bodies[g.player].pos() + g.controls.contact;
+                gesture.contact = if (gesture.reach == 0) hit else mix(gesture.contact, hit, 1 - @exp(-dt * 27));
+                gesture.tension = g.power;
+            }
+            gesture.reach = d.clamp(gesture.reach + (if (touching) dt else -dt) / 0.24);
             if (was == .rolling or (was == .arrive and g.player != g.localPlayer())) {
                 previousTurn = rig;
                 exchange = swapTime;

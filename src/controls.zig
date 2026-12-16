@@ -5,15 +5,51 @@ const r = @import("rules.zig");
 const V = d.V;
 const s = d.s;
 
+const clickSlop = 6;
+pub const returnRadius = 18;
+pub const cancelWidth: f32 = 200;
+pub const cancelHeight: f32 = 88;
+
+// The pad stays opposite the original press, beyond the longest normal pull.
+fn pad(start_x: f32) d.Point {
+    return .{ .x = if (start_x < 450) 1125 else 155, .y = 542 };
+}
+
+pub fn cancelZone(g: *const r.Game) d.Point {
+    return pad(g.start.x);
+}
+
+fn inPad(start_x: f32, x: f32, y: f32) bool {
+    const p = pad(start_x);
+    return @abs(x - p.x) <= cancelWidth / 2 and @abs(y - p.y) <= cancelHeight / 2;
+}
+
+// A swift swipe can cross the entire pad between two SDL motion samples.
+// Test the segment and pad on X, Y and the normal to the segment.
+pub export fn cancel_hit(start_x: f32, x0: f32, y0: f32, x1: f32, y1: f32) bool {
+    const p = pad(start_x);
+    const dx = x1 - x0;
+    const dy = y1 - y0;
+    const mx = p.x - x0;
+    const my = p.y - y0;
+    return @abs(2 * mx - dx) <= cancelWidth + @abs(dx) and
+        @abs(2 * my - dy) <= cancelHeight + @abs(dy) and
+        2 * @abs(mx * dy - my * dx) <= cancelWidth * @abs(dy) + cancelHeight * @abs(dx);
+}
+
 pub const State = struct {
     top: bool = false,
     yaw: f32 = 0,
     pitch: f32 = 0,
     precision: bool = false,
+    selectedPower: f32 = 0.45,
+    cancelled: bool = false,
     orbit: bool = false,
     last: d.Point = .{ .x = 0, .y = 0 },
+    contact: V = d.zero,
     right: V = d.X,
     forward: V = -d.Z,
+    held: f32 = 0,
     pulled: bool = false,
 
     pub fn reset(self: *State) void {
@@ -23,17 +59,20 @@ pub const State = struct {
 
 pub fn cancel(g: *r.Game) void {
     g.drag = false;
-    g.controls.precision = false;
-    g.controls.orbit = false;
+    g.controls = .{ .top = g.controls.top, .yaw = g.controls.yaw, .pitch = g.controls.pitch };
     g.power = 0;
     g.aim = d.zero;
     g.strike = d.zero;
 }
 
+pub fn cancellable(g: *const r.Game, in: d.Input) bool {
+    const gesture = in.pressed != 0 or g.drag or g.controls.precision or g.controls.orbit;
+    return g.phase == .aim and g.player == g.localPlayer() and gesture;
+}
+
 pub fn view(g: *r.Game, in: d.Input) bool {
     if (g.help or (g.phase != .aim and g.phase != .rolling)) return false;
-    const local = g.phase == .aim and g.player == g.localPlayer();
-    if (local and (in.cancel != 0 or (in.keys & 1 != 0 and (g.drag or g.controls.precision)))) {
+    if ((in.cancel != 0 or in.keys & 1 != 0) and cancellable(g, in)) {
         cancel(g);
         return true;
     }
@@ -76,23 +115,28 @@ fn contact(g: *const r.Game, ray: V) ?V {
 fn press(g: *r.Game, p: d.Point) void {
     const ray = d.ray(p);
     const c = &g.controls;
+    c.pulled = false;
     const hit = contact(g, ray) orelse {
         c.orbit = true;
         c.last = p;
         return;
     };
+    c.contact = hit;
+    c.held = 0;
     const offset = d.v(hit[0], 0, hit[2]);
     // The outer corner of a tipped cylinder projects slightly past the radius.
     g.strike = offset * s(r.radius / @max(r.radius, @sqrt(d.dot(offset, offset))));
     g.drag = true;
     g.start = p;
     c.orbit = false;
-    c.pulled = false;
     // Horizontal-plane differential of the perspective projection, omitting
     // its common scale. The aim projects exactly opposite to the pull.
     c.right = ray * s(d.right[1]) - d.right * s(ray[1]);
     c.forward = ray * s(d.up[1]) - d.up * s(ray[1]);
-    if (!c.precision) g.aim = d.norm(c.forward);
+    if (c.precision) {
+        // Picking another spot on the same crest keeps the dialled-in shot.
+        c.selectedPower = g.power;
+    } else g.aim = d.norm(c.forward);
     c.precision = false;
 }
 
@@ -100,28 +144,39 @@ fn press(g: *r.Game, p: d.Point) void {
 // the drag direction with the safe rectangle; the input scale is smooth
 // as the player steers along its boundary.
 fn force(p: d.Point, dx: f32, dy: f32, len: f32) f32 {
+    if (@round(len) <= returnRadius) return 0;
     var travel: f32 = 170;
     if (dx != 0) travel = @min(travel, (if (dx > 0) p.x - 12 else 1268 - p.x) * len / @abs(dx));
     if (dy != 0) travel = @min(travel, (if (dy > 0) 708 - p.y else p.y - 12) * len / @abs(dy));
-    return d.clamp((len - 8) / @max(28, travel - 8));
+    // Ease into a short shot while leaving the full-strength endpoint fixed.
+    const stretch = d.clamp((len - returnRadius) / @max(12, travel - returnRadius));
+    return 0.04 + 0.96 * stretch * (0.72 + 0.28 * stretch);
 }
 
 fn pull(g: *r.Game, in: d.Input) bool {
     const c = &g.controls;
+    if (c.cancelled or in.cancelHit != 0 or inPad(g.start.x, in.x, in.y)) {
+        c.cancelled = true;
+        g.power = 0;
+        if (in.released != 0) cancel(g);
+        return false;
+    }
+
     const dx = g.start.x - in.x;
     const dy = in.y - g.start.y;
-    const len = @sqrt(dx * dx + dy * dy);
-    g.power = force(g.start, dx, dy, len);
-    if (g.power > 0.035) {
-        c.pulled = true;
+    const len2 = dx * dx + dy * dy;
+    if (in.pressed == 0) c.held += in.dt;
+    if (@max(len2, in.maxTravel2) > clickSlop * clickSlop) c.pulled = true;
+    g.power = force(g.start, dx, dy, @sqrt(len2));
+    if (g.power > 0) {
         g.aim = d.norm(c.right * s(dx) + c.forward * s(dy));
     }
     if (in.released == 0) return false;
     g.drag = false;
-    if (g.power > 0.035) return true;
-    if (in.touch == 0 and !c.pulled) {
+    if (g.power > 0) return true;
+    if (in.touch == 0 and !c.pulled and c.held <= 0.32) {
         c.precision = true;
-        g.power = 0.45;
+        g.power = c.selectedPower;
     } else cancel(g);
     return false;
 }
@@ -129,17 +184,29 @@ fn pull(g: *r.Game, in: d.Input) bool {
 // Caller either applies the shot locally or sends its three physical
 // parameters (direction, power, contact) to the host.
 pub fn update(g: *r.Game, in: d.Input) bool {
-    if (in.pressed != 0) press(g, .{ .x = in.pressX, .y = in.pressY });
+    const c = &g.controls;
+    if (in.pressed != 0) {
+        if (c.precision and inPad(g.start.x, in.pressX, in.pressY)) {
+            cancel(g);
+            return false;
+        }
+        press(g, .{ .x = in.pressX, .y = in.pressY });
+    }
     if (g.drag) return pull(g, in);
 
-    const c = &g.controls;
     var dx: f32 = 0;
     var dy: f32 = 0;
     if (c.orbit) {
         dx = in.x - c.last.x;
         dy = in.y - c.last.y;
-        c.last = .{ .x = in.x, .y = in.y };
         if (in.released != 0) c.orbit = false;
+        // A click away deselects; only an intentional drag steers the shot.
+        if (!c.pulled and @max(dx * dx + dy * dy, in.maxTravel2) <= clickSlop * clickSlop) {
+            if (in.released != 0 and c.precision) cancel(g);
+            return false;
+        }
+        c.pulled = true;
+        c.last = .{ .x = in.x, .y = in.y };
     }
     if (c.precision) {
         const angle = in.turn * in.dt * 0.72 + dx * 0.004;

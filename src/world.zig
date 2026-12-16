@@ -3,26 +3,28 @@ const r = @import("rules.zig");
 const m = @import("models.zig");
 const knights = @import("knights.zig");
 const camera = @import("camera.zig");
+const timber = @import("timber.zig");
 
 fn prepared(t: d.T, index: usize) void {
     const map = r.maps[index];
     for (map.coins[0], 1..) |coin, value| m.coin(t.move(coin[0], 0.066, coin[2]), value);
     for (map.shards, 0..) |p, i| m.shard(t.move(p[0], 0.095, p[2]).yaw(p[1]), if (i == 0) 1.52 else 1.78);
-    for (map.stacks, 0..) |stack, j| {
-        for (0..3) |k| for (r.sides, 0..) |sign, side| {
-            m.log(r.block(t.p + stack, k, sign), r.logStart + 6 * j + 2 * k + side);
-        };
-    }
+    for (map.timbers, 0..) |part, i|
+        timber.draw((d.T{ .p = t.p + part.p }).yaw(part.yaw), part.dim, i, index);
 }
 
-fn piece(b: r.Body, index: usize, offset: d.V) void {
+fn piece(g: *const r.Game, index: usize) void {
+    const b = g.bodies[index];
     var a = d.rigid(b.pose);
-    a.p += offset;
+    a.p += r.origin(g);
     const foot = d.tr(a.p[0], 0.012, a.p[2]);
     if (@abs(b.pose.x) < r.halfW - 0.25 and @abs(b.pose.z) < r.halfL - 0.25 and b.pose.y >= 0) {
         switch (b.kind) {
             .crest, .coin, .cup => d.shadow(foot, b.dim[0] + 0.048, b.dim[0] + 0.048, 109),
-            .log => if (b.pose.y < 0.3) d.shadow(foot, 0.385, 0.22, 66),
+            .log => if (b.pose.y < 0.34) {
+                const print = foot.yaw(@import("std").math.atan2(-a.x[2], a.x[0]));
+                d.shadow(print, b.dim[0] * 0.53, b.dim[2] * 0.61, 73);
+            },
             .shard => {},
         }
     }
@@ -30,7 +32,7 @@ fn piece(b: r.Body, index: usize, offset: d.V) void {
         .crest => m.crest(a, index),
         .coin => m.coin(a, index - 2),
         .cup => m.mug(a),
-        .log => m.log(a, index),
+        .log => timber.draw(a, b.dim, index - r.logStart, g.table),
         .shard => m.shard(a, b.dim[0]),
     }
 }
@@ -43,7 +45,7 @@ pub fn draw(g: *const r.Game) void {
         .buy => g.time,
         else => 3.25,
     };
-    knights.keeper(d.tr(7.35, -2.46, 5.2), g.clock, buy);
+    knights.keeper(.{ .p = d.v(7.35, -2.46, 5.2) + r.counterShift }, g.clock, buy);
     const playing = switch (g.phase) {
         .welcome, .buy, .choose => false,
         else => true,
@@ -72,7 +74,7 @@ pub fn draw(g: *const r.Game) void {
             blockers |= @as(u32, 1) << @intCast(i);
             continue;
         }
-        piece(b, i, table.p);
+        piece(g, i);
     }
     @import("effects.zig").world(g, table);
     // Occluders retain their outline and cast a shadow, but blend over the
@@ -80,7 +82,7 @@ pub fn draw(g: *const r.Game) void {
     const first = d.out.count;
     while (blockers != 0) : (blockers &= blockers - 1) {
         const i = @ctz(blockers);
-        piece(g.bodies[i], i, table.p);
+        piece(g, i);
     }
     for (d.out.vertices[first..d.out.count]) |*vertex| vertex.rgba = (vertex.rgba & 0xffffff) | (36 << 24);
 }

@@ -16,7 +16,8 @@
 #include <unistd.h>
 namespace {
 constexpr uint16_t port=43672;
-constexpr uint32_t protocol=0x53535605;
+// Version 6 peers share the larger boards, new crest radius and last-survivor rule.
+constexpr uint32_t protocol=0x53535606;
 bool testOnly=false;
 int listener=-1,remote=-1;
 uint32_t address,pin,hello[2];
@@ -79,6 +80,7 @@ extern "C" int net_open(int server,uint32_t code){
         int on=1;
         if(setsockopt(fd,SOL_SOCKET,SO_REUSEADDR,&on,sizeof(on)) ||
            bind(fd,(sockaddr*)&addr,sizeof(addr)) || listen(fd,1)){net_close();return -1;}
+        if(testOnly)puts("LAN lobby listening");
         pin=testOnly?123456:100000+arc4random_uniform(900000);
         return int((address&255)*1000000+pin);
     }
@@ -120,7 +122,7 @@ extern "C" int net_status(){
             memcpy(tx,ok,sizeof(ok));remaining=sizeof(ok);offset=0;flush();
         }
         linked=true;
-        printf("LAN authenticated role=%s loopback=%d\n",host?"host":"guest",testOnly);
+        printf("LAN authenticated role=%s loopback=%d protocol=%u\n",host?"host":"guest",testOnly,protocol&255);
         return 1;
     }
     return lost?-1:0;

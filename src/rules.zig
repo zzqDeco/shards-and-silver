@@ -30,21 +30,22 @@ pub const Body = struct {
 pub const sides = [_]f32{ -1, 1 };
 pub const colors = [_]u32{ 0x29d5bc, 0xff694e, 0x8e92ff };
 pub const names = [_][]const u8{ "苍鹿", "赤隼", "暮鸦" };
-pub const shift = [_]f32{ 0, -13.8 };
-pub const radius = 0.405;
-pub const halfW = 5.7;
-pub const halfL = 3.62;
-pub const seats = [_]V{ v(0, -2.46, 4.94), v(0, -2.46, -4.99), v(6.82, -2.46, 0) };
+pub const shift = [_]f32{ 0, -17.25 };
+pub const counterShift = v(1.8, 0, 1.5);
+pub const radius = 0.36;
+pub const halfW = 7.125;
+pub const halfL = 4.525;
+pub const seats = [_]V{ v(0, -2.46, halfL + 1.32), v(0, -2.46, -halfL - 1.37), v(halfW + 1.12, -2.46, 0) };
 pub fn origin(g: *const Game) V {
     return v(shift[g.table], 0, 0);
 }
 pub fn launchSpeed(power: f32) f32 {
-    return 0.7 + 9.8 * power;
+    return 0.7 + 11.0 * power;
 }
 pub var tracing = false;
 pub const cupStart = 6;
 pub const logStart = cupStart + 3 + 2;
-pub const bodyCount = logStart + 12;
+pub const bodyCount = logStart + maps[0].timbers.len;
 pub fn cupIndex(i: usize) usize {
     return cupStart + i;
 }
@@ -59,16 +60,15 @@ pub fn cupAngle(table: usize, i: usize) f32 {
 pub fn cupAnchor(table: usize, i: usize) d.T {
     return (d.T{ .p = maps[table].mugs[i] }).yaw(cupAngle(table, i));
 }
-pub fn block(stack: V, k: usize, dir: f32) d.T {
-    const alternate = k % 2 == 1;
-    const off = if (alternate) v(dir * 0.186, 0, 0) else v(0, 0, dir * 0.186);
-    return (d.T{ .p = stack + v(0, 0.161 + fl(k) * 0.321, 0) + off }).yaw(if (alternate) d.pi / 2 else 0);
+pub const Timber = struct { p: V, dim: V, yaw: f32 };
+fn timber(p: V, dim: V, yaw: f32) Timber {
+    return .{ .p = p, .dim = dim, .yaw = yaw };
 }
 pub const SeatMap = struct {
     // Offset from each player's own chair onto the playing surface.
     start: [3]V,
     coins: [3][3]V,
-    stacks: [2]V,
+    timbers: [12]Timber,
     shards: [2]V,
     mugs: [3]V,
 };
@@ -76,24 +76,54 @@ pub const maps = [2]SeatMap{
     .{
         .start = .{ v(-0.55, 0, -2.21), v(-0.48, 0, 2.29), v(-2.07, 0, 0.95) },
         .coins = .{
-            .{ v(-3.55, 0.08, 0.72), v(2.97, 0.08, -1.21), v(-0.02, 0.08, -0.57) },
-            .{ v(3.72, 0.08, 1.47), v(-3.0, 0.08, -0.97), v(0.21, 0.08, 0.43) },
-            .{ v(-2.98, 0.08, -1.78), v(3.05, 0.08, 0.65), v(-0.48, 0.08, -0.25) },
+            .{ v(-5.49, 0.08, -0.39), v(0.92, 0.08, -0.57), v(-0.55, 0.08, -2.05) },
+            .{ v(5.58, 0.08, 2.70), v(1.343, 0.08, 0.33), v(-1.57, 0.08, -2.19) },
+            .{ v(-0.44, 0.08, -1.75), v(4.67, 0.08, -1.37), v(-3.88, 0.08, 1.57) },
         },
-        .mugs = .{ v(1.65, 0.485, 2.91), v(-1.48, 0.485, -2.94), v(4.99, 0.485, -1.34) },
-        .stacks = .{ v(-1.79, 0, -0.43), v(1.72, 0, 0.62) },
-        .shards = .{ v(-2.46, -0.61, 1.60), v(1.17, 0.51, -2.14) },
+        .mugs = .{ v(1.93, 0.485, 3.815), v(-1.76, 0.485, -3.845), v(6.415, 0.485, -1.34) },
+        .shards = .{ v(-3.15, -0.53, 0.12), v(2.68, 0.37, -2.37) },
+        .timbers = .{
+            // Gatehouse. The lower beam clears the direct lane to the far seat.
+            timber(v(-1.62, 0.28, -0.15), v(0.46, 0.56, 0.56), -0.13),
+            timber(v(0.57, 0.28, 0.23), v(0.47, 0.56, 0.59), -0.23),
+            timber(v(-0.52, 0.67, 0.04), v(3.27, 0.22, 0.61), -0.175),
+            timber(v(-1.55, 0.95, -0.14), v(0.42, 0.34, 0.46), -0.09),
+            timber(v(0.52, 0.95, 0.22), v(0.36, 0.34, 0.45), -0.27),
+            timber(v(-0.71, 1.22, 0.01), v(2.99, 0.20, 0.38), -0.13),
+            // The east tower steps sideways as it rises.
+            timber(v(3.48, 0.15, 1.30), v(0.96, 0.30, 0.67), 0.44),
+            timber(v(4.48, 0.15, 0.84), v(0.85, 0.30, 0.74), 0.34),
+            timber(v(4.00, 0.42, 1.05), v(2.34, 0.24, 0.58), 0.43),
+            timber(v(4.22, 0.675, 0.95), v(1.47, 0.27, 0.51), 0.54),
+            timber(v(3.91, 0.94, 1.10), v(0.48, 0.26, 0.41), 0.62),
+            timber(v(4.61, 0.94, 0.72), v(0.43, 0.26, 0.38), 0.33),
+        },
     },
     .{
         .start = .{ v(0.28, 0, -2.18), v(0.95, 0, 2.31), v(-2.08, 0, -0.74) },
         .coins = .{
-            .{ v(-4.05, 0.08, -1.12), v(2.7, 0.08, 1.48), v(0.18, 0.08, -0.35) },
-            .{ v(-2.8, 0.08, 0.38), v(3.66, 0.08, -2.2), v(0.48, 0.08, 0.68) },
-            .{ v(-3.1, 0.08, 2.48), v(-0.4, 0.08, -1.78), v(1.18, 0.08, 0.14) },
+            .{ v(5.27, 0.08, 0.87), v(0.05, 0.08, -1.40), v(-2.45, 0.08, -1.39) },
+            .{ v(3.137, 0.08, 1.20), v(-4.51, 0.08, 2.19), v(2.23, 0.08, -1.50) },
+            .{ v(-0.22, 0.08, -1.69), v(-4.20, 0.08, -1.07), v(4.94, 0.08, 1.32) },
         },
-        .mugs = .{ v(1.95, 0.485, 2.99), v(-1.13, 0.485, -2.95), v(4.99, 0.485, 1.38) },
-        .stacks = .{ v(-1.4, 0, 0.74), v(2.0, 0, -0.96) },
-        .shards = .{ v(-2.14, 0.26, -1.78), v(3.56, -1.17, 0.08) },
+        .mugs = .{ v(2.23, 0.485, 3.895), v(-1.41, 0.485, -3.855), v(6.415, 0.485, 1.38) },
+        .shards = .{ v(-4.93, 0.36, 0.45), v(3.93, -0.78, -2.08) },
+        .timbers = .{
+            // Two oblique spans rest on one common pier. Either side is open.
+            timber(v(-2.34, 0.25, 1.12), v(0.52, 0.50, 0.64), 0.75),
+            timber(v(0.04, 0.25, -0.37), v(0.94, 0.50, 0.55), 0.03),
+            timber(v(-1.48, 0.60, 0.535), v(3.10, 0.20, 0.58), 0.60),
+            timber(v(2.50, 0.25, 0.71), v(0.49, 0.50, 0.57), -0.35),
+            timber(v(1.586, 0.60, 0.29), v(3.05, 0.20, 0.61), -0.43),
+            timber(v(-2.27, 0.83, 1.08), v(0.83, 0.26, 0.42), -0.90),
+            timber(v(0.05, 0.83, -0.22), v(0.99, 0.26, 0.55), -0.08),
+            timber(v(2.40, 0.83, 0.66), v(0.96, 0.26, 0.41), 1.12),
+            // A broken landing on the far bank.
+            timber(v(-4.56, 0.19, -1.85), v(0.88, 0.38, 0.49), -1.16),
+            timber(v(-3.57, 0.19, -2.22), v(0.79, 0.38, 0.52), -1.31),
+            timber(v(-4.02, 0.51, -2.04), v(2.18, 0.26, 0.62), 0.36),
+            timber(v(-3.64, 0.765, -2.17), v(0.96, 0.25, 0.40), 0.17),
+        },
     },
 };
 pub fn spawn(table: usize, i: usize) V {
@@ -187,11 +217,10 @@ pub const Game = struct {
         for (map.coins[g.round]) |p| g.add(.coin, p, v(0.283, 0.132, 0.283), 0, 0.5, 0.29, 0.42);
         for (0..3) |i| g.addCup(i);
         for (map.shards, 0..) |p, i| g.add(.shard, v(p[0], 0.095, p[2]), v(if (i == 0) 1.52 else 1.78, 0.19, 0.32), p[1], 0, 0.17, 0.91);
-        for (map.stacks) |stack| {
-            for (0..3) |k| for (sides) |dir| {
-                const pose = block(stack, k, dir);
-                g.add(.log, pose.p, v(0.88, 0.32, 0.335), if (k % 2 == 1) d.pi / 2 else 0, 0.26, 0.52, 0.25);
-            };
+        for (map.timbers) |wood| {
+            const size = wood.dim;
+            const volume = size[0] * size[1] * size[2];
+            g.add(.log, wood.p, size, wood.yaw, volume * 2.0, 0.48, 0.25);
         }
         for (0..180) |_| {
             if (physics_step() == 0) break;
@@ -255,7 +284,10 @@ pub const Game = struct {
         return g.bodies[3].alive or g.bodies[4].alive or g.bodies[5].alive;
     }
     pub fn advance(g: *Game) void {
-        if (g.anyCoin()) for (1..4) |n| {
+        // Spent crests still contest silver. Count those on the table, not turns.
+        var survivors: usize = 0;
+        for (g.bodies[0..3]) |b| survivors += @intFromBool(b.alive);
+        if (survivors > 1 and g.anyCoin()) for (1..4) |n| {
             const next = (g.player + n) % 3;
             if (g.bodies[next].alive and g.shots[next] < 3) {
                 g.player = next;
@@ -299,10 +331,13 @@ pub const Game = struct {
             var score = fl(i) * 1.45 - dist * 0.32 + (if (own) @as(f32, -2.2) else 0);
             for (g.bodies[0..g.n], 0..) |b, j| {
                 if (!b.alive or j == i + 3 or j == g.player) continue;
-                const delta = (b.pos() - shooterPos) * v(1, 0, 1);
-                const along = d.clamp(d.dot(dir, delta) / @max(0.01, dist * dist));
-                const separation = delta - dir * s(along);
-                if (d.dot(separation, separation) < 0.42 and along > 0.01) score -= if (b.kind == .shard) @as(f32, 3.5) else 0.36;
+                if (!@import("path.zig").blocks(b, shooterPos, coin.pos(), radius)) continue;
+                score -= switch (b.kind) {
+                    .shard => @as(f32, 4.0),
+                    .cup => 1.6,
+                    .log => 0.85,
+                    .crest, .coin => 0.28,
+                };
             }
             score += d.rand(541 * g.totalShots + 37 * i + g.seed);
             if (score > best) {
@@ -312,9 +347,10 @@ pub const Game = struct {
         }
         const dist = @sqrt(d.dot(target, target));
         const n = d.norm(target);
-        const spread = (d.rand(g.totalShots * 913 + g.seed + 17) - 0.5) * 0.31;
+        // Narrow the angular error across long outside lanes.
+        const spread = (d.rand(g.totalShots * 913 + g.seed + 17) - 0.5) * 0.31 / (1 + 0.08 * dist);
         const direction = d.norm(n + v(n[2], 0, -n[0]) * s(spread));
-        const speed = @min(9.7, @sqrt(@max(0.17, dist - 0.32) * 7.0) + 0.44 * dist + 0.34);
+        const speed = @min(launchSpeed(0.93), @sqrt(@max(0.17, dist - 0.32) * 7.0) + 0.44 * dist + 0.34);
         return direction * s(speed);
     }
     pub fn fire(g: *Game, velocity: V) void {
@@ -452,7 +488,7 @@ pub fn update(g: *Game, input: d.Input) void {
             if (g.player != 0) {
                 const velocity = g.opponent();
                 g.aim = d.norm(velocity);
-                g.power = d.ease((g.time - 0.92) / 0.85) * @sqrt(d.dot(velocity, velocity)) / 10.5;
+                g.power = d.ease((g.time - 0.92) / 0.85) * @sqrt(d.dot(velocity, velocity)) / launchSpeed(1);
                 if (g.time > 2.05) g.fire(velocity);
             } else if (!changedView and inputDriver.update(g, input)) {
                 g.fire(g.aim * s(launchSpeed(g.power)));

@@ -61,17 +61,21 @@ pub fn bevel(t: T, w: f32, h: f32, l: f32, b: f32, c: u32, mat: d.Mat) void {
     }
 }
 
-pub fn crest(t: T, id: usize) void {
+pub fn crest(body: T, id: usize) void {
+    const dieRadius = 0.405;
+    var t = body;
+    t.x *= d.s(r.radius / dieRadius);
+    t.z *= d.s(r.radius / dieRadius);
     const enamel = [_]u32{ 0x094d50, 0x792228, 0x383078 };
     const main = r.colors[id];
-    cyl(t, r.radius, 0.14, 32, iron, .metal);
+    cyl(t, dieRadius, 0.14, 32, iron, .metal);
     for (0..24) |i| {
         const knurl = t.yaw(d.tau * fl(i) / 24);
         rect(knurl, 0.399, 0, 0, 0.014, 0.081, 0.044, if (i % 3 == 0) main else brass, if (i % 3 == 0) .lit else .brass);
     }
     for (r.sides) |side| {
         const face = if (side > 0) t else t.pitch(d.pi);
-        tube(face.move(0, 0.075, 0), r.radius, 0.373, 0.04, 32, 0xda9e49, .brass);
+        tube(face.move(0, 0.075, 0), dieRadius, 0.373, 0.04, 32, 0xda9e49, .brass);
         arc(face.move(0, 0.096, 0), 0.357, 0.033, 32, main, .lit, 255, 0);
         cyl(face.move(0, 0.09, 0), 0.318, 0.016, 32, enamel[id], .flat);
         arc(face.move(0, 0.099, 0), 0.303, 0.011, 32, 0xf0cc80, .inlay, 255, 4);
@@ -182,160 +186,7 @@ pub fn mug(t: T) void {
     for ([_]f32{ -0.15, 0.15 }) |y| rect(t, 0.55, y, 0, 0.096, 0.044, 0.101, 0xc58642, .brass);
 }
 
-// Broken facets at the foot fill the low, fixed collision volume. Their outer
-// edges follow the long axis of the box, splitting the oak at each end.
-fn splinters(t: T, len: f32) void {
-    const foot = t.move(0, -t.p[1], 0);
-    for (r.sides) |side| {
-        const end = (if (side > 0) foot else foot.yaw(d.pi)).move(len / 2, 0, 0);
-        for ([_]f32{ -0.91, 0.219, 1.21 }, 0..) |angle, j| {
-            const split = end.yaw(angle * side);
-            const tip = split.at(v(0.38 - fl(j) * 0.093, 0.005, 0.034));
-            d.quad(split.at(v(-0.17, 0.005, 0.056)), tip, tip, split.at(v(-0.17, 0.005, -0.052)), 0x35191b, .wood);
-            box(split.move(0.024, 0.028, -0.015).roll(0.39), 0.174, 0.045, 0.044, 0xe19d54, .wood);
-        }
-    }
-    // The blow has lifted the board into sharp, uneven teeth around the fragments.
-    const edges = [_][3]f32{
-        .{ -0.51, 0.004, 0.0 },   .{ -0.46, 0.14, 0.126 },
-        .{ -0.38, 0.045, 0.159 }, .{ -0.247, 0.126, 0.149 },
-        .{ -0.159, 0.049, 0.15 }, .{ 0.025, 0.197, 0.16 },
-        .{ 0.061, 0.033, 0.119 }, .{ 0.213, 0.144, 0.159 },
-        .{ 0.311, 0.059, 0.149 }, .{ 0.49, 0.148, 0.13 },
-        .{ 0.5, 0.004, 0.0 },
-    };
-    for (r.sides) |side| {
-        var last: [4]V = undefined;
-        for (edges, 0..) |p, i| {
-            const x = len * p[0];
-            const face = [_]V{
-                foot.at(v(x, -0.005, side * p[2])),
-                foot.at(v(x, 0.59 * p[1], side * p[2])),
-                foot.at(v(x, 0.8 * p[1], side * p[2] * 0.62)),
-                foot.at(v(x - p[2] * 0.4 * @sin(fl(i)), p[1], 0)),
-            };
-            if (i > 0) strip(&last, &face, side, &.{ 0x50271f, 0xd99852, 0x95512b }, .wood);
-            last = face;
-        }
-    }
-    // Tilted metal shards wedged into the wood, with separate split faces.
-    for ([_][3]f32{ .{ -0.45, 0.196, 0.29 }, .{ -0.093, 0.145, -0.08 }, .{ 0.14, 0.224, -0.42 }, .{ 0.34, 0.171, 0.32 } }) |chip| {
-        const p = foot.move(chip[0] * len, 0, 0).yaw(chip[2]);
-        const a = p.at(v(-0.09, 0, 0.092));
-        const b = p.at(v(-0.118, 0, -0.096));
-        const c = p.at(v(0.083, 0, -0.122));
-        const e = p.at(v(0.102, 0, 0.119));
-        const tip = p.at(v(0.108, chip[1], -0.016));
-        const ridge = p.at(v(-0.07, chip[1] * 0.84, 0.057));
-        d.quad(a, e, tip, ridge, 0x4a587c, .metal);
-        d.quad(e, c, tip, tip, 0xacbbcf, .silver);
-        d.quad(c, b, ridge, tip, 0x99acce, .silver);
-        d.quad(b, a, ridge, ridge, 0x384764, .metal);
-    }
-}
-
-fn strip(last: []const V, next: []const V, side: f32, colors: []const u32, mat: d.Mat) void {
-    const a = if (side > 0) last else next;
-    const b = if (side > 0) next else last;
-    for (colors, 0..) |c, j| d.quad(a[j], b[j], b[j + 1], a[j + 1], c, mat);
-}
-
-// The relic has a raised ridge and asymmetric missing chunks on both edges.
-fn bladeFaces(blade: T) void {
-    const notches = [_][3]f32{
-        .{ -0.08, -0.131, 0.099 }, .{ 0.151, -0.18, 0.178 },
-        .{ 0.237, -0.074, 0.183 }, .{ 0.24, -0.182, 0.18 },
-        .{ 0.391, -0.191, 0.185 }, .{ 0.402, -0.181, 0.092 },
-        .{ 0.47, -0.199, 0.177 },  .{ 0.59, -0.206, 0.209 },
-        .{ 0.629, -0.144, 0.196 }, .{ 0.694, -0.212, 0.208 },
-        .{ 0.828, -0.214, 0.211 },
-    };
-    for (r.sides) |side| {
-        var last: [5]V = undefined;
-        for (notches, 0..) |slice, i| {
-            const x = slice[0];
-            const face = [_]V{
-                blade.at(v(x, slice[1], 0)),
-                blade.at(v(x, slice[1] * 0.67, side * 0.054)),
-                blade.at(v(x, 0, side * 0.077)),
-                blade.at(v(x, slice[2] * 0.67, side * 0.054)),
-                blade.at(v(x, slice[2], 0)),
-            };
-            if (i > 0) strip(&last, &face, side, &.{ 0xbbc8da, 0x455476, 0x7182a7, 0xd1d8e0 }, .silver);
-            last = face;
-        }
-    }
-}
-
-pub fn shard(t: T, len: f32) void {
-    const axis = if (len < 1.6) t.yaw(d.pi) else t;
-    splinters(axis, len);
-    const blade = axis.move(-len * 0.325, -t.p[1], 0).roll(0.697).pitch(-0.966);
-    bladeFaces(blade);
-    for (r.sides) |side| {
-        const face = if (side > 0) blade else blade.pitch(d.pi);
-        rect(face, 0.543, 0, 0.076, 0.522, 0.043, 0.009, 0x263655, .flat);
-        rect(face, 0.681, 0, 0.081, 0.156, 0.016, 0.007, 0x7be6de, .lit);
-        box(face.move(0.544, 0, 0.08).roll(0.785), 0.055, 0.055, 0.009, 0xb9ede2, .lit);
-        box(face.move(0.334, 0.03, 0.07).roll(-0.62), 0.139, 0.015, 0.013, 0x29375b, .metal);
-        const wing = blade.move(0.855, side * 0.248, 0).roll(-side * 0.388);
-        bevel(wing, 0.127, 0.389, 0.141, 0.023, 0xc59047, .brass);
-        box(wing, 0.04, 0.348, 0.145, 0x73432c, .metal);
-        bevel(blade.move(0.947, side * 0.429, 0), 0.144, 0.118, 0.161, 0.026, 0xe8b561, .brass);
-    }
-    bevel(blade.move(0.825, 0, 0), 0.136, 0.362, 0.189, 0.037, 0xd69e53, .brass);
-    const gem = blade.move(0.826, 0, 0).roll(d.pi / 4);
-    box(gem, 0.162, 0.162, 0.211, 0x2d4554, .metal);
-    box(gem, 0.102, 0.102, 0.223, 0x41c9c0, .lit);
-    const grip = blade.move(1.114, 0, 0).roll(-d.pi / 2);
-    cyl(grip, 0.063, 0.452, 8, 0x54242b, .leather);
-    for (0..5) |i| cyl(grip.move(0, fl(i) * 0.079 - 0.155, 0), 0.069, 0.019, 8, 0xbc7a45, .brass);
-    const pommel = blade.move(1.35, 0, 0).roll(d.pi / 4);
-    bevel(pommel, 0.194, 0.194, 0.14, 0.041, 0xe2a658, .brass);
-    box(pommel, 0.1, 0.1, 0.153, 0x354264, .metal);
-}
-
-fn endGrain(end: T, id: usize) void {
-    const face = end.yaw(fl(id % 4) * d.pi / 2);
-    const tones = [_]u32{ 0xc47939, 0xc07a42, 0xe19755, 0xc77631, 0xb76632 };
-    box(face, 0.266, 0.002, 0.273, tones[id % tones.len], .wood);
-
-    // Off-centre growth rings showing only the part cut through by the saw.
-    const center = d.rand(id * 73) * 0.184 - 0.092;
-    const curve = 0.64 + d.rand(id * 17) * 0.71;
-    for (0..5) |i| {
-        const x = fl(i) * 0.047 - 0.106;
-        var last: V = undefined;
-        for (0..7) |k| {
-            const z = (fl(k) - 3) * 0.043;
-            const offset = z - center;
-            const p = v(x + curve * offset * offset, 0.002, z);
-            if (k != 0 and p[0] < 0.12 and last[0] < 0.12) {
-                const w = v(if (i == 1) 0.014 else 0.009, 0, 0);
-                d.quad(face.at(last), face.at(p), face.at(p + w), face.at(last + w), if (i == 2) 0xe6a35b else 0x9b5529, .wood);
-            }
-            last = p;
-        }
-    }
-    const crack = face.move(center * 0.65, 0.004, -0.131);
-    const tip = crack.at(v(-0.026, 0, 0.059 + 0.08 * d.rand(id + 49)));
-    d.quad(crack.at(v(-0.016, 0, 0)), tip, tip, crack.at(v(0.011, 0, 0)), 0x6a3420, .wood);
-}
-
-pub fn log(t: T, id: usize) void {
-    const grain = [4]u32{ 0xb36831, 0x9b512a, 0xb76432, 0xa7582a };
-    const heart = d.rand(7 * id) - 0.5;
-    const direction = d.rand(id + 73);
-    bevel(t, 0.88, 0.32, 0.335, 0.026, grain[id % 4], .wood);
-    for (r.sides, 0..) |side, i| {
-        endGrain(t.move(side * 0.44, 0, 0).roll(-side * d.pi / 2), 2 * id + i);
-        for ([_]T{ t.move(0, 0, side * 0.1675), t.move(0, side * 0.16, 0).pitch(d.pi / 2) }) |face| {
-            rect(face, 0.25 * heart, 0.057 * side, 0, 0.409, 0.015, 0.002, 0x7a3f25, .wood);
-            rect(face, 0.071, -0.094 * side, 0, 0.326 + direction * 0.26, 0.012, 0.002, 0xd48c48, .wood);
-            rect(face, 0.187 * side, 0.078 * side, 0, 0.202, 0.016, 0.002, 0x8d4324, .wood);
-        }
-    }
-}
+pub const shard = @import("relic.zig").draw;
 
 pub fn candle(t: T, time: f32, k: f32) void {
     tube(t, 0.161, 0.234, 0.065, 10, brass, .brass);

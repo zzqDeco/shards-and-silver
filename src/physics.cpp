@@ -43,12 +43,13 @@ RefConst<Shape> mugShape(float radius,float height) {
 RefConst<Shape> shardShape(float length,float height,float width) {
     StaticCompoundShapeSettings parts;
     parts.AddShape(Vec3::sZero(),Quat::sIdentity(),new BoxShape(Vec3(length/2,height/2,width/2),.012f));
-    // Same frame as models.shard. The narrow central ridge fits within the
-    // original low bumper, leaving the bank angle for flat discs unchanged.
-    const auto axis=length<1.6f?Quat::sRotation(Vec3::sAxisY(),JPH_PI):Quat::sIdentity();
+    // Use the same local frame and length scale as relic.zig.
+    const bool shortRelic=length<1.6f;
+    const auto axis=shortRelic ? Quat::sRotation(Vec3::sAxisY(),JPH_PI) : Quat::sIdentity();
+    const float scale=shortRelic ? .85f : 1.13f;
     const auto origin=axis*Vec3(-length*.325f,-height/2,0);
-    const auto tilt=axis*Quat::sRotation(Vec3::sAxisZ(),.697f)*Quat::sRotation(Vec3::sAxisX(),-.966f);
-    auto at=[&](float x,float y=0.f){return origin+tilt*Vec3(x,y,0);};
+    const auto tilt=axis*Quat::sRotation(Vec3::sAxisZ(),.697f)*Quat::sRotation(Vec3::sAxisX(),shortRelic ? .966f : -.966f);
+    auto at=[&](float x,float y=0.f){return origin+tilt*Vec3(x*scale,y,0);};
     auto roll=[&](float angle){return tilt*Quat::sRotation(Vec3::sAxisZ(),angle);};
     // Avoid shifting the base's centre of mass when Jolt recentres the
     // compound. These fixed details contribute collision geometry only.
@@ -56,14 +57,17 @@ RefConst<Shape> shardShape(float length,float height,float width) {
         shape->SetDensity(0);
         parts.AddShape(p,q,shape);
     };
-    detail(at(.436f),tilt,new BoxShape(Vec3(.394f,.15f,.05f),.012f));
-    detail(at(.825f),tilt,new BoxShape(Vec3(.068f,.181f,.095f),.012f));
+    // Start above the flat discs so a bank hits only the low bumper.
+    const float ridgeStart=.50f;
+    const float halfRidge=(.83f*scale-ridgeStart)/2;
+    detail(origin+tilt*Vec3(ridgeStart+halfRidge,0,0),tilt,new BoxShape(Vec3(halfRidge,.15f,.05f),.012f));
+    detail(at(.825f),tilt,new BoxShape(Vec3(.068f*scale,.181f,.095f),.012f));
     for(float side:{-1.f,1.f}) {
-        detail(at(.855f,side*.248f),roll(-side*.388f),new BoxShape(Vec3(.064f,.195f,.071f),.012f));
-        detail(at(.947f,side*.429f),tilt,new BoxShape(Vec3(.072f,.059f,.081f),.012f));
+        detail(at(.855f,side*.248f),roll(-side*.388f),new BoxShape(Vec3(.064f*scale,.195f,.071f),.012f));
+        detail(at(.947f,side*.429f),tilt,new BoxShape(Vec3(.072f*scale,.059f,.081f),.012f));
     }
-    detail(at(1.114f),roll(-JPH_PI/2),new CylinderShape(.226f,.068f,.012f));
-    detail(at(1.35f),roll(JPH_PI/4),new BoxShape(Vec3(.097f,.097f,.07f),.012f));
+    detail(at(1.114f),roll(-JPH_PI/2),new CylinderShape(.226f*scale,.068f,.012f));
+    detail(at(1.35f),roll(JPH_PI/4),new BoxShape(Vec3(.097f*scale,.097f,.07f),.012f));
     return compound(parts,"shard");
 }
 struct Contacts final: ContactListener {

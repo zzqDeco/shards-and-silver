@@ -163,10 +163,10 @@ fn marquetry(t: T, variant: usize) void {
     m.badge(t.move(0, 0.001, 0), variant, 0.097, if (variant == 0) 0x6b3925 else 0xa75931);
 }
 
-fn marks(t: T, variant: usize) void {
+fn marks(t: T, origin: T, variant: usize) void {
     // Faded ale rings, scratches and pools of old candle wax cluster at the rim.
-    for (r.maps[variant].mugs ++ [_]d.V{d.v(-3.87, 0, 2.71)}) |pos| {
-        const p = t.move(pos[0], 0.002, pos[2]);
+    for (r.maps[variant].mugs ++ [_]d.V{d.v(-4.84, 0, 3.39)}) |pos| {
+        const p = origin.move(pos[0], 0.002, pos[2]);
         d.arc(p, 0.383, 0.045, 24, 0x683326, .wood, 206, 7);
         d.arc(p.move(0.014, 0.001, 0.02), 0.34, 0.018, 24, 0x773923, .wood, 210, 4);
     }
@@ -183,7 +183,12 @@ fn marks(t: T, variant: usize) void {
     }
 }
 
-pub fn table(t: T, variant: usize, active: bool, arrival: f32, role: u8) void {
+pub fn table(origin: T, variant: usize, active: bool, arrival: f32, role: u8) void {
+    // Stretch the original joinery in plan only. Seats and cup rings stay
+    // in the same world frame as the actors and rigid bodies.
+    var t = origin;
+    t.x *= d.s(r.halfW / 5.7);
+    t.z *= d.s(r.halfL / 3.62);
     const planks = [2][7]u32{
         .{ 0x935031, 0x8f4a2b, 0x8a4728, 0x91522e, 0x995734, 0x874528, 0x924f2c },
         .{ 0x77342c, 0x7b3326, 0x7f3828, 0x7f3525, 0x8b3c2a, 0x793027, 0x86372a },
@@ -213,15 +218,15 @@ pub fn table(t: T, variant: usize, active: bool, arrival: f32, role: u8) void {
         }
     }
     marquetry(t, variant);
-    marks(t, variant);
+    marks(t, origin, variant);
     const age = if (active) arrival else 0;
     const north = if (role == 0) seatOffset(age) else 0;
-    chair(t.move(r.seats[0][0], 0, r.seats[0][2]).yaw(d.pi), 0);
-    chair(t.move(r.seats[1][0], 0, r.seats[1][2] - north), 1);
+    chair(origin.move(r.seats[0][0], 0, r.seats[0][2]).yaw(d.pi), 0);
+    chair(origin.move(r.seats[1][0], 0, r.seats[1][2] - north), 1);
     const sideAge = age - 1.35;
     // Park the west table's chair under the top to leave the aisle clear.
     // It first pulls out, then slides sideways while the knight turns.
     const x = if (variant == 0) seatOffset(sideAge) else -1.18 * (1 - d.ease(sideAge / 0.65));
     const z = if (variant == 1) slide(sideAge) else 0;
-    chair(t.move(r.seats[2][0] + x, 0, r.seats[2][2] + z).yaw(-d.pi / 2), 2);
+    chair(origin.move(r.seats[2][0] + x, 0, r.seats[2][2] + z).yaw(-d.pi / 2), 2);
 }

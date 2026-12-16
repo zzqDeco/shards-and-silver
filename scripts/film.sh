@@ -2,7 +2,7 @@
 # Frame-accurate Vulkan readback with the game's own 48 kHz audio mix.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-out=captures/v2
+out=captures/v3
 case "$*" in
   '') ;;
   --second) out+=/left ;;

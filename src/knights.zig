@@ -495,8 +495,9 @@ fn sleeve(base: T, shoulder: V, elbow: V, wrist: V) void {
     tube(upper.move(0, 0.477 * len, 0), 0.332, 0.226, 0.205, 10, linen, .cloth);
     const fore = link(base, wrist, elbow);
     const reach = length(elbow - wrist);
-    tube(fore, 0.151, 0.199, reach, 9, face, .flat);
-    cyl(fore.move(0, 0.423 * reach, 0), 0.211, 0.32, 9, 0xc8754a, .flat);
+    tube(fore, 0.164, 0.215, reach, 9, face, .flat);
+    // The rolled linen wraps over the elbow as it bends.
+    tube(fore.move(0, 0.5 * reach, 0), 0.268, 0.213, 0.224, 10, linen, .cloth);
     tube(fore.move(0, 0.322 * reach, 0), 0.232, 0.285, 0.29, 10, linen, .cloth);
     cyl(fore.move(0, 0.362 * reach, 0), 0.291, 0.078, 10, 0xc3966b, .cloth);
     cyl(fore.move(0, 0.151 * reach, 0), 0.249, 0.056, 10, 0xffdb9b, .cloth);
@@ -519,9 +520,9 @@ fn palmOpen(t: T, side: f32, curl: f32) void {
 pub fn keeper(base: T, time: f32, buy: f32) void {
     const reach = d.ease((buy - 0.95) / 0.3);
     const gather = d.ease((buy - 1.25) / 0.53);
-    const tuck = d.ease((buy - 1.78) / 0.19);
-    const pocket = d.ease((buy - 1.97) / 0.23) - d.ease((buy - 2.22) / 0.19);
+    const tuck = d.ease((buy - 1.78) / 0.42);
     const paid = d.ease((buy - 2.41) / 0.28);
+    const pocket = tuck - paid;
     const collect = reach - gather;
     const nod = @sin(d.pi * gather);
     const bounce = 0.025 * @sin(time * 2.184);
@@ -547,20 +548,24 @@ pub fn keeper(base: T, time: f32, buy: f32) void {
     const chin = torso.move(0, 1.86, 0.015).yaw(-0.116 + 0.06 * @sin(time * 1.19) + 0.216 * collect).pitch(0.048 + 0.198 * collect + 0.182 * nod);
     innkeeperFace(chin, time, 0.448 + 0.552 * paid);
 
-    // His left hand waves. The other palm encloses the coin before it descends.
-    const wave = @sin(4.45 * time) * 0.13 * (1 - 0.94 * reach) + 0.078 * paid;
+    // A second wave as the player picks up the tankard.
+    const wave = @sin(4.45 * time) * 0.13 * (1 - reach + paid);
     const salute = 1 - d.ease((buy - 0.21) / 0.482) + paid;
-    const wrist = v(-1.044 - 0.145 * salute + wave, 2.974 + 0.792 * salute, 0.794 - 0.188 * salute);
-    sleeve(base, v(-0.821, 3.062 + bounce, -0.172), v(-1.133, 2.801 + 0.20 * salute, 0.24), wrist);
+    const wrist = v(-1.044 - 0.145 * salute + wave, 2.99 + 0.776 * salute, 0.72 - 0.114 * salute);
+    sleeve(base, v(-0.821, 3.062 + bounce, -0.172), v(-1.133, 2.86 + 0.14 * salute, 0.18), wrist);
     palmOpen(base.move(wrist[0], wrist[1], wrist[2]).roll(2.75 + wave * 2.25).pitch(1.327 * salute), -1, 0.316 * (1 - salute));
-    const grip = v(0.2, 2.911, 1.368);
+
+    // Follow the coins back to the lip, then turn the wrist across the apron.
+    // Draw the elbow behind the cuff, leaving the fingers above the oak.
+    const grip = v(0.2, 2.945, 1.368);
     const idle = v(0.862, 2.934, 0.855);
     const take = d.mix(idle, grip, reach) + v(0, 0.173 * @sin(reach * d.pi), 0);
-    const sweep = d.mix(take, v(0.13, 2.96, 0.701), gather);
-    const stow = d.mix(sweep, v(1.03, 3.015, 0.16), tuck) - v(0, 0.57 * pocket, 0);
+    const sweep = d.mix(take, v(0.13, 3.022, 0.701), gather);
+    const stow = d.mix(sweep, v(0.58, 2.977, 0.692), tuck) + v(0, 0.104, 0.09) * s(@sin(d.pi * tuck));
     const hand = d.mix(stow, idle, paid);
-    sleeve(base, v(0.827, 3.063 + bounce, -0.155), v(1.104 - 0.398 * collect, 2.975 + 0.17 * collect - 0.13 * pocket, 0.367 + 0.516 * collect), hand);
-    palmOpen(base.move(hand[0], hand[1], hand[2]).yaw(-0.208).pitch(-0.243 * pocket), 1, 0.433 + 0.511 * gather);
+    const elbow = v(1.104 - 0.398 * collect, 3.035 + 0.11 * collect, 0.367 + 0.516 * collect - 0.132 * pocket);
+    sleeve(base, v(0.827, 3.063 + bounce, -0.155), elbow, hand);
+    palmOpen(base.move(hand[0], hand[1], hand[2]).yaw(-0.208 - 0.48 * pocket).pitch(-0.10 * pocket), 1, 0.433 + 0.511 * (gather - paid));
 }
 
 // Bar guests wear travelling clothes. The table silhouettes and heraldry stay unique.

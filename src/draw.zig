@@ -47,6 +47,8 @@ pub const Input = extern struct {
     turn: f32 = 0,
     lift: f32 = 0,
     tour: c_int = 0,
+    cancelHit: c_int = 0,
+    maxTravel2: f32 = 0,
 };
 pub const Hit = extern struct {
     x: f32 = 0,
@@ -193,9 +195,9 @@ pub fn cameraRoll(frame: *Frame, from: V, target: V, zoom: f32, time: f32, bar: 
         .eye = four(eye, time),
         .right = four(right, zoom),
         .up = four(up, shade),
-        .front = four(front, 26),
-        .key = four(mix(v(shift - 3.75, 3.3, 1.05), v(6.7, 3.1, 7.8), bar), 1.8),
-        .fill = four(mix(v(shift + 4.05, 2.85, -1.75), v(9.4, 1.9, 5), bar), 1.4),
+        .front = four(front, 36),
+        .key = four(mix(v(shift - 4.65, 3.3, 1.32), v(8.5, 3.1, 9.3), bar), 1.96),
+        .fill = four(mix(v(shift + 5.06, 2.85, -2.18), v(11.2, 1.9, 6.5), bar), 1.52),
     };
 }
 pub fn ray(p: Point) V {
