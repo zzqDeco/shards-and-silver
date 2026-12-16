@@ -36,6 +36,7 @@ pub fn main() void {
         for (name) |c| _ = printf("%c", @as(c_int, c - 32));
         _ = printf("=%d.;\n", @as(c_int, value));
     }
+    _ = printf("// limits.h\nconstexpr uint32_t maxVertices=%d;\n", @as(c_int, d.vertexLimit));
     _ = printf("// geometry.h\n");
     parts("cup", &shapes.cup);
     parts("shortRelic", &shapes.shortRelic);

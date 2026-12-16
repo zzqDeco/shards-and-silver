@@ -7,6 +7,7 @@ pub const zero: V = .{ 0, 0, 0 };
 pub const X: V = .{ 1, 0, 0 };
 pub const Y: V = .{ 0, 1, 0 };
 pub const Z: V = .{ 0, 0, 1 };
+pub const vertexLimit = 1200000;
 pub const Vertex = extern struct { p: [3]f32, n: [3]f32, rgba: u32, kind: f32 };
 pub const Camera = extern struct { eye: [4]f32, right: [4]f32, up: [4]f32, front: [4]f32, key: [4]f32, fill: [4]f32 };
 pub const Frame = extern struct {
@@ -17,6 +18,7 @@ pub const Frame = extern struct {
     quit: c_int,
     mouseLook: c_int = 0,
     walkTouch: c_int = 0,
+    failure: ?[*:0]const u8 = null,
 };
 pub const Input = extern struct {
     dt: f32,
@@ -239,7 +241,10 @@ pub fn packedColor(c: u32, alpha: u32) u32 {
 }
 pub const Mat = enum(u8) { flat, wood, metal, lit, ink, beam, stone, leather, cloth, wax, silver, ember, oak, brass, foam, plaster, inlay, pane };
 fn put(p: V, n: V, c: u32, k: f32) void {
-    if (scene.out.count >= 1200000) @panic("geometry capacity");
+    if (scene.out.count == vertexLimit) {
+        scene.out.failure = "Scene exceeds the vertex buffer";
+        return;
+    }
     scene.out.vertices[scene.out.count] = .{ .p = p, .n = n, .rgba = c, .kind = k };
     scene.out.count += 1;
 }
@@ -356,4 +361,22 @@ pub fn line(x: f32, y: f32, x2: f32, y2: f32, width: f32, c: u32, alpha: u32) vo
     const b = v(x2, y2, 0);
     const d = norm(v(y - y2, x2 - x, 0)) * s(width * 0.5);
     quadN(a - d, b - d, b + d, a + d, zero, c, .flat, alpha);
+}
+
+test "boxes behind eye still supply light-facing geometry and overflow stops writes" {
+    const std = @import("std");
+    var vertices: [36]Vertex = undefined;
+    var frame: Frame = .{ .vertices = &vertices, .count = 0, .split = 0, .camera = undefined, .quit = 0 };
+    cameraRoll(&frame, zero, Z, 1, 0, 0, 0, zero, X);
+    box(tr(0, 0, -8), 1, 1, 1, 0xffffff, .wood);
+    try std.testing.expect(frame.count >= 18);
+    var lightFaces: usize = 0;
+    for (vertices[0..frame.count]) |vert| if (dot(vert.n, sun) > 0) {
+        lightFaces += 1;
+    };
+    try std.testing.expectEqual(@as(usize, 18), lightFaces);
+    frame.count = vertexLimit;
+    put(zero, zero, 0, 0);
+    try std.testing.expect(frame.failure != null and frame.count == vertexLimit);
+    scene = .{};
 }

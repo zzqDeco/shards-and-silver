@@ -14,16 +14,15 @@
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 #include <algorithm>
 #include <cstdio>
-#include <cstdlib>
+#include <stdexcept>
+#include <string>
 #include <memory>
 using namespace JPH;
 namespace {
 RefConst<Shape> compound(const StaticCompoundShapeSettings &parts,const char *name) {
     const auto result=parts.Create();
-    if(result.HasError()) {
-        fprintf(stderr,"Jolt %s shape: %s\n",name,result.GetError().c_str());
-        std::abort();
-    }
+    if(result.HasError())
+        throw std::runtime_error(std::string("Jolt ")+name+" shape: "+result.GetError().c_str());
     return result.Get();
 }
 struct Solid {
@@ -80,6 +79,11 @@ struct Contacts final: ContactListener {
     }
 };
 struct World {
+    // Validate shared geometry during C++ startup. No exceptions cross
+    // into the Zig gameplay calls that instantiate the bodies.
+    RefConst<Shape> mug=compound(cup,false);
+    RefConst<Shape> small=compound(shortRelic,true);
+    RefConst<Shape> large=compound(longRelic,true);
     TempAllocatorImpl tmp{8u<<20};
     JobSystemSingleThreaded jobs{1024};
     BroadPhaseLayerInterfaceTable broad{2,2};
@@ -141,8 +145,8 @@ void physics_close() {
 }
 int body_add(int type,float x,float y,float z,float sx,float sy,float sz,float yaw,float mass,float friction,float bounce) {
     RefConst<Shape> shape;
-    if(type==3) shape=sx==shortRelic[0].half[0]*2 ? compound(shortRelic,true) : compound(longRelic,true);
-    else if(type==2) shape=compound(cup,false);
+    if(type==3) shape=sx==shortRelic[0].half[0]*2 ? world->small : world->large;
+    else if(type==2) shape=world->mug;
     else if(type==1) shape=new CylinderShape(sy/2,sx,0.015f);
     else shape=new BoxShape(Vec3(sx/2,sy/2,sz/2),0.012f);
     bool dynamic=mass>0;
@@ -156,19 +160,14 @@ int body_add(int type,float x,float y,float z,float sx,float sy,float sz,float y
         settings.mLinearDamping=0.31f;
         settings.mAngularDamping=0.92f;
     }
-    int i=world->count++;
-    if(i>=64) {
-        fputs("Jolt table exceeds 64 body slots\n",stderr);
-        std::abort();
-    }
+    const int i=world->count;
+    if(i==64)return -1;
     world->masses[i]=mass;
     settings.mUserData=uint64_t(i);
     auto &bi=world->sys.GetBodyInterface();
     const auto *body=bi.CreateBody(settings);
-    if(!body) {
-        fprintf(stderr,"Jolt failed to create body %d\n",i);
-        std::abort();
-    }
+    if(!body)return -1;
+    world->count++;
     world->ids[i]=body->GetID();
     // Held tankards only join the simulation when put down.
     if(type!=2) bi.AddBody(body->GetID(),EActivation::DontActivate);
@@ -205,7 +204,7 @@ int physics_step() {
     const auto error=world->sys.Update(1.f/120,1,&world->tmp,&world->jobs);
     if(error!=EPhysicsUpdateError::None) {
         fprintf(stderr,"Jolt update failed with flags %#x\n",unsigned(error));
-        std::abort();
+        return -1;
     }
     return int(world->sys.GetNumActiveBodies(EBodyType::RigidBody));
 }

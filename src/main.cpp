@@ -131,7 +131,7 @@ int main(int argc,char **argv) try {
 #ifdef SHARDS_TEST
     session.start();
     input.touch=session.touch;
-    if(session.replay)enable_replay();
+    if(session.replay){vk_test_recovery();enable_replay();}
     const bool offline=session.film;
     silent=true;
 #else
@@ -247,9 +247,15 @@ int main(int argc,char **argv) try {
         }
 #endif
         frame.vertices=vk_begin();
+        if(!frame.vertices){
+            releaseInput();
+            SDL_Delay(16);
+            continue;
+        }
         input.samples=samples.data();
         input.sampleCount=samples.size();
         game_update(&input,&frame);
+        if(frame.failure)throw std::runtime_error(frame.failure);
         if(!frame.walkTouch)fingers.releaseStick(input);
         const bool showMenu=look.active && !frame.mouseLook && focused && !frame.quit;
         look.set(!background && focused && frame.mouseLook);

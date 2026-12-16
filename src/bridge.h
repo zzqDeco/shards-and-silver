@@ -8,6 +8,7 @@ struct Frame {
     uint32_t count, split;
     Camera camera;
     int quit,mouseLook,walkTouch;
+    const char *failure;
 };
 struct PointerSample { float x,y; };
 struct Input {

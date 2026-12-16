@@ -1,4 +1,5 @@
-const format = @import("std").fmt.bufPrint;
+const std = @import("std");
+const format = std.fmt.bufPrint;
 const ui = @import("ui.zig");
 const d = @import("draw.zig");
 const r = @import("rules.zig");
@@ -17,15 +18,33 @@ const faded: u32 = 0xd0aa83;
 extern fn account_signed_in() c_int;
 extern fn glyph(u32) c_int;
 fn next(str: []const u8, i: *usize) u32 {
-    const first: u32 = str[i.*];
+    const start = i.*;
     i.* += 1;
-    if (first < 128) return first;
-    if (first < 224) {
-        i.* += 1;
-        return ((first & 31) << 6) | (str[i.* - 1] & 63);
+    const len = std.unicode.utf8ByteSequenceLength(str[start]) catch return 0xfffd;
+    if (len > str.len - start) return 0xfffd;
+    const code = std.unicode.utf8Decode(str[start..][0..len]) catch return 0xfffd;
+    i.* = start + len;
+    return code;
+}
+fn decimal(n: usize, buffer: *[20]u8) []const u8 {
+    var value = n;
+    var from = buffer.len;
+    while (true) {
+        from -= 1;
+        buffer[from] = @intCast(value % 10);
+        value /= 10;
+        if (value == 0) return buffer[from..];
     }
-    i.* += 2;
-    return ((first & 15) << 12) | (@as(u32, str[i.* - 2] & 63) << 6) | (str[i.* - 1] & 63);
+}
+test "HUD scalar boundaries and score width" {
+    var pos: usize = 0;
+    const sample = "酒🍺A\xf0\x9f";
+    for ([_]u32{ 0x9152, 0x1f37a, 'A', 0xfffd, 0xfffd }) |c| try std.testing.expectEqual(c, next(sample, &pos));
+    try std.testing.expectEqual(sample.len, pos);
+    var buffer: [20]u8 = undefined;
+    try std.testing.expectEqualSlices(u8, &.{0}, decimal(0, &buffer));
+    try std.testing.expectEqualSlices(u8, &.{ 1, 0, 0, 0 }, decimal(1000, &buffer));
+    try std.testing.expectEqualSlices(u8, &.{ 1, 8, 4, 4, 6, 7, 4, 4, 0, 7, 3, 7, 0, 9, 5, 5, 1, 6, 1, 5 }, decimal(std.math.maxInt(usize), &buffer));
 }
 fn adv(code: u32) f32 {
     return if (code == 32) 0.41 else if (code < 128) 0.695 else 1.073;
@@ -68,11 +87,11 @@ const digits = [10][7]u8{
 };
 pub fn num(x: f32, y: f32, size: f32, c: u32, n: usize) void {
     const unit = @round(size / 8);
-    const places = [_]usize{ n / 100, n / 10 % 10, n % 10 };
-    const first: usize = if (n >= 100) 0 else if (n >= 10) 1 else 2;
-    const start = @round(x - (fl(places.len - first) * 6 - 1) * unit * 0.5);
+    var buffer: [20]u8 = undefined;
+    const places = decimal(n, &buffer);
+    const start = @round(x - (fl(places.len) * 6 - 1) * unit * 0.5);
     const top = @round(y - 3.5 * unit);
-    for (places[first..], 0..) |digit, i| {
+    for (places, 0..) |digit, i| {
         const left = start + fl(i) * 6 * unit;
         for (digits[digit], 0..) |bits, row| for (0..5) |col| {
             if (bits & (@as(u8, 1) << @intCast(4 - col)) != 0) fill(left + fl(col) * unit, top + fl(row) * unit, unit, unit, c, 255);

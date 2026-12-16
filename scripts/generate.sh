@@ -8,9 +8,10 @@ python3 - "$d" <<'PY'
 from pathlib import Path
 import sys
 root=Path(sys.argv[1])
-glsl,geometry=(root/'generated.txt').read_text().split('// geometry.h\n')
+glsl,limits=(root/'generated.txt').read_text().split('// limits.h\n')
+limits,geometry=limits.split('// geometry.h\n')
 geometry,abi=geometry.split('// abi.h\n')
-for name,code in [('layout.glsl',glsl),('abi.h',abi),('geometry.h',geometry)]:
+for name,code in [('layout.glsl',glsl),('scene_limits.h',limits),('abi.h',abi),('geometry.h',geometry)]:
     path=root/name
     if not path.exists() or path.read_text()!=code:
         path.write_text(code)
