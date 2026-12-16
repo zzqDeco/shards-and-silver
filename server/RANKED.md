@@ -11,9 +11,20 @@ Sign in, register or recover an account at the tavern door. Sign out from the pa
 | New benefit day | 04:00 UTC+8 | `-reset-hour` |
 | Ranked entry | 5 per seat | `-ranked-cost` |
 
-These integers are game balances. There is no cash value, blockchain, shop, transfer or payout. The server owns the clock and admission price. A changed quote requires confirmation again. Waiting, local practice, casual matches and LAN matches are free.
+These integers are game balances. There is no cash value, blockchain, shop, transfer or cash payout. The server owns the clock and admission price. A changed quote requires confirmation again. Waiting, local practice, casual matches and LAN matches are free.
 
-All four holds commit together after matchmaking. A failed admission leaves every balance untouched. After disconnection the hold remains until the player returns or the table times out. A cancellation, failed game, expired table or four-way tie returns each original hold once. A valid result consumes the holds in the same commit as all four updated ratings and match receipt. Partial ties count. At startup any remaining incomplete tables are refunded at the original prices.
+Admission deducts all four entries together. A failed admission leaves balances untouched. At the default price the full pool is 20 tokens. The server divides it among connected players by total silver from completed rounds.
+
+| Eligible at settlement | First | Second | Third | Fourth |
+| --- | ---: | ---: | ---: | ---: |
+| 4 | 10 | 6 | 4 | 0 |
+| 3 | 10 | 6 | 4 | |
+| 2 | 12 | 8 | | |
+| 1 | 20 | | | |
+
+Tied players share the sum of their places. The match number rotates the extra whole tokens within the tied group. With four tied players each wins 5, and ratings and placement progress stay unchanged. A different admission price scales the shares to the actual pool. Prize postings, standings and the receipt commit together once.
+
+If nobody is connected at expiry, or an interrupted service cannot complete settlement, each original entry is refunded once. These cancellations have no ratings or placement result. Startup recovers unclosed entries at their original prices.
 
 ## Account and recovery
 
@@ -31,11 +42,12 @@ Four-seat rating parameters are provisional for local play. The design draws on 
 * Match the oldest compatible group of four on one layout, preferring the narrowest spread around the oldest eligible player. Each player's allowable gap starts at 100 MMR, widens by 50 every 15 seconds and stops at 350. Both players in every pair must accept the gap.
 * First five valid games update MMR immediately. Game five assigns cumulative LP equal to rounded 1.5 × (MMR − RD/2 − 1100), floored at zero. Each 100 LP advances one division. Bronze, Silver, Gold, Platinum and Diamond each run III, II, I. Crown begins at 1500. Crossing down uses the same thresholds, retaining any remainder.
 * Afterwards the change is 48 × (actual − expected) plus a catch-up term, rounded once at the end. The term is (target − LP) / 25 capped at ±10. Target is 1.5 × (pre-game MMR − 1100), floored at zero. A solo first gains 6–40, second and third move within ±12, last loses 6–40. Tied first gains 0–24, tied last loses 0–24. LP never goes negative. A four-way tie is recorded with no rating or placement change.
-* A disconnect pauses play for up to 60 seconds from the first missing seat. Only the original verified account can reclaim its missing seat in that match and layout. Expired or interrupted games award nothing. The last result can be retrieved while the table is retained. Repeating a match ID with the same result returns the original receipt. Conflicting results fail. A service restart preserves settled standings and receipts. It ends live matches.
+* After seating, Ranked has no leave action until results. The first missing seat pauses play and starts a shared 120-second window. The client automatically retries the original match, map and seat. After a cold start, sign in again with the same account to resume. When all seats return the game continues. At expiry all missing seats tie for last, lose to every connected seat and receive zero tokens. Connected players keep their relative order from completed rounds. An unfinished round adds nothing.
+* Replaying an identical result returns its receipt. Conflicting scores or forfeits are rejected. Settled receipts survive a service restart. Clients requesting `X-Shards-Results: 2` receive the forfeiting seats and their own award. Older clients can read ordinary finishes but cannot show timeout results.
 
 ### Slow connections
 
-Each ranked seat has a 32-packet queue. The referee skips ordinary snapshots for that seat when four slots remain, leaving room for pause, resume, the receipt and the final board. Each snapshot contains the full board. Other seats continue receiving updates. If a write times out or control packets cannot fit, the affected connection closes and the usual 60-second reconnection window applies to the unfinished game. Rejoining uses the original entry hold. Queue pressure alone never cancels a match.
+Each ranked seat has a 32-packet queue. The referee skips ordinary snapshots for that seat when four slots remain, leaving room for pause, resume, the receipt and the final board. Each snapshot contains the full board. Other seats continue receiving updates. If a write times out or control packets cannot fit, the affected connection closes and the usual 120-second reconnection window applies to the unfinished game. Rejoining uses the original entry hold. Queue pressure alone never cancels a match.
 
 ## Reproduce in isolation
 
@@ -57,7 +69,7 @@ The separate four-window replay uses synthetic identities and a temporary accoun
 
 ## Private storage and backups
 
-The four-seat service reads old three-seat snapshots and writes version 2. Historical results and refunds apply only to the three original players. Older binaries cannot read version 2. Keep the corresponding original snapshot separately when testing an upgrade.
+The service writes snapshot version 3 with prize journals. It also reads historical ratings and version 1 and 2 snapshots without redistributing old results. Historical three-seat receipts and refunds apply only to their original players. Retain a separate pre-upgrade backup. Earlier services cannot read version 3. After new activity, preserve the current ledger and use a compatible reader to avoid losing subsequent results.
 
 One process holds an exclusive directory lock. A snapshot contains player password verifiers, recovery code hashes, balances, a journal, seat charges, placement progress, MMR and results. The service writes a private file, syncs it, atomically publishes it and syncs the parent directory before acknowledging. A storage failure closes admissions and changes the health check to 503. A missing or damaged player file blocks startup. The checksum detects accidental corruption and does not encrypt data. Use private storage and protect every backup like the live database.
 
