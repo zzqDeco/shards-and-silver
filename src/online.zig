@@ -370,7 +370,7 @@ fn localInput(g: *r.Game, in: d.Input) void {
         g.net.pending = .capture(g, true);
     }
 }
-// A cold start waits for normal sign-in. Only the authenticated response
+// A cold start waits for restored or manual sign-in. Only the authenticated response
 // can supply an active seat. Never re-queue, replay a gesture or spend twice.
 pub fn resumeSignedIn(g: *r.Game) void {
     var table: u32 = 0;

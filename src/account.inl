@@ -1,4 +1,4 @@
-// Included by relay.mm. The session lives only in memory. Use native secure
+// Included by relay.mm. The play session stays in memory. Use native secure
 // text fields so the game never receives passwords through its input stream.
 #import <TargetConditionals.h>
 #if TARGET_OS_IPHONE
@@ -7,9 +7,14 @@
 #import <AppKit/AppKit.h>
 #endif
 
+#include "device_login.inl"
+
+static NSString *deviceToken;
+static bool renewing;
+
 // All account requests share the game endpoint's origin and rejection of
 // redirects. Never store credentials in defaults, cookies or URL parameters.
-static void accountPost(NSString *op, NSDictionary *body,
+static void accountPost(NSString *op, NSDictionary *body, NSString *bearer,
                         void (^finish)(NSInteger,NSDictionary *)) {
     NSURLComponents *parts=[NSURLComponents componentsWithURL:endpoint() resolvingAgainstBaseURL:NO];
     parts.scheme=[parts.scheme isEqual:@"wss"] ? @"https" : @"http";
@@ -17,8 +22,10 @@ static void accountPost(NSString *op, NSDictionary *body,
     NSMutableURLRequest *req=[NSMutableURLRequest requestWithURL:parts.URL];
     req.HTTPMethod=@"POST";
     [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
-    if ([op isEqual:@"logout"] && playerSession)
-        [req setValue:[@"Bearer " stringByAppendingString:playerSession] forHTTPHeaderField:@"Authorization"];
+    if(bearer)
+        [req setValue:[@"Bearer " stringByAppendingString:bearer] forHTTPHeaderField:@"Authorization"];
+    else
+        [req setValue:@"1" forHTTPHeaderField:@"X-Shards-Remember"];
     req.HTTPBody=[NSJSONSerialization dataWithJSONObject:body options:0 error:nullptr];
     NSURLSessionConfiguration *cfg=NSURLSessionConfiguration.ephemeralSessionConfiguration;
     cfg.URLCredentialStorage=nil;
@@ -48,7 +55,7 @@ using Surface = NSView;
 
 // Keep in sync with the two enums in login.zig.
 enum Page { Login, Register, Recover };
-enum Status { Ready, Sending, InvalidName, InvalidPassword, InvalidCode, Denied, SlowDown, Offline, SaveCode, LogoutUnconfirmed };
+enum Status { Ready, Sending, InvalidName, InvalidPassword, InvalidCode, Denied, SlowDown, Offline, SaveCode, LogoutUnconfirmed, Restoring, RetryRestore, SessionOnly, ClearFailed };
 
 static __weak Surface *surface;
 static Editor *editors[3];
@@ -57,8 +64,55 @@ static Status status;
 static NSString *issuedCode;
 static CGFloat left,top,scaleX,scaleY;
 
-extern "C" int account_signed_in() { return playerSession!=nil && !issuedCode; }
+extern "C" int account_signed_in() { return playerSession!=nil && !issuedCode && status!=SessionOnly; }
 extern "C" int account_status() { return status; }
+
+static void acceptSeat(NSDictionary *result) {
+    resumeMatch=0;
+    NSDictionary *active=result[@"active"];
+    if ([active isKindOfClass:NSDictionary.class] &&
+        [active[@"match"] isKindOfClass:NSNumber.class] &&
+        [active[@"layout"] isKindOfClass:NSNumber.class] &&
+        [active[@"role"] isKindOfClass:NSNumber.class]) {
+        resumeLayout=[active[@"layout"] unsignedIntValue];
+        resumeRole=[active[@"role"] unsignedIntValue];
+        resumeMatch=[active[@"match"] unsignedLongLongValue];
+    }
+}
+
+static void clearLogin() {
+    resumeMatch=0;
+    playerSession=nil;
+    deviceToken=nil;
+    renewing=false;
+    page=Login;
+}
+
+extern "C" void account_restore() {
+    if(status==Restoring || playerSession)return;
+    NSURL *file=loginFile();
+    bool unavailable;
+    deviceToken=loadDevice(file,unavailable);
+    if(!deviceToken) {
+        status=(unavailable || (!file && endpoint())) ? RetryRestore : Ready;
+        return;
+    }
+    status=Restoring;
+    accountPost(@"login",@{},deviceToken,^(NSInteger http,NSDictionary *result){
+        if(http==200 && validToken(result[@"session"])) {
+            playerSession=result[@"session"];
+            acceptSeat(result);
+            status=Ready;
+        } else if(http==401) {
+            forgetDevice(deviceToken);
+            clearLogin();
+            status=Ready;
+        } else {
+            // Service updates and temporary radio loss must not erase a login.
+            status=RetryRestore;
+        }
+    });
+}
 
 extern "C" void account_window(void *window) {
 #if TARGET_OS_IPHONE
@@ -66,6 +120,12 @@ extern "C" void account_window(void *window) {
 #else
     surface=[(__bridge NSWindow *)window contentView];
 #endif
+#ifdef SHARDS_TEST
+    NSString *folder=NSProcessInfo.processInfo.environment[@"SHARDS_TEST_LOGIN_PATH"];
+    if(!folder.isAbsolutePath || ![endpoint().host isEqual:@"127.0.0.1"])return;
+    testLoginRoot=[NSURL fileURLWithPath:folder isDirectory:YES];
+#endif
+    account_restore();
 }
 
 // Invert the very same viewport used for clicks, including letterboxing,
@@ -129,7 +189,7 @@ static void removeEditors() {
     }
 }
 extern "C" void account_page(int mode) {
-    if(status==Sending || issuedCode)return;
+    if(status==Sending || status==Restoring || issuedCode)return;
     account_select(-1);
     setValue(editors[1],@"");
     setValue(editors[2],@"");
@@ -137,7 +197,7 @@ extern "C" void account_page(int mode) {
     status=Ready;
 }
 static void submitCredentials(NSString *name,NSString *password,NSString *code) {
-    if(status==Sending || playerSession)return;
+    if(status==Sending || status==Restoring || playerSession)return;
     if(!endpoint()){status=Offline;return;}
     name=[name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     NSCharacterSet *allowed=[NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"];
@@ -157,27 +217,19 @@ static void submitCredentials(NSString *name,NSString *password,NSString *code) 
     }
     status=Sending;
     NSString *op=@[@"login",@"register",@"recover"][page];
-    accountPost(op,body,^(NSInteger http,NSDictionary *result) {
+    accountPost(op,body,nil,^(NSInteger http,NSDictionary *result) {
         NSString *token=result[@"session"], *code=result[@"recovery"];
-        if(http!=200 || ![token isKindOfClass:NSString.class] || token.length!=43 ||
+        if(http!=200 || !validToken(token) ||
            (page!=Login && (![code isKindOfClass:NSString.class] || code.length!=32))){
             status=http==429 ? SlowDown : (http==400 || http==401 ? Denied : Offline);
             return;
         }
         removeEditors();
         playerSession=token;
-        resumeMatch=0;
-        NSDictionary *active=result[@"active"];
-        if ([active isKindOfClass:NSDictionary.class] &&
-            [active[@"match"] isKindOfClass:NSNumber.class] &&
-            [active[@"layout"] isKindOfClass:NSNumber.class] &&
-            [active[@"role"] isKindOfClass:NSNumber.class]) {
-            resumeLayout=[active[@"layout"] unsignedIntValue];
-            resumeRole=[active[@"role"] unsignedIntValue];
-            resumeMatch=[active[@"match"] unsignedLongLongValue];
-        }
+        acceptSeat(result);
         if(page!=Login)issuedCode=code;
-        status=issuedCode ? SaveCode : Ready;
+        deviceToken=validToken(result[@"device"]) ? result[@"device"] : nil;
+        status=issuedCode ? SaveCode : (saveDevice(deviceToken) ? Ready : SessionOnly);
         page=Login;
     });
 }
@@ -187,17 +239,19 @@ extern "C" void account_submit() {
 }
 extern "C" void account_acknowledge() {
     removeEditors();
+    status=(issuedCode && !saveDevice(deviceToken)) ? SessionOnly : Ready;
     issuedCode=nil;
-    status=Ready;
 }
 extern "C" void account_logout() {
-    resumeMatch=0;
-    if(!playerSession || status==Sending)return;
+    if(status==Sending || status==Restoring)return;
+    NSString *bearer=deviceToken ?: playerSession;
+    bool removed=!deviceToken || forgetDevice(deviceToken);
+    clearLogin();
+    if(!bearer){status=Ready;return;}
     status=Sending;
-    accountPost(@"logout",@{},^(NSInteger http,NSDictionary *) {
-        status=http==204 ? Ready : LogoutUnconfirmed;
+    accountPost(@"logout",@{},bearer,^(NSInteger http,NSDictionary *) {
+        status=http==204 ? Ready : (removed ? LogoutUnconfirmed : ClearFailed);
     });
-    playerSession=nil;
 }
 
 @interface SSFieldActions : NSObject
