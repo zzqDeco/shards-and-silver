@@ -44,8 +44,8 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         INFOPLIST_FILE: ios/Info.plist
         GENERATE_INFOPLIST_FILE: NO
-        MARKETING_VERSION: 0.2.3
-        CURRENT_PROJECT_VERSION: 10
+        MARKETING_VERSION: 0.2.4
+        CURRENT_PROJECT_VERSION: 11
         HEADER_SEARCH_PATHS:
           - $(SRCROOT)/.deps
           - $(SRCROOT)/.deps/MoltenVK/MoltenVK/include
