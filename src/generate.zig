@@ -40,8 +40,7 @@ pub fn main() void {
     _ = printf("// limits.h\nconstexpr uint32_t maxVertices=%d;\n", @as(c_int, d.vertexLimit));
     _ = printf("// geometry.h\n");
     parts("cup", &shapes.cup);
-    parts("shortRelic", &shapes.shortRelic);
-    parts("longRelic", &shapes.longRelic);
+    parts("relic", &shapes.relic);
     _ = printf("// abi.h\n");
     inline for (.{ "Vertex", "Camera", "Frame", "PointerSample", "Input", "Pose", "Hit" }) |name| verify(@field(d, name), name);
     _ = printf("#ifdef SHARDS_TEST\n");

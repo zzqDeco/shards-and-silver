@@ -29,8 +29,8 @@ fn atRest(table: usize, players: usize) !void {
             }
         }
         // Every bumper stays on the board even with only two players.
-        for (g.props(), map.shards, r.shardWidths) |b, p, width| {
-            if (b.kind != .shard or b.dim[0] != width or body_added(b.id) == 0) return error.MissingBumper;
+        for (g.props(), map.shards) |b, p| {
+            if (b.kind != .shard or b.dim[0] != @import("shapes.zig").width or body_added(b.id) == 0) return error.MissingBumper;
             if (distance(b.pos(), d.v(p[0], 0.095, p[2])) > 0.001) return error.MisplacedBumper;
         }
         // The host starts at the authored pose, with no warm-up simulation.

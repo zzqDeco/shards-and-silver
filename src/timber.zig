@@ -17,7 +17,6 @@ const brass = 0xc28a45;
 const gold = 0xf2c16d;
 const iron = 0x364051;
 const blue = 0x127577;
-const red = 0xa22c2b;
 
 // All reliefs face local +Z. A single quad suffices for an inlay.
 fn inlay(t: T, w: f32, h: f32, c: u32, mat: d.Mat) void {
@@ -183,54 +182,21 @@ fn straps(t: T, h: V, offset: f32, width: f32) void {
     }
 }
 
-fn beam(t: T, h: V, id: usize, bridge: bool, style: @import("rules.zig").Joinery) void {
-    const archway = style == .arch;
-    const crown = style == .crown;
-    const color: u32 = if (bridge) pine else if (id % 2 == 0) oak else 0x965028;
-    if (archway) {
-        arch(t, h);
-    } else {
-        bevel(t.move(0, -0.004, 0), 2 * h[0] - 0.006, 2 * h[1] - 0.008, 2 * h[2] - 0.018, 0.024, color, .wood);
-    }
+fn archway(t: T, h: V, id: usize) void {
+    arch(t, h);
     for (sides) |s| {
         const end = t.move(s * (h[0] - 0.002), 0, 0).yaw(s * d.pi / 2);
         endGrain(end, h[2] - 0.044, h[1] - 0.037);
-        if (!archway) {
-            const face = t.move(0, 0, s * (h[2] - 0.008)).yaw(if (s > 0) 0 else d.pi);
-            grain(face, h[0] - 0.026, h[1] - 0.031, id);
-            if (crown or bridge) {
-                const flag = face.move(0, 0, 0.002);
-                inlay(flag, 1.32 * h[0], 1.02 * h[1], shadow, .flat);
-                inlay(flag.move(0, 0, 0.001), 1.28 * h[0], 0.81 * h[1], if (bridge) red else blue, .cloth);
-                for ([_]f32{ -0.41, 0, 0.41 }) |u| diamond(flag.move(h[0] * u, 0, 0.002), 0.312 * h[1], gold, .brass);
-            }
-        }
     }
     const top = t.move(0, h[1] - 0.006, 0).pitch(-d.pi / 2);
     grain(top, h[0] - 0.05, h[2] - 0.043, id + 17);
-    if (archway or crown) {
-        const seal = top.move(0, 0, 0.002);
-        inlay(seal, h[0] * 1.10, 0.06, heart, .wood);
-        inlay(seal.move(0, 0, 0.001), h[0] * 0.994, 0.022, brass, .inlay);
-        diamond(seal.move(0, 0, 0.002), h[2] * 0.71, brass, .inlay);
-        diamond(seal.move(0, 0, 0.003), h[2] * 0.587, blue, .flat);
-        diamond(seal.move(0, 0, 0.004), h[2] * 0.282, gold, .inlay);
-    }
-    const offset = if (archway) h[0] * 0.676 else h[0] - 0.127;
-    straps(t, h, offset, if (archway) 0.137 else 0.089);
-}
-
-// Notches along the parapet split the two watchtower caps into merlons.
-fn parapet(t: T, h: V, id: usize) void {
-    bevel(t.move(0, -0.029, 0), h[0] * 2, h[1] * 2 - 0.058, h[2] * 2 - 0.012, 0.025, oak, .wood);
-    for (sides) |s| {
-        const p = t.move(s * h[0] * 0.625, h[1] - 0.029, 0);
-        d.box(p, h[0] * 0.596, 0.058, 2 * h[2] - 0.024, cut, .wood);
-        const face = t.move(0, -0.023, s * (h[2] - 0.005)).yaw(if (s > 0) 0 else d.pi);
-        grain(face, h[0] * 0.85, h[1] * 0.51, id);
-        inlay(face.move(0, 0, 0.002), 0.084, 0.133, heart, .flat);
-        inlay(face.move(0, 0, 0.004), 0.053, 0.109, blue, .flat);
-    }
+    const seal = top.move(0, 0, 0.002);
+    inlay(seal, h[0] * 1.10, 0.06, heart, .wood);
+    inlay(seal.move(0, 0, 0.001), h[0] * 0.994, 0.022, brass, .inlay);
+    diamond(seal.move(0, 0, 0.002), h[2] * 0.71, brass, .inlay);
+    diamond(seal.move(0, 0, 0.003), h[2] * 0.587, blue, .flat);
+    diamond(seal.move(0, 0, 0.004), h[2] * 0.282, gold, .inlay);
+    straps(t, h, h[0] * 0.676, 0.137);
 }
 
 // Separate fitted crossboards and a pegged triangular truss read as a
@@ -276,8 +242,7 @@ pub fn draw(t: T, wood: @import("rules.zig").Timber, bridge: bool) void {
     const grainSeed: usize = @intFromFloat(@abs(wood.p[0] * 21 + wood.p[2] * 13));
     switch (wood.style) {
         .pier => pier(t, half, grainSeed, bridge),
-        .parapet => parapet(t, half, grainSeed),
         .span => span(t, half, grainSeed),
-        .beam, .arch, .crown => beam(t, half, grainSeed, bridge, wood.style),
+        .arch => archway(t, half, grainSeed),
     }
 }

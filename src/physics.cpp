@@ -82,8 +82,7 @@ struct World {
     // Validate shared geometry during C++ startup. No exceptions cross
     // into the Zig gameplay calls that instantiate the bodies.
     RefConst<Shape> mug=compound(cup,false);
-    RefConst<Shape> small=compound(shortRelic,true);
-    RefConst<Shape> large=compound(longRelic,true);
+    RefConst<Shape> shard=compound(relic,true);
     TempAllocatorImpl tmp{8u<<20};
     JobSystemSingleThreaded jobs{1024};
     BroadPhaseLayerInterfaceTable broad{2,2};
@@ -111,6 +110,9 @@ struct World {
     }
 };
 World *world;
+#ifdef SHARDS_PROBES
+int failOnceAt=-1;
+#endif
 }
 void physics_init() {
     RegisterDefaultAllocator();
@@ -138,14 +140,16 @@ void physics_clear() {
 #endif
 }
 void physics_close() {
+    if(!world) return;
     physics_clear();
     delete world;
+    world=nullptr;
     UnregisterTypes();
     delete Factory::sInstance; Factory::sInstance=nullptr;
 }
 int body_add(int type,float x,float y,float z,float sx,float sy,float sz,float yaw,float mass,float friction,float bounce) {
     RefConst<Shape> shape;
-    if(type==3) shape=sx==shortRelic[0].half[0]*2 ? world->small : world->large;
+    if(type==3) shape=world->shard;
     else if(type==2) shape=world->mug;
     else if(type==1) shape=new CylinderShape(sy/2,sx,0.015f);
     else shape=new BoxShape(Vec3(sx/2,sy/2,sz/2),0.012f);
@@ -161,6 +165,9 @@ int body_add(int type,float x,float y,float z,float sx,float sy,float sz,float y
         settings.mAngularDamping=0.92f;
     }
     const int i=world->count;
+#ifdef SHARDS_PROBES
+    if(i==failOnceAt) {failOnceAt=-1;return -1;}
+#endif
     if(i==64)return -1;
     world->masses[i]=mass;
     settings.mUserData=uint64_t(i);
@@ -186,7 +193,7 @@ void body_place(int id,float x,float y,float z,float yaw) {
     const auto key=world->ids[id];
     bi.SetPositionRotationAndVelocity(key,RVec3(x,y,z),Quat::sRotation(Vec3::sAxisY(),yaw),
                                       Vec3::sZero(),Vec3::sZero());
-    bi.AddBody(key,EActivation::DontActivate);
+    if(!bi.IsAdded(key)) bi.AddBody(key,EActivation::DontActivate);
 }
 void body_launch(int id,float x,float z,float ox,float oz) {
     auto &bi=world->sys.GetBodyInterface();
@@ -215,6 +222,7 @@ int body_hits(Hit *out) {
 }
 
 #ifdef SHARDS_PROBES
+extern "C" void body_fail_once(int id){failOnceAt=id;}
 extern "C" uint64_t body_contacts(int id){return world->contacts.contacts[id];}
 extern "C" void body_wake(int id){world->sys.GetBodyInterface().ActivateBody(world->ids[id]);}
 extern "C" int body_added(int id){return world->sys.GetBodyInterface().IsAdded(world->ids[id]);}
