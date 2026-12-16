@@ -1,0 +1,415 @@
+// Drive the production client state machine with a deterministic transport.
+// These tests neither open a socket nor touch the native credential store.
+const std = @import("std");
+const expect = std.testing.expect;
+const d = @import("draw.zig");
+const r = @import("rules.zig");
+const online = @import("online.zig");
+const Move = online.Move;
+const Snapshot = online.Snapshot;
+comptime {
+    _ = @import("referee.zig");
+}
+extern fn referee_start(table: u32) c_int;
+extern fn referee_tick(input: *const Move, out: *Snapshot) c_int;
+
+const Fixture = struct {
+    status: c_int = 0,
+    readStatus: c_int = 0,
+    progress: c_int = 0,
+    receipt: [6]u32 = @splat(0),
+    board: ?Snapshot = null,
+    incoming: ?Move = null,
+    outgoing: ?Move = null,
+    opens: usize = 0,
+    closes: usize = 0,
+    writes: usize = 0,
+    op: u32 = 0,
+    reference: u64 = 0,
+    match: u64 = 12,
+    launched: f32 = 0,
+    steps: usize = 0,
+    failCreation: bool = false,
+};
+var f = Fixture{};
+
+export fn relay_configured() c_int {
+    return 1;
+}
+export fn relay_open(_: u32, op: u32, ref: u64) void {
+    f.opens += 1;
+    f.op = op;
+    f.reference = ref;
+}
+export fn relay_match() u64 {
+    return f.match;
+}
+export fn relay_progress(out: *[6]u32) c_int {
+    if (f.progress == 2) out.* = f.receipt;
+    return f.progress;
+}
+export fn relay_status() c_int {
+    return f.status;
+}
+export fn relay_read(slot: c_int, dst: *anyopaque, size: u32) c_int {
+    if (slot == 0 and size == @sizeOf(Snapshot)) {
+        if (f.board) |board| {
+            const out: *Snapshot = @ptrCast(@alignCast(dst));
+            out.* = board;
+            f.board = null;
+            return 1;
+        }
+    }
+    return net_read(slot, dst, size);
+}
+export fn relay_write(src: *const anyopaque, size: u32) void {
+    if (size == @sizeOf(Move)) {
+        const action: *const Move = @ptrCast(@alignCast(src));
+        f.outgoing = action.*;
+    }
+    f.writes += 1;
+}
+export fn relay_close() void {
+    f.closes += 1;
+}
+export fn account_logout() void {
+    unreachable;
+}
+export fn net_browse(_: [*]u32, _: c_int) c_int {
+    unreachable;
+}
+export fn net_open(_: c_int, _: u32) c_int {
+    unreachable;
+}
+export fn net_accept() c_int {
+    unreachable;
+}
+export fn net_status(slot: c_int) c_int {
+    return if (slot == 0) 2 else 0;
+}
+export fn net_read(slot: c_int, dst: *anyopaque, size: u32) c_int {
+    if (slot == 0 and size == @sizeOf(Move)) {
+        if (f.incoming) |move| {
+            const out: *Move = @ptrCast(@alignCast(dst));
+            out.* = move;
+            f.incoming = null;
+            return 1;
+        }
+    }
+    return f.readStatus;
+}
+export fn net_write(_: c_int, src: *const anyopaque, size: u32, _: c_int) void {
+    relay_write(src, size);
+}
+export fn net_drop(_: c_int) void {
+    unreachable;
+}
+export fn net_promote(_: c_int, _: c_int) c_int {
+    unreachable;
+}
+export fn net_drain() void {
+    unreachable;
+}
+export fn net_lock() c_int {
+    unreachable;
+}
+export fn net_close() void {
+    unreachable;
+}
+export fn sound(_: c_int, _: f32) void {}
+export fn sound_mute(_: c_int) void {}
+export fn physics_clear() void {}
+export fn body_spin(_: c_int) f32 {
+    return 0;
+}
+export fn body_add(_: c_int, _: f32, _: f32, _: f32, _: f32, _: f32, _: f32, _: f32, _: f32, _: f32, _: f32) c_int {
+    return if (f.failCreation) -1 else 1;
+}
+export fn body_read(_: c_int, _: *d.Pose) void {}
+export fn body_place(_: c_int, _: f32, _: f32, _: f32, _: f32) void {}
+export fn body_drop(_: c_int) void {}
+export fn body_launch(_: c_int, x: f32, _: f32, _: f32, _: f32) void {
+    f.launched = x;
+}
+export fn body_hits(_: [*]d.Hit) c_int {
+    return 0;
+}
+export fn physics_step() c_int {
+    f.steps += 1;
+    return 0;
+}
+
+fn step(g: *r.Game, dt: f32, keys: u32) void {
+    online.update(g, .{ .x = 0, .y = 0, .dt = dt, .keys = keys, .down = 0, .pressed = 0, .released = 0, .cancel = 0 });
+}
+fn start() r.Game {
+    f = .{};
+    var g = r.Game{};
+    online.restoreSeat(&g, f.match, 1, 2);
+    step(&g, 0.01, 0);
+    return g;
+}
+fn sendBoard(g: *const r.Game, phase: r.State) void {
+    var server = g.*;
+    server.phase = phase;
+    server.player = g.localPlayer();
+    server.placed = r.fullMask;
+    server.net.live = true;
+    server.scores[1] = 7;
+    f.board = online.snapshot(&server, null);
+}
+
+test "minimized client drains snapshots and sends neutral heartbeats without rendering" {
+    const background = @import("game_input.zig").background;
+    var warmup = @import("warmup.zig").Range{};
+    var g = start();
+    f.status = 5;
+    try expect(background(&g, &warmup, true, 0.05) == null and g.net.rejoin == .connecting);
+    try expect(background(&g, &warmup, false, 0.05) == null and g.net.rejoin == .awaiting_snapshot);
+    // Twenty seconds at 20 Hz exceeds both the relay inbox and LAN timeout.
+    for (0..400) |_| {
+        sendBoard(&g, .aim);
+        try expect(background(&g, &warmup, false, 0.05) == null and f.board == null);
+    }
+    try expect(g.net.live and f.writes >= 18 and f.outgoing.?.release == 0);
+    g.inn.mode = .lan;
+    g.net.matchID = 0;
+    f.writes = 0;
+    for (0..400) |_| try expect(background(&g, &warmup, false, 0.05) == null);
+    try expect(f.writes >= 18 and f.outgoing.?.release == 0);
+}
+
+test "slow rejoin retains one handshake and waits for the authoritative board" {
+    var g = start();
+    for (0..360) |_| step(&g, 1.0 / 60.0, 0);
+    try expect(f.opens == 1 and f.op == 'U' and f.reference == 12);
+    step(&g, 0.016, 4);
+    try expect(g.muted and g.net.paused and !g.net.live);
+    step(&g, 0.016, 8);
+    try expect(g.help);
+    step(&g, 0.016, 8);
+    f.status = 5;
+    step(&g, 0.016, 0);
+    f.progress = 1;
+    step(&g, 0.016, 0);
+    try expect(g.net.rejoin == .awaiting_snapshot and g.net.paused and f.writes == 0);
+    f.progress = 0;
+    step(&g, 0.016, 0);
+    try expect(g.net.paused and !g.net.live and f.writes == 1);
+    try expect(f.outgoing.?.role == 2 and f.outgoing.?.phase == @backingInt(r.State.aim) and f.outgoing.?.release == 0);
+    sendBoard(&g, .aim);
+    step(&g, 0.016, 0);
+    try expect(g.net.live and !g.net.paused and g.scores[1] == 7 and g.net.rejoin == .none);
+}
+
+test "only transient errors retry, with bounded exponential backoff" {
+    var g = start();
+    f.status = -1;
+    for ([_]f32{ 0.5, 1, 2, 4, 8, 8 }) |delay| {
+        const opens = f.opens;
+        step(&g, 0.01, 0);
+        try expect(g.net.rejoin == .backoff and g.net.retry == delay);
+        step(&g, delay - 0.125, 0);
+        try expect(f.opens == opens);
+        step(&g, 0.125, 0);
+        try expect(f.opens == opens + 1 and g.net.rejoin == .connecting);
+    }
+    step(&g, 120, 0);
+    try expect(g.net.matchID == 0 and f.closes == 1);
+    for ([_]c_int{ -2, -3, 4, 5 }) |status| {
+        g = start();
+        f.status = status;
+        f.match = 13;
+        step(&g, 0.01, 0);
+        try expect(g.net.matchID == 0 and f.closes == 1 and g.phase == .welcome);
+    }
+}
+
+test "queue authentication loss exits practice for the sign-in door" {
+    var g = r.Game{ .phase = .wait, .inn = .{ .mode = .online, .ranked = true }, .net = .{ .offer = 8 } };
+    f = .{ .status = -3 };
+    step(&g, 0.016, 0);
+    try expect(f.op == 'R' and f.closes == 1 and g.phase == .returning);
+    step(&g, r.returnSeconds, 0);
+    try expect(g.phase == .welcome);
+}
+
+test "a disconnect immediately after assignment resumes the paid seat" {
+    var g = r.Game{ .phase = .wait, .inn = .{ .mode = .online, .ranked = true }, .net = .{ .offer = 8 } };
+    f = .{ .status = 5, .readStatus = -1 };
+    step(&g, 0.016, 0);
+    try expect(g.net.matchID == 12 and g.role == 2 and f.op == 'R');
+    step(&g, 0.016, 0);
+    step(&g, 0.016, 0);
+    try expect(g.net.paused and f.opens == 2 and f.op == 'U' and f.reference == 12);
+    f.readStatus = 0;
+    step(&g, 0.016, 0);
+    sendBoard(&g, .aim);
+    step(&g, 0.016, 0);
+    try expect(g.net.live and g.net.matchID == 12 and g.role == 2);
+}
+
+test "finish and receipt can arrive in either order, or the receipt can be lost" {
+    for ([_]c_int{ 2, 0, -1 }) |initial| {
+        var g = start();
+        f.status = 5;
+        step(&g, 0.016, 0);
+        g.inn.profile.rank = .{ .lp = 980, .played = 7 };
+        f.progress = initial;
+        f.receipt = .{ 980, 993, 8, 1, 10, 1 };
+        sendBoard(&g, .finish);
+        step(&g, 0.016, 0);
+        try expect(g.phase == .finish and !g.net.paused);
+        if (initial != 2) try expect(g.inn.profile.rank.lp == 980 and !g.net.receivedReceipt);
+        f.progress = 2;
+        step(&g, 0.016, 0);
+        if (initial == -1) {
+            try expect(g.net.receiptClosed and g.inn.profile.rank.lp == 980);
+        } else {
+            try expect(g.net.receivedReceipt and g.inn.profile.rank.lp == 993 and g.inn.profile.rank.played == 8);
+            try expect(g.net.receipt[3] == 1 and g.net.receipt[4] == 10);
+            f.receipt = @splat(0);
+            step(&g, 0.016, 0);
+            try expect(g.inn.profile.rank.lp == 993);
+        }
+        step(&g, 0.016, 1);
+        try expect(g.phase == .returning and f.closes == 1);
+    }
+}
+
+test "pauses and lost connections retire an unacknowledged shot" {
+    var g = start();
+    f.status = 5;
+    step(&g, 0.016, 0);
+    sendBoard(&g, .aim);
+    step(&g, 0.016, 0);
+    g.net.pending = shot(2, 1, 0);
+    g.drag = true;
+    f.progress = 1;
+    step(&g, 0.016, 0);
+    try expect(g.net.pending == null and !g.drag);
+    f.progress = 0;
+    step(&g, 0.016, 0);
+    try expect(f.outgoing.?.release == 0);
+    g.net.pending = shot(2, 1, 0);
+    f.readStatus = -1;
+    step(&g, 0.016, 0);
+    try expect(g.net.rejoin == .backoff and g.net.pending == null and g.net.paused);
+}
+
+test "a failed host setup never steps stale practice bodies" {
+    f = .{ .status = 4, .match = 0 };
+    var lobby = r.Game{ .phase = .wait, .inn = .{ .mode = .online } };
+    var range = @import("warmup.zig").Range{};
+    range.start(&lobby);
+    range.board.fire(d.X);
+    try expect(range.board.phase == .rolling);
+    f.failCreation = true;
+    const visible = range.update(&lobby, .{ .dt = 0.016, .x = 0, .y = 0, .keys = 0, .down = 0, .pressed = 0, .released = 0, .cancel = 0 });
+    try expect(visible == &lobby and lobby.net.mode == .host and lobby.failure != null);
+    try expect(f.steps == 0 and f.writes == 0);
+}
+
+fn host(online_room: bool) r.Game {
+    f = .{};
+    const links = if (online_room) @as(u32, r.fullMask) else 3;
+    var g = r.Game{
+        .phase = .aim,
+        .role = 1,
+        .players = if (online_room) 4 else 2,
+        .inn = .{ .mode = if (online_room) .online else .lan },
+        .net = .{ .mode = .host, .links = links, .waiting = links, .locked = true },
+    };
+    g.layout();
+    return g;
+}
+
+test "idle host before guests finish seating uses the 30/18 Hz cadence" {
+    for ([_]bool{ false, true }) |is_online| {
+        for ([_]usize{ 60, 120 }) |hz| {
+            var g = host(is_online);
+            for (0..hz * 10) |_| step(&g, 1 / d.fl(hz), 0);
+            const frames = if (is_online) f.writes / 3 else f.writes;
+            const target: usize = if (is_online) 180 else 300;
+            try expect(g.time == 0 and frames >= target - 1 and frames <= target + 1);
+        }
+    }
+}
+fn shot(role: u32, table: u32, serial: u32) Move {
+    return .{ .role = role, .table = table, .phase = @backingInt(r.State.aim), .serial = serial, .round = 0, .release = 1, .dx = 0.996, .ox = r.radius, .power = 0.5 };
+}
+test "host Help allows peer release, normalized launch and physics ticks" {
+    var g = host(false);
+    g.net.live = true;
+    g.player = 1;
+    g.help = true;
+    f.incoming = shot(2, 0, 0);
+    step(&g, 0.016, 0);
+    try expect(g.phase == .rolling and g.totalShots == 1);
+    try expect(@abs(f.launched - r.launchSpeed(0.5)) < 0.0001);
+    g.help = true;
+    step(&g, 0.016, 0);
+    try expect(f.steps > 0);
+}
+test "referee bounds layouts and gives the result panel time to be read" {
+    f = .{};
+    try expect(referee_start(r.maps.len) == -1);
+    try expect(referee_start(0) == 0);
+    var p: Snapshot = undefined;
+    for (0..12) |i| {
+        const move = shot(@intCast(i % 4 + 1), 0, @intCast(i));
+        try expect(referee_tick(&move, &p) == 0);
+        try expect(referee_tick(&move, &p) == 0);
+    }
+    const idle = std.mem.zeroes(Move);
+    for (0..110) |_| try expect(referee_tick(&idle, &p) == 0);
+    try expect(p.gesture.phase == @backingInt(r.State.settle));
+    for (0..6) |_| try expect(referee_tick(&idle, &p) == 0);
+    try expect(p.gesture.phase == @backingInt(r.State.aim) and p.gesture.round == 1);
+}
+test "scene reset handoff" {
+    const camera = @import("camera.zig");
+    const ui = @import("ui.zig");
+    const inn = @import("inn.zig");
+    var frame: d.Frame = undefined;
+    defer d.scene = .{};
+    for ([_]r.State{ .aim, .rolling }) |phase| for (0..r.maxPlayers) |id| for (inn.desks[0].chairs()) |chair| for ([_]u8{ 0, 1, 2 }) |action| {
+        f = .{ .match = 0 };
+        var lobby = r.Game{ .phase = .wait, .inn = .{ .mode = .online, .seat = chair, .sit = 1 } };
+        var range = @import("warmup.zig").Range{};
+        range.start(&lobby);
+        const play = &range.board;
+        play.enter(.aim);
+        play.controls.yaw = 0.86;
+        play.controls.pitch = 0.5;
+        camera.update(play, &frame, 2);
+        if (phase == .rolling) play.enter(.rolling);
+        camera.update(play, &frame, 0);
+        const old = r.stage(play);
+        const eye = old.at(d.scene.eye);
+        const front = d.norm(old.dir(d.scene.front));
+        const zoom = d.scene.focal;
+        var input = std.mem.zeroes(d.Input);
+        input.dt = 0;
+        switch (action) {
+            0 => f.status = @intCast(id + 4),
+            1 => {
+                input.pressed = 1;
+                input.pressX = ui.reset.x;
+                input.pressY = ui.reset.y;
+                input.x = input.pressX;
+                input.y = input.pressY;
+            },
+            2 => input.keys = 1,
+            else => unreachable,
+        }
+        const shown = range.update(&lobby, input);
+        try expect(shown.phase == ([_]r.State{ .arrive, .setting, .returning })[action]);
+        camera.update(shown, &frame, 0);
+        const new = r.stage(shown);
+        const gap = new.at(d.scene.eye) - eye;
+        try expect(d.dot(gap, gap) < 0.000001);
+        try expect(d.dot(front, d.norm(new.dir(d.scene.front))) > 0.999999);
+        try expect(@abs(zoom - d.scene.focal) < 0.00001);
+    };
+}

@@ -6,6 +6,7 @@ extern fn body_spin(id: c_int) f32;
 var g: r.Game = undefined;
 
 export fn referee_start(table: u32) c_int {
+    if (table >= r.maps.len) return -1;
     g = .{ .table = table, .players = r.maxPlayers, .role = 1, .net = .{ .live = true, .locked = true, .links = r.fullMask, .waiting = r.fullMask } };
     g.layout();
     if (g.failure != null) return -1;
@@ -34,12 +35,14 @@ export fn referee_tick(input: *const wire.Move, out: *wire.Snapshot) c_int {
             }
         },
         .rolling => g.move(dt),
-        .settle => if (g.time >= 2.4) {
+        // Leave four full seconds to read the awards after the reveal.
+        .settle => if (g.time >= r.resultsAt + 4) {
             if (g.round == 2) {
                 g.enter(.finish);
             } else {
                 g.round += 1;
                 g.layout();
+                if (g.failure != null) return -1;
                 g.enter(.aim);
             }
         },

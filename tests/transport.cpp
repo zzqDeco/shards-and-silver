@@ -1,6 +1,7 @@
 // Exercise the production byte stream with local socket pairs. No port,
 // LAN address or real game session participates in these tests.
 #include "../src/lan.cpp"
+#include "game_constants.h"
 #include <cassert>
 #include <array>
 #include <algorithm>
@@ -11,6 +12,51 @@ static int channel(Peer &local) {
     for(int fd:fds)assert(fcntl(fd,F_SETFL,O_NONBLOCK)==0);
     local.fd=fds[0];local.received=Clock::now();
     return fds[1];
+}
+
+static void addressing() {
+    const Network small{0xc0a8012a,0xffffff00};
+    assert(!small.host(0xc0a80100) && !small.host(0xc0a801ff) && !small.host(0xc0a8022a));
+    assert(destination(small,35,0)==0xc0a80123); // Legacy manual code.
+    assert(!validCode(99999) && !validCode(256100000));
+    for(const Network local : {Network{0x0a180421,0xffff0000},Network{0x0a180421,0xfffffc00}}) {
+        assert(!local.host(local.address&local.mask));
+        assert(!local.host(local.address|~local.mask));
+        for(const uint32_t host : {0x0a180500u,0x0a1806ffu}) {
+            const uint32_t code=(host&255)*1000000+638249;
+            assert(validCode(code) && local.host(host));
+            char name[48];
+            snprintf(name,sizeof(name),"Shards-v%u-%09u",version,code);
+            Discovery found;
+            Discovery::event(nullptr,kDNSServiceFlagsAdd,0,0,name,nullptr,nullptr,&found);
+            assert(found.rooms[0]==code);
+            auto txt=addressRecord(host);
+            Discovery::address(nullptr,0,0,0,nullptr,nullptr,htons(port),txt.size(),txt.data(),&found);
+            assert(found.resolved && destination(local,code/1000000,found.resolvedAddress)==host);
+            assert(!destination(local,code/1000000,host^1));
+            assert(!destination(local,code/1000000,host^0x10000));
+            Discovery::event(nullptr,0,0,0,name,nullptr,nullptr,&found);
+            assert(!found.rooms[0]);
+        }
+    }
+    const Network campus{0x0a180421,0xfffffc00};
+    assert(!campus.host(0x0a18082a));
+    // Reject a registration error, malformed address or unexpected port.
+    Discovery found;
+    Discovery::registered(nullptr,0,kDNSServiceErr_NameConflict,nullptr,nullptr,nullptr,&found);
+    assert(found.failed);
+    const auto txt=addressRecord(0x0a180500);
+    Discovery::address(nullptr,0,0,0,nullptr,nullptr,htons(port+1),txt.size(),txt.data(),&found);
+    Discovery::address(nullptr,0,0,0,nullptr,nullptr,htons(port),3,txt.data(),&found);
+    assert(!found.resolvedAddress);
+    table.host=true;
+    assert(!net_lock());
+    int fds[2];
+    assert(!socketpair(AF_UNIX,SOCK_STREAM,0,fds));
+    table.listener=fds[0];
+    assert(net_lock() && !net_lock());
+    close(fds[1]);
+    puts("PASS Bonjour code/address roundtrip on /16 and /22 including .0 and .255, subnet boundaries, single listener close");
 }
 static void handshake() {
     table.host=true;table.pin=491307;
@@ -45,7 +91,7 @@ static void stream() {
     reader.fd=channel(sender); sender.role=2;
     int capacity=2048;
     assert(!setsockopt(sender.fd,SOL_SOCKET,SO_SNDBUF,&capacity,sizeof(capacity)));
-    std::array<uint8_t,1684> data{},received{};
+    std::array<uint8_t,wire::snapshotBytes> data{},received{};
     for(unsigned i=1;i<=24;i++) {
         data.fill(i);
         sender.write(Packet::table,data.data(),data.size(),i==24);
@@ -68,4 +114,4 @@ static void stream() {
     puts("PASS bounded queue reports stalled peer instead of dropping a record");
     sender.drop();reader.drop();
 }
-int main(){handshake();stream();}
+int main(){addressing();handshake();stream();}

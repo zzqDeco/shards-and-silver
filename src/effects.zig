@@ -46,8 +46,10 @@ pub const State = struct {
     release: d.V = undefined,
     edge: ?d.Point = null,
 };
-pub fn step(g: *r.Game, dt: f32) void {
-    if (g.help) return;
+pub fn step(g: *r.Game, dt: f32, shown: ?@import("motion.zig").Presentation) void {
+    // Never draw a ribbon across a reconnect or keep the old shot's sparks.
+    if (shown != null and shown.?.restart) g.effects = .{};
+    if (g.help or g.net.paused) return;
     if (g.phase != .rolling) {
         g.effects.length = 0;
         for (&g.effects.bursts) |*b| b.age = 1;
@@ -78,7 +80,9 @@ pub fn step(g: *r.Game, dt: f32) void {
 
     // One voice per material per frame, even when the whole stack collapses.
     var peaks: [5]f32 = @splat(0);
-    for (g.contacts[0..g.contactCount]) |contact| {
+    if (shown != null and shown.?.dropped) r.sound(4, 0.55);
+    const contacts = if (shown) |sample| sample.contacts else g.contacts[0..g.contactCount];
+    for (contacts) |contact| {
         if (contact.speed < 0.54) continue;
         const kind = material(g, contact.a, contact.b);
         const strength = d.clamp(contact.speed / 7.8);
@@ -280,7 +284,7 @@ fn obstruction(g: *const r.Game, idx: usize) ?f32 {
     const right = d.norm(d.cross(ray, d.scene.up));
     const up = d.norm(d.cross(right, ray));
     var hidden = false;
-    var roof: f32 = 720;
+    var roof: f32 = d.viewport.height;
     for (g.bodies[0..g.n], 0..) |b, i| {
         if (i == idx or !b.alive) continue;
         const delta = b.pos() - eye;
@@ -334,7 +338,9 @@ const Pin = struct {
     rise: f32,
 };
 
-fn placePin(g: *const r.Game, pins: []const Pin, preferred: d.Point) d.Point {
+fn placePin(g: *const r.Game, pins: []const Pin, preferred: d.Point) ?d.Point {
+    const finite = @import("std").math.isFinite;
+    if (!finite(preferred.x) or !finite(preferred.y)) return null;
     const half: f32 = if (g.phase == .settle) 47 else 23;
     var x = preferred.x;
     // A coin can stop immediately behind another player's crest. Leave
@@ -344,27 +350,41 @@ fn placePin(g: *const r.Game, pins: []const Pin, preferred: d.Point) d.Point {
         const p = b.pos();
         if (!d.visible(p)) continue;
         const crest = d.project(p);
-        const scale = d.scene.focal * 360 / d.dot(d.scene.front, p - d.scene.eye);
+        const scale = d.scene.focal * d.viewport.cy / @max(0.01, d.dot(d.scene.front, p - d.scene.eye));
         // Ease back towards the leader as the award rises past the crest.
         const clear = @abs(crest.y - preferred.y) - halfExtent(b, d.rigid(b.pose), d.scene.up) * scale - 22;
         const gap = (r.radius * scale + half) * (1 - d.ease(clear / 32));
         if (@abs(x - crest.x) < gap) x = crest.x + if (x < crest.x) -gap else gap;
     }
     x = @round(@min(1220, @max(60, x)));
-    const floor: f32 = if (g.drop > 0 and @abs(x - 640) < 104 + half) 620 else 671;
+    const floor: f32 = if (g.drop > 0 and @abs(x - d.viewport.cx) < 104 + half) 620 else 671;
     const ceiling: f32 = if (g.controls.precision and @abs(x - 646) < 402 + half) 206 else 103;
     const initial = @round(@min(floor, @max(ceiling, preferred.y)));
-    // Search the nearest open row, alternating up and down. Each of the
-    // three other labels blocks at most two rows and Cancel at most four.
-    var dy: f32 = 0;
-    row: while (true) : (dy = if (dy < 0) -dy else -dy - 42) {
-        const y = initial + dy;
+    // Search at most a screenful in each direction, nearest row first.
+    // Omit the label this frame if even the last row is obstructed.
+    const spacing = 42;
+    row: for (0..1 + 2 * @divTrunc(d.viewport.height, spacing)) |row_index| {
+        const dy = fl((row_index + 1) / 2) * spacing;
+        const y = initial + if (row_index % 2 == 0) dy else -dy;
         if (y < ceiling or y > floor or aboveCancel(g, x, y, half) != y) continue;
         for (pins) |other| {
-            if (@abs(x - other.at.x) < 2 * half and @abs(y - other.at.y) < 42) continue :row;
+            if (@abs(x - other.at.x) < 2 * half and @abs(y - other.at.y) < spacing) continue :row;
         }
         return .{ .x = x, .y = y };
     }
+    return null;
+}
+
+test "coin pins skip non-finite positions and fully obstructed columns" {
+    const std = @import("std");
+    const g = r.Game{ .players = 0 };
+    const top = d.Point{ .x = 300, .y = 103 };
+    try std.testing.expect(placePin(&g, &.{}, .{ .x = top.x, .y = std.math.nan(f32) }) == null);
+    try std.testing.expect(placePin(&g, &.{}, .{ .x = std.math.inf(f32), .y = top.y }) == null);
+    var pins: [14]Pin = undefined;
+    for (&pins, 0..) |*pin, i| pin.* = .{ .at = .{ .x = top.x, .y = top.y + fl(i) * 42 }, .coin = 0, .owner = -1, .color = 0, .rise = 0 };
+    try std.testing.expect(placePin(&g, pins[0..2], top).?.y == top.y + 84);
+    try std.testing.expect(placePin(&g, &pins, top) == null);
 }
 
 fn coins(g: *const r.Game) void {
@@ -379,7 +399,7 @@ fn coins(g: *const r.Game) void {
         const depth = d.dot(d.scene.front, p - d.scene.eye);
         if (depth <= 0.06) continue;
         const center = d.project(p);
-        if (center.x < 0 or center.x > 1280 or center.y < 0 or center.y > 720) continue;
+        if (!(center.x >= 0 and center.x <= d.viewport.width and center.y >= 0 and center.y <= d.viewport.height)) continue;
         const owner = if (settling) g.awarded[i] else g.nearest(i);
         const color: u32 = if (owner < 0) 0xc5bfaf else r.colors[@intCast(owner)];
         const rise = if (settling and owner >= 0) d.ease((g.time - 0.29 - 0.12 * fl(i)) / 0.74) else 0;
@@ -388,7 +408,7 @@ fn coins(g: *const r.Game) void {
         // Project the current orientation, so a tipped or larger coin keeps
         // its outline and leader at the edge of its actual die.
         const pose = d.rigid(body.pose);
-        const scale = d.scene.focal * 360 / depth;
+        const scale = d.scene.focal * d.viewport.cy / depth;
         const ry = halfExtent(body, pose, d.scene.up) * scale;
         const above = center.y - ry > (if (settling) @as(f32, 184) else 128);
         var tip = d.Point{ .x = center.x, .y = if (above) center.y - ry else center.y + ry };
@@ -402,7 +422,7 @@ fn coins(g: *const r.Game) void {
             y = @min(roof - 27, tip.y - 72) - lift;
         }
         // Draw every leader before the badges so a line cannot cover a digit.
-        const at = placePin(g, pins[0..n], .{ .x = x, .y = y });
+        const at = placePin(g, pins[0..n], .{ .x = x, .y = y }) orelse continue;
         pins[n] = .{ .at = at, .coin = i, .color = color, .owner = owner, .rise = rise };
         n += 1;
         d.line(at.x, at.y, tip.x, tip.y, 5, ink, 189);
@@ -484,7 +504,7 @@ fn aimCue(g: *const r.Game, input: d.Input) void {
     if (!d.visible(hit)) return;
     const pos = d.project(center);
     const pin = d.project(hit);
-    const radius = r.radius * d.scene.focal * 360 / d.dot(center - d.scene.eye, d.scene.front);
+    const radius = r.radius * d.scene.focal * d.viewport.cy / @max(0.01, d.dot(center - d.scene.eye, d.scene.front));
     if (!(g.drag or g.controls.precision or g.power > 0.02)) {
         if (local) {
             const y = pos.y - @max(21, radius * @abs(d.scene.front[1]) + 13) + 3 * @sin(g.clock * 4);
@@ -508,7 +528,7 @@ fn aimCue(g: *const r.Game, input: d.Input) void {
     if (!local or g.power == 0 or g.controls.precision) return;
 
     // Keep the readout beside the crest, away from both the touch and the aim.
-    const side: f32 = if (pos.x < 260 or (pos.x < 1020 and g.drag and g.start.x < 640)) 1 else -1;
+    const side: f32 = if (pos.x < 260 or (pos.x < 1020 and g.drag and g.start.x < d.viewport.cx)) 1 else -1;
     const x = @round(pos.x + side * (@min(radius, 124) + 85));
     var y = pos.y - 22 - 0.16 * radius;
     if (dragging) {
@@ -529,7 +549,7 @@ fn aimCue(g: *const r.Game, input: d.Input) void {
 }
 
 pub fn overlay(g: *const r.Game, input: d.Input) void {
-    if (g.help or g.controls.cancelled) return;
+    if (g.help or g.controls.cancelled or g.awaitingBoard()) return;
     if (g.phase == .settle and g.time < 1.5) {
         coins(g);
         return;
@@ -540,7 +560,7 @@ pub fn overlay(g: *const r.Game, input: d.Input) void {
     if (g.drop > 0) {
         const lost = g.bodies[g.lost];
         const y = 676 - 11 * d.ease(1 - g.drop);
-        h.cut(640, y, 203, 35, ink, 206);
+        h.cut(d.viewport.cx, y, 203, 35, ink, 206);
         if (lost.kind == .crest) {
             h.icon(569, y, lost.local, 1.8, r.colors[lost.local]);
             h.text(660, y, 20, white, g.words().lost_crest);
