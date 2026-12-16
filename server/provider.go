@@ -88,7 +88,11 @@ func (p *provider) read(ctx context.Context, action string, q request) (profile,
 	if err != nil || v.Account != q.Account {
 		return profile{}, errors.New("profile unavailable")
 	}
-	return profile{v.Period, v.Offer, v.Balance, v.Gift, v.Fee, v.Claimed, v.Eligible}, nil
+	// The legacy authority can authorize an offer, but has no matching
+	// refund or prize transaction. Never advertise paid play in this mode.
+	free := v.Fee != "" && strings.Trim(v.Fee, "0.") == "" && !strings.HasPrefix(v.Fee, ".") &&
+		!strings.HasSuffix(v.Fee, ".") && strings.Count(v.Fee, ".") <= 1
+	return profile{v.Period, v.Offer, v.Balance, v.Gift, v.Fee, v.Claimed, v.Eligible && free}, nil
 }
 func (p *provider) view(ctx context.Context, id string, layout byte) (profile, error) {
 	return p.read(ctx, "view", request{Account: id, Layout: layout})
@@ -100,6 +104,16 @@ func (p *provider) claim(ctx context.Context, id string, layout byte, period uin
 	return p.read(ctx, "claim", request{Account: id, Layout: layout, Period: period})
 }
 func (p *provider) authorize(ctx context.Context, id uint64, layout byte, ids [seats]string, offers [seats]uint64) error {
+	// Recheck the confirmed free offers just before the authority validates
+	// them together. A changed quote must never become a paid authorization.
+	ctx, cancel := context.WithTimeout(ctx, p.client.Timeout)
+	defer cancel()
+	for i, account := range ids {
+		v, err := p.view(ctx, account, layout)
+		if err != nil || !v.eligible || v.offer == 0 || v.offer != offers[i] {
+			return errAdmission
+		}
+	}
 	v, err := p.call(ctx, "authorize", request{Match: id, Layout: layout, Players: ids[:], Offers: offers[:]}, "")
 	if err != nil || !v.Authorized {
 		return errors.New("admission declined")

@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
@@ -20,6 +21,12 @@ import (
 
 const playPath = "/shards/v1/play"
 const rankedPath = "/shards/v1/ranked"
+
+func sendPacket(ctx context.Context, c *websocket.Conn, b []byte) error {
+	send, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	return c.Write(send, websocket.MessageBinary, b)
+}
 
 func writeLoop(ctx context.Context, c *websocket.Conn, p *player, stop context.CancelFunc) {
 	defer stop()
@@ -35,9 +42,7 @@ func writeLoop(ctx context.Context, c *websocket.Conn, p *player, stop context.C
 				c.Close(websocket.StatusNormalClosure, "table closed")
 				return
 			}
-			send, done := context.WithTimeout(ctx, 4*time.Second)
-			err = c.Write(send, websocket.MessageBinary, b)
-			done()
+			err = sendPacket(ctx, c, b)
 		case <-ping.C:
 			probe, done := context.WithTimeout(ctx, 5*time.Second)
 			err = c.Ping(probe)
@@ -53,9 +58,18 @@ func routes(parent context.Context) http.Handler {
 	return tableRoutes(parent, &floor{}, nil)
 }
 
-func tableRoutes(parent context.Context, f *floor, l *league) http.Handler {
-	mux := http.NewServeMux()
-	slots := make(chan struct{}, 12)
+type tableMux struct {
+	*http.ServeMux
+	sockets sync.WaitGroup
+}
+
+func tableRoutes(parent context.Context, f *floor, l *league) *tableMux {
+	mux := &tableMux{ServeMux: http.NewServeMux()}
+	visitors := make(chan struct{}, 12)
+	members := make(chan struct{}, 12)
+	entries := make(chan struct{}, 12)
+	returning := make(chan struct{}, 2*seats)
+	lookups := make(chan struct{}, 8)
 	var local *house
 	if l != nil {
 		local, _ = l.accounts.(*house)
@@ -76,6 +90,34 @@ func tableRoutes(parent context.Context, f *floor, l *league) http.Handler {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	serve := func(w http.ResponseWriter, r *http.Request) {
+		// Count before upgrade. HTTP Shutdown waits for normal requests,
+		// but stops tracking a socket as soon as it has been hijacked.
+		mux.sockets.Add(1)
+		defer mux.sockets.Done()
+		slots := visitors
+		var account string
+		if l != nil && r.URL.Path == rankedPath {
+			// Verify the identity, not the presence of a bearer header,
+			// before consuming a member or reconnect slot.
+			if local == nil {
+				select {
+				case lookups <- struct{}{}:
+					account = l.accounts.identify(r)
+					<-lookups
+				default:
+					http.Error(w, "busy", http.StatusServiceUnavailable)
+					return
+				}
+			} else {
+				account = local.identify(r)
+			}
+			if account != "" {
+				slots = members
+				if l.admitted(account) {
+					slots = returning
+				}
+			}
+		}
 		select {
 		case slots <- struct{}{}:
 			defer func() { <-slots }()
@@ -94,7 +136,10 @@ func tableRoutes(parent context.Context, f *floor, l *league) http.Handler {
 		hello, done := context.WithTimeout(ctx, 5*time.Second)
 		kind, b, err := c.Read(hello)
 		done()
-		if err != nil || kind != websocket.MessageBinary || len(b) < 4 ||
+		if err != nil {
+			return
+		}
+		if kind != websocket.MessageBinary || len(b) < 4 ||
 			b[0] != 'S' || b[2] != protocolVersion || b[3] > 1 ||
 			!(len(b) == 4 && (b[1] == 'S' || b[1] == 'P') || len(b) == 12 && (b[1] == 'R' || b[1] == 'U' || b[1] == 'G')) {
 			c.Close(websocket.StatusPolicyViolation, fmt.Sprintf("expected protocol %d and layout", protocolVersion))
@@ -102,11 +147,23 @@ func tableRoutes(parent context.Context, f *floor, l *league) http.Handler {
 		}
 		// The production casual proxy intentionally strips Authorization.
 		// Keep game sessions and the player store on a separate path.
-		if (r.URL.Path == rankedPath && b[1] == 'S') || (local != nil && r.URL.Path == playPath && b[1] != 'S') {
+		if (r.URL.Path == rankedPath && b[1] == 'S') || (l != nil && r.URL.Path == playPath && b[1] != 'S') {
 			c.Close(websocket.StatusPolicyViolation, "wrong table path")
 			return
 		}
-		p := &player{detailed: r.Header.Get("X-Shards-Results") == "2", out: make(chan []byte, 32), stop: stop}
+		// Long-lived ranked entries must not pin the slots for short
+		// profile requests or clients resuming their original seat.
+		if b[1] == 'R' && account != "" {
+			select {
+			case entries <- struct{}{}:
+				<-slots
+				slots = entries
+			default:
+				c.Close(websocket.StatusTryAgainLater, "ranked queue busy")
+				return
+			}
+		}
+		p := &player{account: account, detailed: r.Header.Get("X-Shards-Results") == "2", out: make(chan []byte, 32), stop: stop}
 		forward := f.forward
 		if b[1] == 'S' {
 			if !f.join(p, b[3]) {
@@ -120,8 +177,9 @@ func tableRoutes(parent context.Context, f *floor, l *league) http.Handler {
 				if reply == nil {
 					reply = []byte{'X'}
 				}
-				c.Write(ctx, websocket.MessageBinary, reply)
-				c.Close(websocket.StatusNormalClosure, "request completed")
+				if sendPacket(ctx, c, reply) == nil {
+					c.Close(websocket.StatusNormalClosure, "request completed")
+				}
 				return
 			}
 			if local != nil {
@@ -211,13 +269,29 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	s := &http.Server{Handler: tableRoutes(ctx, &floor{}, ranked), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 8192}
+	mux := tableRoutes(ctx, &floor{}, ranked)
+	s := &http.Server{
+		Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 8 * time.Second,
+		WriteTimeout: 12 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 8192,
+	}
+	drained := make(chan struct{})
 	go func() {
 		<-ctx.Done()
-		s.Close()
+		// Let in-flight account changes send their one-time responses.
+		if err := s.Shutdown(context.Background()); err != nil {
+			log.Printf("HTTP shutdown: %v", err)
+		}
+		close(drained)
 	}()
 	fmt.Printf("Listening on %s\n", ln.Addr())
-	if err := s.Serve(ln); err != http.ErrServerClosed {
+	err = s.Serve(ln)
+	stop()
+	<-drained
+	mux.sockets.Wait()
+	if ranked != nil {
+		ranked.wait()
+	}
+	if err != http.ErrServerClosed {
 		log.Fatal(err)
 	}
 }

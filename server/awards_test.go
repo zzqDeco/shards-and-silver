@@ -131,7 +131,7 @@ func TestRankedReauthenticationAndTimeout(t *testing.T) {
 		t.Fatal("missing pause")
 	}
 	l.mu.Lock()
-	l.active.missingSince = time.Now().Add(-l.grace)
+	l.active.missingSince[1] = time.Now().Add(-l.grace)
 	l.mu.Unlock()
 	for _, seat := range []int{0, 2, 3} {
 		msg := s.until(c[seat], 'T')
