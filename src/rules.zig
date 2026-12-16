@@ -211,6 +211,7 @@ pub fn spawn(table: usize, i: usize) V {
     return rotate(v(0, crestHalf, maps[table].spawnRadius), i);
 }
 pub const Game = struct {
+    failure: ?[*:0]const u8 = null,
     camera: @import("camera.zig").State = .{},
     effects: @import("effects.zig").State = .{},
     inn: @import("inn.zig").State = .{},
@@ -304,7 +305,7 @@ pub const Game = struct {
             else => 0,
         };
         const id: c_int = if (g.remote()) @intCast(g.n + 1) else body_add(shape, p[0], p[1], p[2], size[0], size[1], size[2], yaw, mass, fr, re);
-        if (id < 0) d.scene.out.failure = "Jolt could not create a game piece";
+        if (id < 0) g.failure = "Jolt could not create a game piece";
         g.bodies[g.n] = .{ .id = id, .kind = kind, .local = g.n - groupStart(kind), .dim = size, .pose = .{ .x = p[0], .y = p[1], .z = p[2], .qx = 0, .qy = @sin(yaw * 0.5), .qz = 0, .qw = @cos(yaw * 0.5), .speed = 0 } };
         g.n += 1;
     }
@@ -323,7 +324,7 @@ pub const Game = struct {
         g.player = if (g.training) g.localPlayer() else g.round % g.players;
         g.gains = @splat(0);
         g.awarded = @splat(-1);
-        if (!g.remote() and body_add(0, 0, -0.20, 0, halfW * 2, 0.40, halfL * 2, 0, 0, 0.34, 0.02) < 0) d.scene.out.failure = "Jolt could not create the table";
+        if (!g.remote() and body_add(0, 0, -0.20, 0, halfW * 2, 0.40, halfL * 2, 0, 0, 0.34, 0.02) < 0) g.failure = "Jolt could not create the table";
         const map = maps[g.table];
         for (0..maxPlayers) |i| g.add(.crest, spawn(g.table, i), v(radius, 2 * crestHalf, radius), 0, 1.15, 0.195, 0.53);
         for (map.coins[g.round], coinRadii) |p, rad| {
@@ -502,7 +503,7 @@ pub const Game = struct {
             g.tick -= 1.0 / @as(f32, stepsPerSecond);
             const active = physics_step();
             if (active < 0) {
-                d.scene.out.failure = "Jolt could not finish the physics step";
+                g.failure = "Jolt could not finish the physics step";
                 return;
             }
             g.refresh();

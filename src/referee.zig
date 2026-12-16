@@ -5,13 +5,15 @@ const wire = @import("online.zig");
 extern fn body_spin(id: c_int) f32;
 var g: r.Game = undefined;
 
-export fn referee_start(table: u32) void {
+export fn referee_start(table: u32) c_int {
     g = .{ .table = table, .players = r.maxPlayers, .role = 1, .net = .{ .live = true, .locked = true, .links = r.fullMask, .waiting = r.fullMask } };
     g.layout();
+    if (g.failure != null) return -1;
     g.enter(.aim);
+    return 0;
 }
 
-export fn referee_tick(input: *const wire.Move, out: *wire.Snapshot) void {
+export fn referee_tick(input: *const wire.Move, out: *wire.Snapshot) c_int {
     const dt = 1.0 / 20.0;
     g.contactCount = 0;
     g.time += dt;
@@ -44,7 +46,9 @@ export fn referee_tick(input: *const wire.Move, out: *wire.Snapshot) void {
         .finish => {},
         else => unreachable,
     }
+    if (g.failure != null) return -1;
     g.net.hitCount = g.contactCount;
     @memcpy(g.net.hits[0..g.contactCount], g.contacts[0..g.contactCount]);
     out.* = wire.snapshot(&g, null);
+    return 0;
 }

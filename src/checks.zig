@@ -1321,6 +1321,8 @@ fn testRanked() !void {
 }
 
 pub fn run() !void {
+    // The retired counter scene occupied 8. These IDs are also consumed by the relay.
+    if (@backingInt(r.State.aim) != 4 or @backingInt(r.State.finish) != 7 or @backingInt(r.State.wait) != 9 or @backingInt(r.State.setting) != 12) return error.WirePhase;
     var f: d.Frame = undefined;
     d.scene.out = &f;
     try testRanked();

@@ -12,6 +12,8 @@ export fn game_update(input: *const d.Input, frame: *d.Frame) void {
     if (game.language == null) game.language = if (language_chinese() != 0) .zh else .en;
     const previous = game.language;
     const visible = warmup.update(&game, input.*);
+    frame.failure = game.failure orelse visible.failure;
+    if (frame.failure != null) return;
     if (previous != game.language) save_language(@intFromBool(game.locale() == .zh));
     const walking = visible.phase == .welcome and visible.inn.mode == .floor and !visible.help and frame.quit == 0;
     frame.mouseLook = @intFromBool(input.touch == 0 and walking);
