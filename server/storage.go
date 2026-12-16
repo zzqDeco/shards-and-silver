@@ -110,6 +110,7 @@ func (v *ledger) consistent(state season) bool {
 	balances := map[string]int64{}
 	claims := map[string]uint64{}
 	names := map[string]bool{}
+	devices := map[[32]byte]bool{}
 	type payment struct {
 		id    string
 		match uint64
@@ -160,6 +161,15 @@ func (v *ledger) consistent(state season) bool {
 			return false
 		}
 		names[w.Name] = true
+		if len(w.Devices) > maxDevices {
+			return false
+		}
+		for _, device := range w.Devices {
+			if device.Until <= 0 || device.Digest == [32]byte{} || devices[device.Digest] {
+				return false
+			}
+			devices[device.Digest] = true
+		}
 	}
 	for id, h := range v.Admissions {
 		r, finished := state.Receipts[id]

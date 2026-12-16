@@ -5,7 +5,7 @@ const h = @import("hud.zig");
 const r = @import("rules.zig");
 const ui = @import("ui.zig");
 const Page = enum(c_int) { login, register, recover };
-const Status = enum(c_int) { ready, sending, name, password, code, denied, busy, offline, receipt, logout_failed };
+pub const Status = enum(c_int) { ready, sending, name, password, code, denied, busy, offline, receipt, logout_failed, restoring, retry_restore, session_only, clear_failed, save_failed };
 extern fn account_signed_in() c_int;
 extern fn account_page(page: Page) void;
 extern fn account_status() Status;
@@ -13,7 +13,13 @@ extern fn account_select(id: c_int) void;
 extern fn account_focus() c_int;
 extern fn account_field(id: c_int, x: f32, y: f32, w: f32, height: f32, visible: c_int, chinese: c_int) void;
 extern fn account_submit() void;
+extern fn account_restore() void;
+extern fn account_logout() void;
 extern fn account_acknowledge() void;
+
+fn loginNotice(status: Status) bool {
+    return status == .session_only or status == .save_failed;
+}
 
 const gold = 0xffce76;
 const cream = 0xffeed2;
@@ -41,10 +47,19 @@ fn field(page: Page, i: usize) ui.Rect {
 pub const Door = struct {
     locked: bool = true,
     page: Page = .login,
+    retry_in: f32 = 2,
+    attempts: u8 = 0,
 
     fn change(self: *Door, page: Page) void {
         self.page = page;
         account_page(page);
+    }
+    fn acknowledge(self: *Door) bool {
+        // Only show the door again if confirming a recovery code produced
+        // another notice. Redrawing the form on entry recreates native fields.
+        account_acknowledge();
+        self.locked = account_signed_in() == 0;
+        return self.locked;
     }
     pub fn waiting(self: *Door, game: *r.Game, in: d.Input) bool {
         if (r.tracing() or account_signed_in() != 0) {
@@ -58,15 +73,36 @@ pub const Door = struct {
             self.* = .{};
         }
         game.clock += in.dt;
-        if (in.pressed == 0) return true;
         const state = account_status();
+        if (in.pressed == 0) {
+            // A short service restart should not need even a tap. Bound retries
+            // so a longer outage leaves the player in control.
+            if (state == .retry_restore and self.attempts < 3) {
+                self.retry_in -= in.dt;
+                if (self.retry_in <= 0) {
+                    self.attempts += 1;
+                    self.retry_in = if (self.attempts == 1) 4 else 8;
+                    account_restore();
+                }
+            }
+            return true;
+        }
         if (state == .sending) return true;
+        if (state == .restoring or state == .retry_restore or loginNotice(state)) {
+            if (in.touch == 0 and quit.hot(in)) {
+                d.scene.out.quit = 1;
+            } else if (language.hot(in)) {
+                game.language = game.locale().other();
+            } else if (state == .retry_restore) {
+                if (submit.hot(in)) account_restore() else if (recover.hot(in)) account_logout();
+            } else if (loginNotice(state) and submit.hot(in)) {
+                return self.acknowledge();
+            }
+            return true;
+        }
         if (state == .receipt) {
             if (!finish.hot(in)) return true;
-            account_acknowledge();
-            // Do not draw the form again on the acknowledgement frame.
-            self.* = .{ .locked = false };
-            return false;
+            return self.acknowledge();
         }
         const focus = account_focus();
         if (focus >= 0 and in.touch != 0) {
@@ -151,6 +187,26 @@ pub const Door = struct {
             h.plaque(quit.x, quit.y, 146, 55, if (quit.hot(in)) gold else dim);
             h.fitted(quit.x, quit.y, 22, 123, cream, game.words().quit);
         }
+        if (status == .restoring or status == .retry_restore or loginNotice(status)) {
+            inline for (0..3) |i| hide(i);
+            h.icon(cx, 297, 0, 6, accent);
+            if (status == .restoring) {
+                h.text(cx, 396, 27, cream, if (zh) "正在恢复登录…" else "Signing you in…");
+            } else if (status == .retry_restore) {
+                h.fitted(cx, 396, 26, width, cream, if (zh) "暂时无法恢复登录" else "Couldn’t restore your sign-in");
+                h.button(in, submit, if (zh) "重试" else "Try again");
+                h.text(cx, recover.y, 23, if (recover.hot(in)) gold else cream, if (zh) "换个账号" else "Switch account");
+            } else {
+                const reason: Text = if (status == .session_only)
+                    (if (zh) "服务器仅支持本次登录" else "Server can’t remember this login")
+                else
+                    (if (zh) "未能在本机保存登录" else "Couldn’t save on this device");
+                h.fitted(cx, 396, 26, width, cream, reason);
+                h.fitted(cx, 437, 20, width, dim, if (zh) "下次启动时需要重新登录" else "Sign in again next time.");
+                h.button(in, submit, if (zh) "继续进门" else "Continue");
+            }
+            return;
+        }
         if (self.page == .recover) {
             h.fitted(cx, 212, 20, 392, dim, if (zh) "找回账号" else "Account recovery");
         } else {
@@ -174,6 +230,7 @@ pub const Door = struct {
             .denied => if (self.page == .register) (if (zh) "无法注册，请尝试其他账号名" else "Try a different username") else (if (zh) "未能登录，请核对账号信息" else "Check your account details"),
             .busy => if (zh) "请求过于频繁，请稍后再试" else "Please wait before retrying",
             .offline => if (zh) "游戏服务暂不可用，请稍后重试" else "Server unavailable. Try again.",
+            .clear_failed => if (zh) "未能清除登录，请联网后重试" else "Couldn’t sign out. Retry online.",
             .logout_failed => if (zh) "已退出本机，服务器未确认" else "Signed out on this device only",
             else => if (self.page == .login) "" else (if (zh) "请使用至少 15 个字符的独立密码" else "Use a unique password · 15+ chars"),
         };

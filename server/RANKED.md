@@ -28,9 +28,19 @@ If nobody is connected at expiry, or an interrupted service cannot complete sett
 
 ## Account and recovery
 
-A stable random player ID links balances and standings. The login name is a separate case-insensitive handle. Use 3–32 ASCII letters, digits, hyphens or underscores and a unique password of 15–128 characters. The service uses a random salt and PBKDF2-HMAC-SHA256 with 600,000 iterations. It limits concurrent verification and attempts per minute. The Apple client keeps a session in memory for at most 12 hours. Sign in again after restarting the client or service. Session secrets are excluded from snapshots.
+A stable random player ID links balances and standings. The login name is a separate case-insensitive handle. Use 3–32 ASCII letters, digits, hyphens or underscores and a unique password of 15–128 characters. The service uses a random salt and PBKDF2-HMAC-SHA256 with 600,000 iterations. It limits concurrent verification and attempts per minute. The 12-hour play session stays in memory. Service restarts end these sessions.
 
-Save the single-use recovery code privately. A successful recovery retains the ID, balance, daily eligibility and ratings, rotates the code and invalidates all previous sessions. Sign-out revokes that session. There is no email service or administrator bypass. Losing both password and recovery code can leave the account inaccessible. The account service does not receive Teamie passwords or cookies.
+Save the single-use recovery code privately. A successful recovery retains the ID, balance, daily eligibility and ratings, rotates the code and invalidates all previous sessions. Sign-out revokes that device. There is no email service or administrator bypass. Losing both password and recovery code can leave the account inaccessible. The account service does not receive Teamie passwords or cookies.
+
+### Remembered devices
+
+Sign in once on each Mac or iPhone after upgrading the service and client. A successful sign-in creates a random 32-byte device token. Registration and recovery wait for confirmation of the recovery code before saving the device token. The app never saves your password or recovery code.
+
+* **Local storage.** The game uses a private Application Support folder per app and a separate file per server. The folder uses mode `0700` and the file uses `0600`. Both are marked for exclusion from backup. iPhone also requests complete file protection. The file holds a bearer token without application-level encryption. Processes running under the same Mac user may read it. Sign out on shared machines.
+* **Startup.** The server verifies the token before opening the door. A temporary outage keeps the file and triggers retries after 2, 4 and 8 seconds. You can also retry manually or switch accounts. A rejected token returns you to sign-in. A file write failure or older service allows play for this run and shows a warning.
+* **Lifetime.** A device grant lasts 90 days. The server extends it on use at most once a day. Each account holds up to eight grants. A ninth displaces the earliest issued or renewed grant. Sign-out removes the local token and requests revocation on the server. If offline, the game reports that the server could not confirm revocation. Account recovery revokes all previous grants and play sessions.
+* **Protocol.** Updated Apple clients send `X-Shards-Remember: 1` on password-based requests. Only they receive a `device` field. To restore, send the device bearer in the authorization header of the existing HTTPS login route with an empty JSON object. The reply contains a fresh play session and any active seat. Only the play session authenticates WebSockets. An explicit identity rejection before admission can trigger one renewal and retry of the original request. Accepted moves are never replayed.
+* **Upgrades.** Roll out the server first. Forward the remember header and authorization on account routes without logging either credentials or bodies. No new route is required. Snapshot version 3 stores optional device digests and expiration times. A pre-upgrade reader can drop these fields on its next write, forcing a new sign-in. Keep backups private. Restoring an older backup may also reinstate revoked grants.
 
 ## Play and progression
 
@@ -42,7 +52,7 @@ Four-seat rating parameters are provisional for local play. The design draws on 
 * Match the oldest compatible group of four on one layout, preferring the narrowest spread around the oldest eligible player. Each player's allowable gap starts at 100 MMR, widens by 50 every 15 seconds and stops at 350. Both players in every pair must accept the gap.
 * First five valid games update MMR immediately. Game five assigns cumulative LP equal to rounded 1.5 × (MMR − RD/2 − 1100), floored at zero. Each 100 LP advances one division. Bronze, Silver, Gold, Platinum and Diamond each run III, II, I. Crown begins at 1500. Crossing down uses the same thresholds, retaining any remainder.
 * Afterwards the change is 48 × (actual − expected) plus a catch-up term, rounded once at the end. The term is (target − LP) / 25 capped at ±10. Target is 1.5 × (pre-game MMR − 1100), floored at zero. A solo first gains 6–40, second and third move within ±12, last loses 6–40. Tied first gains 0–24, tied last loses 0–24. LP never goes negative. A four-way tie is recorded with no rating or placement change.
-* After seating, Ranked has no leave action until results. The first missing seat pauses play and starts a shared 120-second window. The client automatically retries the original match, map and seat. After a cold start, sign in again with the same account to resume. When all seats return the game continues. At expiry all missing seats tie for last, lose to every connected seat and receive zero tokens. Connected players keep their relative order from completed rounds. An unfinished round adds nothing.
+* After seating, Ranked has no leave action until results. The first missing seat pauses play and starts a shared 120-second window. The client automatically retries the original match, map and seat. After a cold start, the server returns the original seat during sign-in or automatic restoration. When all seats return the game continues. At expiry all missing seats tie for last, lose to every connected seat and receive zero tokens. Connected players keep their relative order from completed rounds. An unfinished round adds nothing.
 * Replaying an identical result returns its receipt. Conflicting scores or forfeits are rejected. Settled receipts survive a service restart. Clients requesting `X-Shards-Results: 2` receive the forfeiting seats and their own award. Older clients can read ordinary finishes but cannot show timeout results.
 
 ### Slow connections
@@ -65,13 +75,13 @@ go vet ./...
 go test -race -count=1 -timeout=180s ./...
 ```
 
-The separate four-window replay uses synthetic identities and a temporary account provider. It verifies game presentation only. It does not establish that login is deployed.
+With the native probe configured, `TestProcessLedger` starts separate client processes, stops the service, checks an offline launch, restarts the same address and verifies sign-out. The separate four-window replay uses synthetic identities and a temporary account provider. It verifies game presentation only. It does not establish that login is deployed.
 
 ## Private storage and backups
 
 The service writes portable version 3 backups and can roll the live season over to version 4. It also reads historical ratings and version 1 and 2 snapshots without redistributing old results. Historical three-seat receipts and refunds apply only to their original players. Retain a separate pre-upgrade backup. Earlier services cannot read version 3. After new activity, preserve the current ledger and use a compatible reader to avoid losing subsequent results.
 
-One process holds an exclusive directory lock. A snapshot contains player password verifiers, recovery code hashes, balances, a journal, seat charges, placement progress, MMR and results. The service writes a private file, syncs it, atomically publishes it and syncs the parent directory before acknowledging. A storage failure closes admissions and changes the health check to 503. A missing or damaged player file blocks startup. The checksum detects accidental corruption and does not encrypt data. Use private storage and protect every backup like the live database.
+One process holds an exclusive directory lock. A snapshot contains player password verifiers, recovery code hashes, device token hashes and expiry times, balances, a journal, seat charges, placement progress, MMR and results. The service writes a private file, syncs it, atomically publishes it and syncs the parent directory before acknowledging. A storage failure closes admissions and changes the health check to 503. A missing or damaged player file blocks startup. The checksum detects accidental corruption and does not encrypt data. Use private storage and protect every backup like the live database.
 
 The commands below describe the candidate only. Use absolute paths in approved directories. Run initialization once for a new directory.
 

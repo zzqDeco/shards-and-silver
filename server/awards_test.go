@@ -110,10 +110,12 @@ func TestRankedReauthenticationAndTimeout(t *testing.T) {
 		s.sessions[i] = auth.Session
 		s.offers[i] = a.quote(a.book.Ledger.Players[id], 0)
 	}
+	device := rememberUser(t, a, "login", loginRequest{Name: "ben", Password: "isolated test input ben"}, 200)
+	s.sessions[1] = device.Session
 	c, id := s.seat(0)
 	c[1].CloseNow()
 	s.until(c[0], 'P')
-	login := accountRequest(t, router, "login", "", loginRequest{Name: "ben", Password: "isolated test input ben"}, 200)
+	login := accountRequest(t, router, "login", device.Device, nil, 200)
 	if login.Active == nil || login.Active.Role != 2 || login.Active.Match != id || login.Active.Layout != 0 {
 		t.Fatal("no original seat after login")
 	}

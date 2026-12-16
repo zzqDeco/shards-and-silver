@@ -33,10 +33,10 @@ func TestProcessLedger(t *testing.T) {
 		}
 	}
 	admin("init", "")
-	var url string
+	url := "127.0.0.1:0"
 	var child *exec.Cmd
 	start := func() {
-		child = exec.CommandContext(ctx, binary, "-listen", "127.0.0.1:0", "-season-dir", dir, "-players", "-referee", worker)
+		child = exec.CommandContext(ctx, binary, "-listen", url, "-season-dir", dir, "-players", "-referee", worker)
 		pipe, err := child.StdoutPipe()
 		if err != nil {
 			t.Fatal(err)
@@ -60,13 +60,23 @@ func TestProcessLedger(t *testing.T) {
 	defer crash()
 	start()
 	if probe := os.Getenv("SHARDS_PLAYER_PROBE"); probe != "" {
-		cmd := exec.CommandContext(ctx, probe)
-		cmd.Env = append(os.Environ(), "SHARDS_ONLINE_URL=ws://"+url+playPath)
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("native transport: %s %v", out, err)
+		fileDir := filepath.Join(t.TempDir(), "login")
+		run := func(args ...string) {
+			t.Helper()
+			cmd := exec.CommandContext(ctx, probe, args...)
+			cmd.Env = append(os.Environ(), "SHARDS_ONLINE_URL=ws://"+url+playPath, "SHARDS_TEST_LOGIN_PATH="+fileDir)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("native transport %v: %s %v", args, out, err)
+			}
 		}
-		t.Log(string(out))
+		run()
+		run("restore")
+		crash()
+		run("offline")
+		start()
+		run("logout")
+		run("signed-out")
+		t.Log("native device login survived app restart, offline launch and service restart, then signed out")
 	}
 	login := func(name, op string) string {
 		payload, _ := json.Marshal(loginRequest{Name: name, Password: "local-only trial for " + name})

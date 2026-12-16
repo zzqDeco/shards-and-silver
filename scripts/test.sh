@@ -5,6 +5,7 @@ scripts/deps.sh macosx
 scripts/libs.sh macosx
 scripts/generate.sh build/macosx
 scripts/zig.sh test src/hud.zig -lc
+scripts/zig.sh test src/login_test.zig -lc --test-filter login_test
 scripts/zig.sh test src/ui.zig -lc
 scripts/zig.sh test src/draw.zig -lc
 scripts/zig.sh test src/motion.zig -lc

@@ -40,6 +40,9 @@ func handler(a *house) http.Handler {
 
 func accountRequest(t *testing.T, h http.Handler, action, token string, body any, status int) loginResponse {
 	t.Helper()
+	if token != "" && body == nil {
+		body = struct{}{}
+	}
 	b, _ := json.Marshal(body)
 	r := httptest.NewRequest("POST", accountPath+action, bytes.NewReader(b))
 	r.Header.Set("Content-Type", "application/json")

@@ -28,7 +28,9 @@ Walk to a stool and sit down. Pick a layout with your friends. Practise while th
 | **I · Online** | Casual and Ranked each need four players on the same layout. Casual is free. Ranked shows your rank and entry cost before you confirm. |
 | **At the bar** | Open the calendar and select **Check in**. A tick marks your daily gift once the server confirms it. Stand up to explore again. |
 
-Every regular build needs a [configured endpoint](server/README.md#configure-the-game) with the [account service](server/RANKED.md) to enter, including for LAN. The session lasts for this app run. To switch accounts, press Esc on Mac or tap the pause icon on iPhone while walking, then choose **Sign out**.
+Every regular build needs a [configured endpoint](server/README.md#configure-the-game) with the [account service](server/RANKED.md) to enter, including for LAN. Sign in once on each device. The game checks your saved sign-in when it starts, even after a server update. If the server is offline, the game retries automatically. You can also choose **Try again**.
+
+On a shared Mac, sign out before leaving. To switch accounts, press Esc on Mac or tap the pause icon on iPhone while walking, then choose **Sign out**. This signs out only that device. [How the game remembers you](server/RANKED.md#remembered-devices)
 
 <details>
 <summary>Can't find a friend's table?</summary>

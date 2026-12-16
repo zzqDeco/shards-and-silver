@@ -184,7 +184,7 @@ static NSURL *endpoint() {
 - (int)read:(int)slot into:(void *)dst length:(unsigned)n {
     @synchronized(self) {
         NSData *data = inbox[slot].firstObject;
-        if (login) {playerSession=nil;return -3;}
+        if (login) return -3;
         if (!data) return ended ? -2 : failed ? -1 : 0;
         if (data.length != n) return -1;
         [data getBytes:dst length:n];
@@ -208,22 +208,62 @@ static NSURL *endpoint() {
 }
 @end
 
+#include "account.inl"
+
 static SSRelay *current;
+static struct {
+    unsigned layout,op;
+    uint64_t reference;
+    bool retried;
+} request;
+
+static void connectRelay() {
+    [current leave];
+    current=[SSRelay new];
+    [current open:endpoint() layout:request.layout operation:request.op reference:request.reference];
+}
+
+// The authority sends I only before accepting a hello. Retry that original
+// hello once, never an accepted move, a socket close or an ambiguous error.
+static int authenticated(int result) {
+    if(result!=-3)return result;
+    if(!deviceToken){playerSession=nil;return -3;}
+    if(request.retried)return -1;
+    if(renewing)return 0;
+    renewing=true;
+    SSRelay *rejected=current;
+    NSString *device=deviceToken;
+    accountPost(@"login",@{},device,^(NSInteger http,NSDictionary *reply){
+        if(deviceToken!=device)return; // signed out or switched during the request
+        renewing=false;
+        if(http==401){
+            forgetDevice(device);
+            clearLogin();
+            status=Ready;
+            return;
+        }
+        if(current==rejected)request.retried=true;
+        if(http!=200 || !validToken(reply[@"session"]))return;
+        playerSession=reply[@"session"];
+        if(current==rejected)connectRelay();
+    });
+    return 0;
+}
 
 extern "C" int relay_configured() {
     static const bool available = endpoint() != nil;
     return available;
 }
 extern "C" void relay_open(unsigned layout, unsigned op, uint64_t reference) {
-    [current leave];
-    current = [SSRelay new];
-    [current open:endpoint() layout:layout operation:op reference:reference];
+    if(renewing && current && op=='U' && request.op==op && request.reference==reference)return;
+    request={layout,op,reference,false};
+    connectRelay();
 }
 extern "C" uint64_t relay_match() { return [current matchID]; }
 extern "C" int relay_progress(uint32_t *dst) { return [current progress:dst]; }
-extern "C" int relay_status() { return [current status]; }
+extern "C" int relay_status() { return authenticated([current status]); }
 extern "C" int relay_read(int slot,void *p,unsigned n) {
-    return [current read:slot into:p length:n];
+    return authenticated([current read:slot into:p length:n]);
 }
 extern "C" void relay_write(const void *p,unsigned n) {
     @autoreleasepool { [current send:[NSData dataWithBytes:p length:n]]; }
@@ -232,5 +272,3 @@ extern "C" void relay_close() {
     [current leave];
     current = nil;
 }
-
-#include "account.inl"

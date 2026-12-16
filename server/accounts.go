@@ -12,6 +12,7 @@ import (
 	"errors"
 	"io"
 	"mime"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -49,9 +50,11 @@ type loginResponse struct {
 	player   string
 	Active   *activeSeat `json:"active,omitempty"`
 	Session  string      `json:"session"`
+	Device   string      `json:"device,omitempty"`
 	Recovery string      `json:"recovery,omitempty"`
 }
 type session struct {
+	device  [32]byte
 	id      string
 	expires time.Time
 	ctx     context.Context
@@ -61,13 +64,16 @@ type house struct {
 	book  *standings
 	rules tokenRules
 	now   func() time.Time
-	// One expensive verification at a time, independent of physics and scores.
-	gate     chan struct{}
-	mu       sync.Mutex
-	sessions map[[32]byte]session
-	since    time.Time
-	attempts map[string]int
-	total    int
+	// Both indices share the book lock and are rebuilt from the validated
+	// snapshot at startup. Resuming a device never scans unrelated wallets.
+	devices    map[[32]byte]string
+	names      map[string]string
+	deviceGate chan struct{}
+	gate       chan struct{}
+	mu         sync.Mutex
+	sessions   map[[32]byte]session
+	since      time.Time
+	attempts   map[string]int
 }
 
 func newHouse(s *standings, p tokenRules) (*house, error) {
@@ -77,23 +83,44 @@ func newHouse(s *standings, p tokenRules) (*house, error) {
 	if err := s.cancel(0); err != nil {
 		return nil, err
 	}
-	return &house{book: s, rules: p, now: time.Now, gate: make(chan struct{}, 1), sessions: map[[32]byte]session{}, attempts: map[string]int{}}, nil
+	a := &house{book: s, rules: p, now: time.Now, gate: make(chan struct{}, 2), deviceGate: make(chan struct{}, 4),
+		sessions: map[[32]byte]session{}, attempts: map[string]int{}, devices: map[[32]byte]string{}, names: map[string]string{}}
+	for _, w := range s.Ledger.Players {
+		a.index(wallet{}, w)
+	}
+	return a, nil
 }
-func (a *house) allowed(name string) bool {
+func (a *house) index(old, w wallet) {
+	for _, g := range old.Devices {
+		delete(a.devices, g.Digest)
+	}
+	for _, g := range w.Devices {
+		a.devices[g.Digest] = w.ID
+	}
+	a.names[w.Name] = w.ID
+}
+
+// Only use the TCP peer. Untrusted forwarding headers must not reset limits.
+// The reverse proxy can be a shared peer, so give it a separate, larger budget.
+func (a *house) allowed(addr, name string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		host = addr
+	}
+	peer := "peer:" + host
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := a.now()
-	if now.Sub(a.since) >= time.Minute {
+	if now.Before(a.since) || now.Sub(a.since) >= time.Minute {
 		a.since = now
 		clear(a.attempts)
-		a.total = 0
 		a.prune(now)
 	}
-	if a.total >= 40 || a.attempts[name] >= 8 {
+	if a.attempts[peer] >= 120 || a.attempts[name] >= 8 || len(a.attempts) >= 8192 {
 		return false
 	}
 	a.attempts[name]++
-	a.total++
+	a.attempts[peer]++
 	return true
 }
 func (a *house) prune(now time.Time) {
@@ -118,8 +145,11 @@ func (a *house) identify(r *http.Request) string {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.prune(a.now())
-	return a.sessions[key].id
+	s := a.sessions[key]
+	if !a.now().Before(s.expires) {
+		return ""
+	}
+	return s.id
 }
 
 // Register a connection for immediate revocation on logout or recovery.
@@ -129,7 +159,7 @@ func (a *house) bind(r *http.Request, id string, cancel context.CancelFunc) func
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	s, ok := a.sessions[key]
-	if !ok || s.id != id {
+	if !ok || s.id != id || !a.now().Before(s.expires) {
 		cancel()
 		return func() {}
 	}
@@ -147,114 +177,131 @@ var errDenied = errors.New("account request rejected")
 
 // Registration, recovery-code rotation and the initial credit each share
 // one durable transaction. The secret material itself is never logged.
-func (a *house) authenticate(action string, v loginRequest) (loginResponse, error) {
+func (a *house) authenticate(action string, v loginRequest, remember bool) (loginResponse, error) {
 	var reply loginResponse
 	s := a.book
 	s.mu.Lock()
-	var w wallet
-	for _, candidate := range s.Ledger.Players {
-		if candidate.Name == v.Name {
-			w = candidate
-			break
-		}
+	if s.failed != nil {
+		s.mu.Unlock()
+		return reply, s.failed
 	}
+	w := s.Ledger.Players[a.names[v.Name]]
 	s.mu.Unlock()
-	existing := w.ID != ""
 	salt := w.Login.Salt
 	if action != "login" {
 		rand.Read(salt[:])
 	}
-	verifier := derive(v.Password, salt)
+	verified := derive(v.Password, salt)
+
+	// Serialize issuance with recovery and sign-out, without holding the
+	// standings lock during password derivation. Keep concurrent payouts.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failed != nil {
+		return reply, s.failed
+	}
+	current, exists := s.Ledger.Players[w.ID]
+	previous := current
 	switch action {
 	case "login":
-		if subtle.ConstantTimeCompare(verifier.Hash[:], w.Login.Hash[:]) != 1 || !existing {
+		if subtle.ConstantTimeCompare(verified.Hash[:], current.Login.Hash[:]) != 1 || !exists {
 			return reply, errDenied
 		}
-	case "register", "recover":
-		if action == "register" {
-			if existing {
-				return reply, errDenied
-			}
-			w.Name = v.Name
-			w.ID = hex.EncodeToString(randomBytes(16))
-		} else {
-			code := sha256.Sum256([]byte(v.Recovery))
-			if !existing || subtle.ConstantTimeCompare(code[:], w.Recovery[:]) != 1 {
-				return reply, errDenied
-			}
+	case "recover":
+		code := sha256.Sum256([]byte(v.Recovery))
+		if !exists || subtle.ConstantTimeCompare(code[:], current.Recovery[:]) != 1 {
+			return reply, errDenied
 		}
-		reply.Recovery = base64.RawURLEncoding.EncodeToString(randomBytes(24))
-		if err := a.writeIdentity(action, w, verifier, sha256.Sum256([]byte(reply.Recovery))); err != nil {
-			return loginResponse{}, err
+		current.Devices = nil
+	case "register":
+		if a.names[v.Name] != "" {
+			return reply, errDenied
 		}
+		current.Name = v.Name
+		current.ID = hex.EncodeToString(randomBytes(16))
 	default:
 		return reply, errDenied
 	}
-	reply.player = w.ID
-	reply.Session = base64.RawURLEncoding.EncodeToString(randomBytes(32))
+	if action != "login" {
+		reply.Recovery = base64.RawURLEncoding.EncodeToString(randomBytes(24))
+		current.Login = verified
+		current.Recovery = sha256.Sum256([]byte(reply.Recovery))
+	}
+	var device, evicted [32]byte
+	if remember {
+		reply.Device = base64.RawURLEncoding.EncodeToString(randomBytes(32))
+		device = sha256.Sum256([]byte(reply.Device))
+		evicted = current.remember(device, a.now())
+	}
+	if action != "login" || remember {
+		next := s.Ledger.clone()
+		next.Players[current.ID] = current
+		if action == "register" {
+			next.post(current.ID, "welcome", 0, a.rules.Initial, a.now())
+		}
+		if err := s.commitLedger(next); err != nil {
+			return loginResponse{}, err
+		}
+		a.index(previous, current)
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if action == "recover" {
-		for key, other := range a.sessions {
-			if other.id == w.ID {
-				delete(a.sessions, key)
-				other.close()
-			}
-		}
+	if action == "recover" || evicted != [32]byte{} {
+		a.endSessions(current.ID, evicted)
 	}
-	life, closeSession := context.WithTimeout(context.Background(), 12*time.Hour)
-	a.sessions[sha256.Sum256([]byte(reply.Session))] = session{w.ID, a.now().Add(12 * time.Hour), life, closeSession}
+	a.issue(&reply, current.ID, device)
 	return reply, nil
 }
 
 func randomBytes(n int) []byte { b := make([]byte, n); rand.Read(b); return b }
 
-func (a *house) writeIdentity(action string, w wallet, v verifier, recovery [32]byte) error {
-	s := a.book
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	next := s.Ledger.clone()
-	if action == "recover" {
-		// Keep any awards, claims and entry holds accrued during derivation.
-		current := next.Players[w.ID]
-		if current.Recovery != w.Recovery {
-			return errDenied
-		}
-		w = current
-	} else {
-		for _, other := range next.Players {
-			if other.Name == w.Name {
-				return errDenied
-			}
-		}
-	}
-	w.Login = v
-	w.Recovery = recovery
-	next.Players[w.ID] = w
-	if action == "register" {
-		next.post(w.ID, "welcome", 0, a.rules.Initial, a.now())
-	}
-	return s.commitLedger(next)
-}
-
 func (a *house) account(w http.ResponseWriter, r *http.Request, l *league) {
 	w.Header().Set("Cache-Control", "no-store")
 	op := r.PathValue("action")
-	if op == "logout" {
-		if key, ok := bearer(r); ok {
-			a.mu.Lock()
-			if s, ok := a.sessions[key]; ok {
-				delete(a.sessions, key)
-				s.close()
-			}
-			a.mu.Unlock()
-		}
-		w.WriteHeader(http.StatusNoContent)
+	kind, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if kind != "application/json" || (op != "register" && op != "login" && op != "recover" && op != "logout") {
+		w.WriteHeader(400)
 		return
 	}
-	kind, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if kind != "application/json" || (op != "register" && op != "login" && op != "recover") {
-		w.WriteHeader(400)
+	if op == "logout" || (op == "login" && len(r.Header.Values("Authorization")) != 0) {
+		key, ok := bearer(r)
+		if !ok {
+			w.WriteHeader(401)
+			return
+		}
+		d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 128))
+		d.DisallowUnknownFields()
+		var empty *struct{}
+		if d.Decode(&empty) != nil || empty == nil || d.Decode(&empty) != io.EOF {
+			w.WriteHeader(400)
+			return
+		}
+		if !a.allowed(r.RemoteAddr, op+":"+string(key[:])) {
+			w.WriteHeader(429)
+			return
+		}
+		select {
+		case a.deviceGate <- struct{}{}:
+		default:
+			w.WriteHeader(429)
+			return
+		}
+		if op == "logout" {
+			err := a.signOut(key)
+			<-a.deviceGate
+			switch {
+			case errors.Is(err, errDenied):
+				w.WriteHeader(401)
+			case err != nil:
+				w.WriteHeader(503)
+			default:
+				w.WriteHeader(http.StatusNoContent)
+			}
+			return
+		}
+		body, err := a.resumeDevice(key)
+		<-a.deviceGate
+		respondLogin(w, l, body, err)
 		return
 	}
 	var input loginRequest
@@ -269,18 +316,22 @@ func (a *house) account(w http.ResponseWriter, r *http.Request, l *league) {
 		w.WriteHeader(400)
 		return
 	}
+	if !a.allowed(r.RemoteAddr, "user:"+input.Name) {
+		w.WriteHeader(429)
+		return
+	}
 	select {
 	case a.gate <- struct{}{}:
-		defer func() { <-a.gate }()
 	default:
 		w.WriteHeader(429)
 		return
 	}
-	if !a.allowed(input.Name) {
-		w.WriteHeader(429)
-		return
-	}
-	body, err := a.authenticate(op, input)
+	body, err := a.authenticate(op, input, r.Header.Get("X-Shards-Remember") == "1")
+	<-a.gate
+	respondLogin(w, l, body, err)
+}
+
+func respondLogin(w http.ResponseWriter, l *league, body loginResponse, err error) {
 	if err != nil {
 		if errors.Is(err, errDenied) {
 			w.WriteHeader(401)
