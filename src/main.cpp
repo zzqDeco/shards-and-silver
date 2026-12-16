@@ -101,6 +101,9 @@ int main(int argc,char **argv) try {
     SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS,"0");
     if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS)||SDL_Vulkan_LoadLibrary(nullptr))
         throw std::runtime_error(SDL_GetError());
+    // SDL2 enables the Cocoa field editor on video init. Movement uses
+    // physical scancodes and must never start an IME composition.
+    SDL_StopTextInput();
     Uint32 flags=SDL_WINDOW_VULKAN|SDL_WINDOW_ALLOW_HIGHDPI|((background||TARGET_OS_IPHONE)?SDL_WINDOW_HIDDEN:SDL_WINDOW_SHOWN);
     if(!windowed)flags|=SDL_WINDOW_FULLSCREEN_DESKTOP;
     SDL_Window *win=SDL_CreateWindow("Shards & Silver",SDL_WINDOWPOS_CENTERED_DISPLAY(0),SDL_WINDOWPOS_CENTERED_DISPLAY(0),1280,720,flags);
@@ -240,6 +243,8 @@ int main(int argc,char **argv) try {
         input.dt=std::min(.067f,float(stm_sec(stm_laptime(&last))));
 #ifdef SHARDS_TEST
         if(session.replay){
+            if(SDL_IsTextInputActive() || SDL_EventState(SDL_TEXTEDITING,SDL_QUERY)==SDL_ENABLE)
+                throw std::runtime_error("Gameplay started text composition");
             input.dt=1.f/session.fps;
             input.touch=syntheticTouch;
         }
