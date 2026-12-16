@@ -35,13 +35,8 @@ fn piece(g: *const r.Game, index: usize, a: d.T, landed: bool) void {
 }
 
 fn room(g: *const r.Game) void {
-    const buy: f32 = switch (g.phase) {
-        .opening, .welcome, .returning => 0,
-        .buy => g.time,
-        else => 3.85,
-    };
     hall.room(g);
-    knights.keeper(layout.keeper, g.clock, buy, if (g.phase == .welcome) g.inn.reply else 0);
+    knights.keeper(layout.keeper, g.clock, g.phase != .opening and g.phase != .welcome and g.phase != .returning, if (g.phase == .welcome) g.inn.reply else 0);
     hall.overhead(g.clock);
 }
 
@@ -60,7 +55,7 @@ const lanTable = layout.tableEdge.move(0, 0, -r.halfL * r.sceneScale).scale(r.sc
 
 pub fn draw(g: *r.Game, dt: f32) void {
     switch (g.phase) {
-        .opening, .welcome, .buy, .choose => {
+        .opening, .welcome, .choose => {
             room(g);
             player.draw(g);
             if (g.phase != .opening or d.scene.eye[2] < 19) {

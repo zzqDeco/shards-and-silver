@@ -662,7 +662,7 @@ pub fn draw(g: *const r.Game, in: d.Input) void {
     if (g.help) return guide(g, in.touch != 0);
     if (g.training) return practice(g, in);
     switch (g.phase) {
-        .opening, .buy, .setting, .returning => return,
+        .opening, .setting, .returning => return,
         .welcome => {
             if (g.inn.mode == .floor and in.touch == 0) {
                 if (g.inn.nearby()) |seat| {

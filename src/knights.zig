@@ -647,17 +647,10 @@ pub fn server(g: *const r.Game) void {
     palmOpen(root.move(hand[0], hand[1], hand[2]).roll(-reach * 0.34), 1, 0.41 * (1 - sweep));
 }
 
-pub fn keeper(base: T, time: f32, buy: f32, reply: f32) void {
-    const reach = d.ease((buy - 0.95) / 0.3);
-    const gather = d.ease((buy - 1.25) / 0.53);
-    const tuck = d.ease((buy - 1.78) / 0.42);
-    const paid = d.ease((buy - 2.41) / 0.28);
-    const pocket = tuck - paid;
-    const collect = reach - gather;
-    const nod = @sin(d.pi * gather) + @sin(reply * d.pi) * @sin(reply * d.tau);
+pub fn keeper(base: T, time: f32, atTable: bool, reply: f32) void {
+    const nod = @sin(reply * d.pi) * @sin(reply * d.tau);
     const bounce = 0.025 * @sin(time * 2.184);
-    const offer = d.ease((buy - 1.68) / 0.62) - d.ease((buy - 2.47) / 0.57);
-    const torso = base.move(0, 1.923 + bounce, -0.226).pitch(0.045 + collect * 0.064 + 0.062 * offer);
+    const torso = base.move(0, 1.923 + bounce, -0.226).pitch(0.045);
     for (r.sides) |side| {
         box(base.move(side * 0.333, 0.985, -0.205), 0.552, 1.786, 0.524, 0x3e2b32, .cloth);
         box(base.move(side * 0.333, 0.144, -0.125), 0.569, 0.281, 0.815, umber, .leather);
@@ -676,35 +669,21 @@ pub fn keeper(base: T, time: f32, buy: f32, reply: f32) void {
         for (0..4) |j| rect(strap, 0, 0.104 * fl(j) - 0.092, 0.036, 0.022, 0.048, 0.021, linen, .cloth);
     }
     cyl(torso.move(0, 1.403, 0), 0.317, 0.449, 10, face, .flat);
-    const chin = torso.move(0, 1.86, 0.015).yaw(-0.116 + 0.06 * @sin(time * 1.19) + 0.216 * collect + 0.174 * offer).pitch(0.048 + 0.198 * collect + 0.182 * nod - 0.035 * offer);
-    innkeeperFace(chin, time, 0.448 + 0.552 * paid);
+    const chin = torso.move(0, 1.86, 0.015).yaw(-0.116 + 0.06 * @sin(time * 1.19)).pitch(0.048 + 0.182 * nod);
+    innkeeperFace(chin, time, if (atTable) 1 else 0.448);
 
-    // Take the bowl opposite the handle. The player's fingers close on
-    // that handle before the keeper opens his palm and waves them on.
+    // A single greeting as the door opens, then a nod at check-in.
     const salute = d.ease((time - 3.21) / 0.53) * (1 - d.ease((time - 4.62) / 0.74));
     const wave = @sin(4.45 * time) * 0.13 * salute;
-    const hold = d.ease((buy - 1.02) / 0.61) - d.ease((buy - 2.35) / 0.35);
-    const mug = player.handoff(buy);
-    const bowl = localPoint(base, mug.at(v(-0.438, -0.069, -0.141)));
-    const free = v(-1.044 - 0.145 * salute + wave, 3.105 + 0.661 * salute, 0.72 - 0.114 * salute);
-    const wrist = d.mix(free, bowl, hold) + v(-0.233, 0.119, 0) * s(@sin(hold * d.pi));
+    const wrist = v(-1.044 - 0.145 * salute + wave, 3.105 + 0.661 * salute, 0.72 - 0.114 * salute);
     const shoulder = localPoint(base, torso.at(v(-0.821, 1.139, 0.033)));
-    const crook = (shoulder + wrist) * s(0.5) + v(-0.207, -0.055, -0.081);
-    sleeve(base, shoulder, d.mix(v(-1.133, 2.86 + 0.14 * salute, 0.18), crook, hold), wrist);
-    const palm = base.move(wrist[0], wrist[1], wrist[2]).yaw(-0.28 * hold).roll(2.75 + wave * 2.25 - 1.18 * hold).pitch(1.327 * salute);
-    palmOpen(palm, -1, 0.316 * (1 - salute) + 0.524 * hold);
+    sleeve(base, shoulder, v(-1.133, 2.86 + 0.14 * salute, 0.18), wrist);
+    const palm = base.move(wrist[0], wrist[1], wrist[2]).roll(2.75 + wave * 2.25).pitch(1.327 * salute);
+    palmOpen(palm, -1, 0.316 * (1 - salute));
 
-    // Follow the coins back to the lip, then turn the wrist across the apron.
-    // Draw the elbow behind the cuff, leaving the fingers above the oak.
-    const grip = v(0.2, 2.945, 1.368);
     const idle = v(0.862 + 0.24 * @sin(time * 1.4), 2.934 + 0.025 * @cos(time * 2.8) + 0.46 * @sin(reply * d.pi), 0.855 + 0.10 * @cos(time * 1.4));
-    const take = d.mix(idle, grip, reach) + v(0, 0.173 * @sin(reach * d.pi), 0);
-    const sweep = d.mix(take, v(0.13, 3.022, 0.701), gather);
-    const stow = d.mix(sweep, v(0.58, 2.977, 0.692), tuck) + v(0, 0.104, 0.09) * s(@sin(d.pi * tuck));
-    const hand = d.mix(stow, idle, paid);
-    const elbow = v(1.104 - 0.398 * collect, 3.035 + 0.11 * collect, 0.367 + 0.516 * collect - 0.132 * pocket);
-    sleeve(base, localPoint(base, torso.at(v(0.827, 1.14, 0.05))), elbow, hand);
-    palmOpen(base.move(hand[0], hand[1], hand[2]).yaw(-0.208 - 0.48 * pocket).pitch(-0.10 * pocket), 1, 0.433 + 0.511 * (gather - paid));
+    sleeve(base, localPoint(base, torso.at(v(0.827, 1.14, 0.05))), v(1.104, 3.035, 0.367), idle);
+    palmOpen(base.move(idle[0], idle[1], idle[2]).yaw(-0.208), 1, 0.433);
 }
 
 // Bar guests wear travelling clothes. The table silhouettes and heraldry stay unique.

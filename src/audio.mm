@@ -96,12 +96,6 @@ void trigger(Event e){
             note(330,a,7,.08,-325); note(114,a,14,.38,0,.21); break;
         case 5:
             note(392,a,6,.012); note(494,a*.77,5,0,0,.13); note(587,a,6,0,0,.24); break;
-        case 6: // sabatons
-            note(88,a,19,.47); note(527,a*.41,36,.075,0,.053); break;
-        case 7: // the innkeeper's two coins
-            note(1568,a*.78,12,.06); note(2396,a*.43,18,.09);
-            note(1976,a*.85,10,.03,0,.082); note(2964,a*.4,17,.05,0,.082);
-            note(134,a*.5,44,.53,0,.113); break;
         case 8: // hollow tankard, then a glug
             note(108*pitch,a,16,.22,-70); note(515*pitch,a*.69,23,.09);
             note(327,a*.5,24,.18,1343,.048); note(439,a*.29,39,.3,2077,.089); break;

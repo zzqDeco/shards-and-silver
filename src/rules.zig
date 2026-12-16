@@ -18,7 +18,8 @@ extern fn body_hits([*]d.Hit) c_int;
 pub extern fn sound(c_int, f32) void;
 pub extern fn sound_mute(c_int) void;
 extern fn printf([*:0]const u8, ...) c_int;
-pub const State = enum(c_int) { welcome, choose, walk, arrive, aim, rolling, settle, finish, buy, wait, opening, returning, setting };
+// Protocol 11 reserves value 8 for the retired counter sequence.
+pub const State = enum(c_int) { welcome, choose, walk, arrive, aim, rolling, settle, finish, wait = 9, opening, returning, setting };
 pub const stepsPerSecond = 120;
 pub const openSeconds = 5.0;
 pub const walkSeconds = 1.94;
@@ -596,7 +597,7 @@ pub fn update(g: *Game, input: d.Input) void {
         }
         return;
     }
-    const menu = g.phase != .buy and g.phase != .choose;
+    const menu = g.phase != .choose;
     if (menu and toolbar(g, input)) return;
     const cancelled = inputDriver.cancelRequested(g, input);
     if (!cancelled and (input.keys & 1 != 0 or (g.phase != .welcome and menu and press and ui.back.hot(input)))) {
@@ -604,7 +605,7 @@ pub fn update(g: *Game, input: d.Input) void {
             g.inn.back();
             return;
         }
-        g.enter(if (g.phase == .buy or g.phase == .choose) .welcome else .returning);
+        g.enter(if (g.phase == .choose) .welcome else .returning);
         sound(0, 0.55);
         return;
     }
@@ -620,11 +621,6 @@ pub fn update(g: *Game, input: d.Input) void {
                 return;
             }
             @import("inn.zig").tick(g, input);
-        },
-        .buy => {
-            for ([_]f32{ 0.79, 0.89, 0.96, 1.04, 1.53 }) |t| if (crossed(g, dt, t)) sound(7, 0.54);
-            if (g.time >= 2.39 and g.time - dt < 2.39) sound(8, 0.30);
-            if (g.time >= 3.85) g.enter(.choose);
         },
         .choose, .wait => {}, // Only the network layer can assign a seat or start a match.
         .walk => {

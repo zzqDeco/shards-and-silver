@@ -745,7 +745,7 @@ fn membership(g: *r.Game) void {
 }
 
 pub fn update(g: *r.Game, in: d.Input) void {
-    if (g.phase == .opening or g.phase == .welcome or g.phase == .buy or g.phase == .returning) {
+    if (g.phase == .opening or g.phase == .welcome or g.phase == .returning) {
         if (g.phase == .welcome and (g.inn.mode == .entry or g.inn.mode == .gift)) {
             switch (account_poll()) {
                 1 => return,

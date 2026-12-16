@@ -30,8 +30,6 @@ fn pan(a: f32, b: f32, t: f32) f32 {
     return a + (@mod(b - a + d.pi, d.tau) - d.pi) * t;
 }
 
-// Pitch down is positive. Keeping yaw separate from pitch also lets us leave
-// a vertical overhead view without guessing which way the player is facing.
 pub const View = struct {
     eye: V,
     yaw: f32,
@@ -89,14 +87,7 @@ fn opening(g: *const r.Game) View {
     return view.blend(roam(g), turn);
 }
 
-const takeAway = View{ .eye = v(9.74, 2.62, 8.92), .yaw = 1.09, .pitch = 0.22, .zoom = 1.64, .bar = 1 };
-fn counter(g: *const r.Game) View {
-    const pay = atBar(r.bar.at(v(-0.76, 2.20, 2.63)), r.bar.at(v(-0.14, 1.02, -0.71)), 1.88);
-    if (g.time < 0.55) return stool(g.clock).blend(pay, ease(g.time / 0.55));
-    const handoff = atBar(r.bar.at(v(-0.35, 2.23, 2.87)), r.bar.at(v(0.25, 1.22, -0.42)), 1.65);
-    return pay.blend(handoff, span(g.time, 1.42, 2.11)).blend(takeAway, span(g.time, 2.97, 3.85));
-}
-
+const aisleStart = View{ .eye = v(9.74, 2.62, 8.92), .yaw = 1.09, .pitch = 0.22, .zoom = 1.64, .bar = 1 };
 // Each client occupies this same south-side chair. Only the board is rotated.
 fn board(g: *const r.Game, hall: View) View {
     var a = hall;
@@ -115,19 +106,18 @@ fn tray(g: *const r.Game) View {
 // Pivot out of the stool, walk behind the near edge, then enter the
 // pulled-out chair from its right. The return follows the same aisle.
 const beside = 2.26;
-fn path(g: *const r.Game, p: f32, back: bool) View {
+fn returnPath(g: *const r.Game, p: f32) View {
     const step = span(p, 0, beside);
     const aisle = span(p, 0, 0.97);
-    const z = if (g.inn.mode == .online) lerp(takeAway.eye[2], 14.43, step) else takeAway.eye[2] + 0.86 * aisle - 0.37 * span(p, 1.54, beside);
+    const z = if (g.inn.mode == .online) lerp(aisleStart.eye[2], 14.43, step) else aisleStart.eye[2] + 0.86 * aisle - 0.37 * span(p, 1.54, beside);
     const walk = span(p, 0, 0.31) * (1 - span(p, beside - 0.30, beside));
     const head = lerp(2.62, 2.94, aisle) + 0.031 * @sin((p - 0.28) * d.tau / 0.46) * walk;
-    const outward = takeAway.yaw - 2.49 * span(p, 0, 1.40) + 0.79 * span(p, 1.38, beside);
-    const home = takeAway.yaw + 0.65 * span(p, 0, 1.31);
+    const home = aisleStart.yaw + 0.65 * span(p, 0, 1.31);
     return board(g, .{
-        .eye = v(lerp(takeAway.eye[0], if (g.inn.mode == .online) 5.58 else 0.02, step), head, z),
-        .yaw = if (back) home else outward,
+        .eye = v(lerp(aisleStart.eye[0], if (g.inn.mode == .online) 5.58 else 0.02, step), head, z),
+        .yaw = home,
         .pitch = 0.22 - 0.049 * aisle + 0.209 * span(p, 1.48, beside),
-        .zoom = lerp(takeAway.zoom, 1.46, step),
+        .zoom = lerp(aisleStart.zoom, 1.46, step),
         .bar = 1 - step,
     });
 }
@@ -176,7 +166,6 @@ pub fn enter(g: *const r.Game) View {
     return switch (g.phase) {
         .opening => opening(g),
         .welcome, .choose => roam(g),
-        .buy => counter(g),
 
         .walk => walkIn(g, g.time),
         .wait => tray(g),
@@ -213,7 +202,7 @@ pub fn leave(g: *const r.Game, from: View) View {
         const age = beside * (1 - d.clamp((p - 2.20) / (r.returnSeconds - 3.33)));
         const stand = span(p, 1.48, 2.20);
         const reach = from.blend(retrieve(g), span(p, 0, 0.84));
-        const step = path(g, age, true);
+        const step = returnPath(g, age);
         view = reach.blend(step, stand);
         view.eye[1] += 0.31 * @sin(d.pi * stand);
         view.yaw = pan(reach.yaw, step.yaw, span(p, 1.74, 2.69));

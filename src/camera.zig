@@ -250,7 +250,7 @@ pub fn obstructs(g: *const r.Game, index: usize) bool {
 
 pub fn update(g: *r.Game, f: *d.Frame, dt: f32) void {
     switch (g.phase) {
-        .opening, .welcome, .buy, .choose, .walk, .wait, .arrive, .setting => {
+        .opening, .welcome, .choose, .walk, .wait, .arrive, .setting => {
             if (g.phase == .setting) {
                 g.camera.rig = seat(g, g.localPlayer());
                 const seated = journey.View.toward(g.camera.rig.eye(), g.camera.rig.target(), g.camera.rig.zoom);
