@@ -4,7 +4,6 @@ const m = @import("models.zig");
 const r = @import("rules.zig");
 const table = @import("table.zig");
 const staging = @import("staging.zig");
-const player = @import("player.zig");
 const T = d.T;
 const V = d.V;
 const v = d.v;
@@ -240,12 +239,8 @@ const Motion = struct {
     grasp: f32 = 0,
     hold: f32 = 0,
     serve: f32 = 0,
-    gesture: ?staging.Hand = null,
     lean: f32 = 0,
     tilt: f32 = 0,
-    shift: V = d.zero,
-    turn: f32 = 0,
-    lead: V = d.zero,
 };
 fn localPoint(base: T, p: V) V {
     const a = p - base.p;
@@ -256,8 +251,7 @@ fn arm(base: T, body: T, id: usize, side: f32, a: Motion) void {
     const acting = (side < 0) == (a.finger[0] < 0);
     const point = if (acting) a.windup else 0;
     const reach = if (acting) a.release else 0;
-    var socket = body.move(side * 0.949, 1.204, 0.016);
-    if (side < 0) socket.p += base.dir(a.lead) else socket.p += base.z * s(0.49 * @abs(@sin(a.turn)));
+    const socket = body.move(side * 0.949, 1.204, 0.016);
     const pads = socket.roll(side * (0.18 + 0.106 * a.sit));
     for (0..3) |i| {
         const k = fl(i);
@@ -312,13 +306,6 @@ fn arm(base: T, body: T, id: usize, side: f32, a: Motion) void {
         elbow = d.mix(elbow, (hand + shoulder) * s(0.5) + v(side * 0.128, -0.319, 0), grasp);
         forward = d.norm(d.mix(forward, base.dir(along), grasp));
     }
-    const gesture = if (side < 0) a.gesture else null;
-    if (gesture) |move| {
-        const wrist = localPoint(base, move.wrist.p);
-        hand = d.mix(hand, wrist, move.reach) + v(0, 0.194, -0.294) * s(@sin(d.pi * move.reach));
-        const bent = (wrist + shoulder) * s(0.5) + v(-0.226, -0.136 + 0.302 * d.ease((wrist[2] - 0.64) / 1.37), -0.134);
-        elbow = d.mix(elbow, bent, move.reach);
-    }
     const upper = link(base, elbow, shoulder);
     tube(upper, 0.208, 0.272, length(shoulder - elbow), 8, iron, .metal);
     cyl(upper.move(0, -0.046, 0), 0.259, 0.106, 8, umber, .leather);
@@ -330,23 +317,17 @@ fn arm(base: T, body: T, id: usize, side: f32, a: Motion) void {
     tube(wrist, 0.198, 0.238, len, 8, steel, .metal);
     cyl(wrist.move(0, -0.391 * len, 0), 0.228, 0.093, 8, gold, .brass);
     cyl(wrist.move(0, 0.158 * len, 0), 0.233, 0.081, 8, iron, .metal);
-    var palm = T{ .p = base.at(hand), .x = d.cross(d.Y, forward), .y = base.y, .z = forward };
-    var curl = grip + grasp;
-    if (gesture) |move| {
-        palm.z = d.norm(d.mix(palm.z, move.wrist.z, move.reach));
-        palm.x = d.norm(d.cross(d.mix(palm.y, move.wrist.y, move.reach), palm.z));
-        palm.y = d.cross(palm.z, palm.x);
-        curl = move.grip * move.reach;
-    }
+    const palm = T{ .p = base.at(hand), .x = d.cross(d.Y, forward), .y = base.y, .z = forward };
+    const curl = grip + grasp;
     const bend = (1.1 * (1 - a.sit) + angle * point) * (1 - grip - grasp);
     gauntlet(palm.pitch(bend).roll(-side * d.pi * 0.5 * grip), id, side, point, curl);
 }
 
 fn figure(base: T, id: usize, time: f32, a: Motion) void {
     const breath = @sin(time * 2.079 + fl(id) * 2);
-    const hip = a.shift + v(0, 1.957 - hipDrop * a.sit - 0.047 * @abs(a.gait), 0);
+    const hip = v(0, 1.957 - hipDrop * a.sit - 0.047 * @abs(a.gait), 0);
     const lean = 0.067 * a.sit + 0.28 * a.sit * (1 - a.sit) + 0.234 * a.windup + 0.067 * a.release + a.lean;
-    const twist = 0.162 * a.gait - (0.285 * a.windup + 0.28 * a.serve) * a.gaze + 0.017 * @sin(time * 1.379) + a.turn;
+    const twist = 0.162 * a.gait - (0.285 * a.windup + 0.28 * a.serve) * a.gaze + 0.017 * @sin(time * 1.379);
     const body = base.move(hip[0], hip[1] + 0.021 * breath, hip[2] - 0.217 * a.windup - 0.113 * a.serve).yaw(twist).pitch(lean).roll(a.tilt);
     legs(base, hip, a.gait, a.legs, plates[id]);
     mantle(body, id, a.gait, a.sit, time);
@@ -472,28 +453,6 @@ pub fn actors(g: *r.Game, dt: f32) void {
             motion.gaze += 0.39 * motion.grasp;
             if (age < 1.99) carry(g, base, id, age, &motion);
             staging.wear(id, base, 1 - sit);
-        }
-        motion.gesture = switch (g.phase) {
-            .returning => player.nudge(g, id),
-            else => null,
-        };
-        if (motion.gesture) |move| {
-            const to = localPoint(base, move.wrist.p);
-            const planar = to * v(1, 0, 1);
-            const extend = d.ease((to[2] - 0.46) / 1.57);
-            const lift = d.ease((to[1] - 2.57) / 0.83);
-            const far = d.ease((length(planar) - 1.42) / 2.22);
-            const angle = @import("std").math.atan2(to[0], to[2]);
-            // Make room beside the visor on the way up. Beyond a seated
-            // reach, push off the cushion and lead with the right shoulder.
-            const direction = d.norm(planar);
-            const rise = 0.64 * far + 0.102 * lift * extend;
-            motion.shift = v(0.61 * far * direction[0], rise, 0.041 * far * direction[2] - 0.061 * (1 - far)) * s(move.reach);
-            motion.lead = direction * s((0.29 * far + 0.08) * move.reach);
-            motion.turn = (angle + 0.68) * far * move.reach;
-            motion.lean = move.reach * (0.104 + 0.215 * extend - 0.138 * lift + 0.174 * far);
-            motion.tilt = -move.reach * (0.137 * to[0] * (1 - lift) * (1 - far) + 0.132 * lift);
-            motion.gaze += (angle * (0.43 + 0.57 * far) - motion.gaze) * move.reach - motion.turn;
         }
         figure(base, id, g.clock, motion);
         if (age < 0.39) materialize(first, base, id, age);

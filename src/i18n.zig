@@ -233,7 +233,7 @@ const english: Copy = .{
     .points = "pts",
     .rematch = "Play again",
     .wait_rematch = "Waiting for a rematch",
-    .leave = "Back to tavern",
+    .leave = "Leave table",
     .guide = "How to play",
     .touch = .{
         "Pull back on your crest and let go. Pull farther for power.",
@@ -325,7 +325,7 @@ const chinese: Copy = .{
     .out = "出局",
     .host = "开桌",
     .join = "加入好友",
-    .tavern = "酒馆",
+    .tavern = "离桌",
     .back = "返回",
     .powerLabel = "力度",
     .flick = "弹出",
@@ -353,7 +353,7 @@ const chinese: Copy = .{
     .points = "分",
     .rematch = "再来一局",
     .wait_rematch = "等待房主重开",
-    .leave = "返回酒馆",
+    .leave = "离桌",
     .guide = "弹射规则",
     .touch = .{
         "按住家徽反向回拉，松手弹出。拉得越远，力度越大。",

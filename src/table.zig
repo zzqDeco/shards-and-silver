@@ -27,66 +27,10 @@ pub fn arrivalAge(g: *const r.Game, id: usize) f32 {
     return 1.67 + (g.time - r.arriveTime(g, id));
 }
 
-// The local lens and the arriving knight pass beside the pulled-out
-// chair. Both use the same displacement when they settle onto the cushion.
 pub fn chairBack(g: *const r.Game, id: usize) f32 {
-    if (id == g.localPlayer()) {
-        const retrace = g.phase == .returning and g.turningBack();
-        if (g.phase == .walk or retrace) {
-            const t = if (retrace) g.leftAt - g.time else g.time;
-            return 1.22 * (d.ease((t - 0.56) / 0.37) - d.ease((t - 1.31) / 0.51));
-        }
-        if (g.phase == .returning and g.seated(id))
-            return 1.22 * (d.ease((g.time - 1.25) / 0.37) - d.ease((g.time - 2.16) / 0.41));
-        return 0;
-    }
     if (g.phase != .arrive or id >= g.players) return 0;
     const age = arrivalAge(g, id);
     return 1.22 * (d.ease((age - 0.33) / 0.32) - d.ease((age - 1.24) / 0.32));
-}
-
-fn chair(t: T, player: usize) void {
-    const color = ([_]u32{ 0x175657, 0x822831, 0x403365, 0x875419 })[player];
-    const floor = t.move(0, -2.453, 0);
-    d.shadow(floor, 1.18, 0.89, 90);
-    for (r.sides) |x| {
-        for (r.sides) |z| {
-            const foot = t.move(0.76 * x, -1.992, 0.543 * z);
-            box(foot, 0.172, 0.936, 0.172, walnut, .beam);
-            rect(foot, 0, -0.378, 0, 0.208, 0.158, 0.208, steel, .metal);
-            rect(foot, 0, -0.287, 0, 0.217, 0.042, 0.217, brass, .brass);
-            d.shadow(t.move(0.76 * x, -2.449, 0.543 * z), 0.26, 0.26, 114);
-        }
-        rect(t, x * 0.76, -2.079, 0, 0.106, 0.11, 1.16, oak, .wood);
-        rect(t, 0, -1.7, x * 0.608, 1.76, 0.221, 0.12, walnut, .wood);
-        rect(t, 0, -1.759, x * 0.674, 1.54, 0.03, 0.015, brass, .brass);
-    }
-    bevel(t.move(0, -1.506, 0), 2.084, 0.221, 1.669, 0.053, oak, .wood);
-    bevel(t.move(0, -1.325, 0), 2.02, 0.15, 1.58, 0.062, color, .leather);
-    for (0..9) |i| rect(t, fl(i) * 0.216 - 0.864, -1.331, 0.791, 0.045, 0.043, 0.013, gold, .brass);
-    const back = t.move(0, -0.444, -0.9).pitch(-0.067);
-    for (r.sides) |x| {
-        const post = back.move(x * 0.859, 0, 0);
-        bevel(post, 0.193, 2.115, 0.198, 0.032, oak, .beam);
-        rect(post, 0, 0.899, 0, 0.221, 0.151, 0.223, steel, .metal);
-        cyl(post.move(0, 1.033, 0), 0.154, 0.062, 8, brass, .brass);
-        d.tube(post.move(0, 1.128, 0), 0.135, 0.046, 0.14, 8, gold, .brass);
-        rect(back, x * 0.492, -0.08, 0, 0.152, 1.5, 0.154, walnut, .beam);
-    }
-    bevel(back.move(0, 0.625, 0), 1.728, 0.415, 0.169, 0.044, oak, .wood);
-    bevel(back.move(0, -0.035, 0), 0.452, 1.59, 0.142, 0.037, oak, .beam);
-    bevel(back.move(0, -0.61, 0), 1.716, 0.213, 0.183, 0.041, walnut, .wood);
-    // A single through-tenon carries the two faces of the seat plaque.
-    bevel(back.move(0, 0.593, 0), 0.751, 0.642, 0.321, 0.054, steel, .metal);
-    for (r.sides) |x| rect(back, 0.239 * x, 0.914, 0, 0.048, 0.012, 0.201, brass, .brass);
-    for (r.sides) |side| {
-        const panel = back.move(0, 0.593, 0.095 * side).yaw(if (side > 0) 0 else d.pi);
-        rect(panel, 0, 0.137, 0, 1.45, 0.032, 0.022, brass, .brass);
-        bevel(panel.move(0, 0, 0.043), 0.655, 0.557, 0.089, 0.037, brass, .brass);
-        rect(panel, 0, 0, 0.092, 0.539, 0.463, 0.021, color, .leather);
-        m.badge(panel.move(0, 0, 0.106).pitch(d.pi / 2), player, 0.036, r.colors[player]);
-        for (r.sides) |x| rect(panel, 0.61 * x, -0.019, 0, 0.067, 0.067, 0.028, gold, .brass);
-    }
 }
 
 fn joinery(t: T) void {
@@ -297,9 +241,4 @@ pub fn lobby(index: usize) void {
         rect(tag, x, 0.04, 0, 0.14, 0.02, 0.66, 0xffdf92, .brass);
         for (r.sides) |end| rect(tag, x, 0.04, 0.33 * end, 0.40, 0.02, 0.09, 0xffdf92, .brass);
     }
-}
-
-pub fn table(g: *const r.Game) void {
-    tabletop(.{});
-    for (0..r.seats.len) |id| chair(seat(id).move(0, 0, -chairBack(g, id)), id);
 }

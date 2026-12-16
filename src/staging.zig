@@ -62,7 +62,6 @@ pub fn wear(id: usize, base: T, standing: f32) void {
     relic.draw(hanging(waist, width), id, false);
 }
 
-pub const Hand = struct { wrist: T, reach: f32, grip: f32 };
 // A short fan out from the tray. Land exactly at the immutable board pose.
 pub fn pose(g: *const r.Game, index: usize, time: f32) ?T {
     const b = g.bodies[index];

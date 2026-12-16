@@ -358,9 +358,7 @@ fn sync(g: *r.Game, p: *const Snapshot, state: r.State) void {
 fn localInput(g: *r.Game, in: d.Input) void {
     g.clock += in.dt;
     if (r.toolbar(g, in) or controls.cancelRequested(g, in)) return;
-    if (in.keys & 1 != 0 or (in.pressed != 0 and (ui.back.hot(in) or
-        (g.phase == .finish and ui.leave.hot(in)))))
-    {
+    if (in.keys & 1 != 0 or (in.pressed != 0 and (if (g.phase == .finish) ui.leave.hot(in) else ui.back.hot(in)))) {
         g.enter(.returning);
         r.sound(0, 0.55);
         return;

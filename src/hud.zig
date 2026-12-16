@@ -288,7 +288,6 @@ fn welcome(g: *const r.Game, in: d.Input) void {
     text(lang.x, lang.y - 1, 21, paper, g.locale().other().copy().language);
     const w = g.words();
     const a = g.inn;
-    if (a.mode != .floor and a.mode != .menu) back(in, w.back);
     if ((a.mode == .gift or a.mode == .entry) and !a.profile.loading() and account_signed_in() != 0) button(in, ui.account, w.signOut);
     if (g.net.errorHint) |hint| {
         cut(640, 139, 640, 47, ink, 215);
@@ -336,7 +335,7 @@ fn welcome(g: *const r.Game, in: d.Input) void {
                 fitted(640, 423, 20, 637, faded, if (profile.canQueue()) w.searchInfo else w.ineligible);
             } else fitted(640, 348, 23, 625, paper, if (profile.loading()) w.dialing else if (profile.status == .signin) w.needLogin else w.noRank);
             if (!profile.loading()) button(in, ui.host, if (profile.status == .signin) w.signIn else if (profile.canQueue()) w.confirmRanked else w.practice);
-            button(in, ui.join, if (profile.status == .signin) w.practice else w.back);
+            if (profile.status == .signin) button(in, ui.join, w.practice);
         },
         .online, .lan => {
             const lan = a.mode == .lan;
@@ -392,7 +391,7 @@ fn back(in: d.Input, caption: []const u8) void {
 }
 
 fn controls(g: *const r.Game, in: d.Input) void {
-    if (g.phase != .welcome) back(in, g.words().tavern);
+    if (g.phase != .welcome and g.phase != .finish) back(in, g.words().tavern);
     plaque(ui.help.x, ui.help.y, 46, 45, if (ui.help.hot(in)) honey else bronze);
     text(ui.help.x, ui.help.y - 1, 26, honey, "?");
     plaque(ui.mute.x, ui.mute.y, 46, 45, if (ui.mute.hot(in)) honey else bronze);

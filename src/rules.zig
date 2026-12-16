@@ -24,11 +24,10 @@ pub const stepsPerSecond = 120;
 pub const openSeconds = 5.0;
 pub const walkSeconds = 1.94;
 pub const placeTime = walkSeconds - 0.32;
-pub const returnSeconds = 5.55;
+pub const returnSeconds = 1.08;
 pub const arriveSeconds = 2.38;
 pub const setSeconds = 2.54;
 pub const propTime = 1.25;
-pub const sceneScale = room.scale;
 pub fn arriveTime(g: *const Game, seat: usize) f32 {
     return 1.67 + 0.32 * fl(arrivalIndex(g, seat));
 }
@@ -77,17 +76,17 @@ fn around(p: V) [maxPlayers]V {
     for (&a, 0..) |*q, i| q.* = rotate(p, i);
     return a;
 }
-pub const seats = around(v(0, room.floor, halfW + 1.32));
-// Physics, input rays and HUD stay in table space. Rotate the room around the local chair.
-fn seatYaw(g: *const Game) f32 {
-    return -bearings[g.localPlayer()];
-}
+const innScene = @import("inn.zig");
+pub const seats = around(v(0, room.floor, innScene.stoolOffset / innScene.tableScale));
+// Preserve the selected physical chair when a queue assigns a logical seat.
+// Physics and input rays stay in the same unscaled board space.
 pub fn stageYaw(g: *const Game) f32 {
-    return seatYaw(g) + if (g.inn.mode == .online) @import("inn.zig").onlineYaw else 0;
+    const yaw = if (g.inn.seat) |seat| seat.yaw else 0;
+    return -yaw - bearings[g.localPlayer()];
 }
 pub fn stage(g: *const Game) d.T {
-    if (g.inn.mode == .online) return @import("inn.zig").onlineTable.yaw(seatYaw(g));
-    return room.tableEdge.move(0, 0, -halfL * sceneScale).yaw(stageYaw(g)).scale(sceneScale);
+    const desk = innScene.desks[@intFromBool(g.inn.mode == .lan)];
+    return (d.T{ .p = desk.stage.p }).yaw(stageYaw(g)).scale(innScene.tableScale);
 }
 pub fn boardPoint(g: *const Game, p: V) V {
     const t = stage(g);
@@ -260,12 +259,6 @@ pub const Game = struct {
     pub fn localPlayer(g: *const Game) usize {
         return if (g.training) g.practiceSeat else if (g.role == 0) 0 else g.role - 1;
     }
-    pub fn turningBack(g: *const Game) bool {
-        return g.leftFrom == .walk and g.leftAt < placeTime;
-    }
-    pub fn returnDuration(g: *const Game) f32 {
-        return if (g.turningBack()) g.leftAt + 1.13 else returnSeconds;
-    }
     pub fn locale(g: *const Game) i18n.Language {
         return g.language orelse .en;
     }
@@ -274,7 +267,7 @@ pub const Game = struct {
     }
     pub fn enter(g: *Game, state: State) void {
         if (state == .welcome) {
-            g.* = .{ .inn = if (g.phase == .returning) .atBar() else if (g.phase == .opening) .{} else g.inn, .net = g.net, .phase = .welcome, .clock = g.clock, .muted = g.muted, .language = g.language, .nextTable = g.nextTable };
+            g.* = .{ .inn = if (g.phase == .returning) g.inn.standing() else if (g.phase == .opening) .{} else g.inn, .net = g.net, .phase = .welcome, .clock = g.clock, .muted = g.muted, .language = g.language, .nextTable = g.nextTable };
             return;
         }
         if (state == .returning) {
@@ -575,10 +568,8 @@ pub fn update(g: *Game, input: d.Input) void {
 
             if (g.time >= openSeconds) g.enter(.welcome);
         } else {
-            const duration = g.returnDuration();
-            if ((!g.turningBack() and crossed(g, dt, 0.4)) or crossed(g, dt, duration - 0.91)) sound(15, 0.52);
-            footsteps(g, dt, if (g.turningBack()) 0 else 2.20, duration - 1.13);
-            if (g.time >= duration) g.enter(.welcome);
+            if (crossed(g, dt, 0.36)) sound(15, 0.52);
+            if (g.time >= returnSeconds) g.enter(.welcome);
         }
         return;
     }
@@ -605,7 +596,7 @@ pub fn update(g: *Game, input: d.Input) void {
     const menu = g.phase != .choose;
     if (menu and toolbar(g, input)) return;
     const cancelled = inputDriver.cancelRequested(g, input);
-    if (!cancelled and (input.keys & 1 != 0 or (g.phase != .welcome and menu and press and ui.back.hot(input)))) {
+    if (!cancelled and (input.keys & 1 != 0 or (g.phase != .welcome and g.phase != .finish and menu and press and ui.back.hot(input)))) {
         if (g.phase == .welcome) {
             g.inn.back();
             return;
