@@ -1,8 +1,8 @@
 #pragma once
 #include "bridge.h"
 
-// Each finger keeps its role across the whole screen until it lifts.
-// Outside the hall there is only one pointer for menus and shots.
+// Drags keep their owner across the screen. A fresh button press can
+// take over a held menu touch, and the previous lift then has no effect.
 struct Fingers {
     int64_t stick=-1, pointer=-1;
     bool active() const { return stick!=-1 || pointer!=-1; }
@@ -16,14 +16,14 @@ struct Fingers {
         in.down=in.pressed=in.released=0;
         in.cancel=1;
     }
-    bool route(Input& in,int64_t id,bool begin,bool end,bool walking,float x,float y) {
+    bool route(Input& in,int64_t id,bool begin,bool end,bool walking,float x,float y,bool menuPress=false) {
         if(begin) {
             if(walking && x<278 && y>404) {
                 if(stick!=-1)return false;
                 stick=id;
                 in.stickHeld=1;
                 in.stickStartX=x;in.stickStartY=y;
-            } else if(pointer==-1) pointer=id;
+            } else if(pointer==-1 || menuPress) pointer=id;
         }
         if(id==stick) {
             in.stickX=x;in.stickY=y;

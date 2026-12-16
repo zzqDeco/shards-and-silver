@@ -175,13 +175,13 @@ fn adjust(g: *r.Game, in: d.Input) bool {
     const part = c.adjusting;
     c.adjusting = .none;
     switch (part) {
-        .less => if (ui.less.contains(in.x, in.y)) {
+        .less => if (ui.less.contains(in.x, in.y, in.touch != 0)) {
             g.power = @max(4, @round(g.power * 100) - 1) / 100;
         },
-        .more => if (ui.more.contains(in.x, in.y)) {
+        .more => if (ui.more.contains(in.x, in.y, in.touch != 0)) {
             g.power = @min(100, @round(g.power * 100) + 1) / 100;
         },
-        .flick => return ui.flick.contains(in.x, in.y),
+        .flick => return ui.flick.contains(in.x, in.y, in.touch != 0),
         else => {},
     }
     return false;

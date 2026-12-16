@@ -695,7 +695,7 @@ pub fn draw(g: *const r.Game, in: d.Input) void {
             text(640, 54, 22, honey, g.words().wait_seats);
         },
         .rolling => scoreboard(g, in),
-        .settle => if (g.time < 1.5) scoreboard(g, in) else results(g, in),
+        .settle => if (g.time < r.resultsAt) scoreboard(g, in) else results(g, in),
         .finish => results(g, in),
     }
     if (g.net.paused and g.phase != .finish) {

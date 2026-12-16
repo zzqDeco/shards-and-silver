@@ -27,6 +27,7 @@ struct Pose { float x,y,z,qx,qy,qz,qw,speed,vx,vy,vz; };
 struct Hit { float x,y,z,speed; int a,b; float nx,ny,nz; };
 extern "C" {
 void game_update(const Input*,Frame*);
+int game_menu_press(float x,float y);
 #ifdef SHARDS_PROBES
 int game_test();
 #endif

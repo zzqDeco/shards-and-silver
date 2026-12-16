@@ -28,16 +28,13 @@ extern "C" void relay_close();
 namespace {
 struct Viewport {
     int w=1280,h=720;
-    float scale=1,left=0,top=0;
-    PointerSample logical(float x,float y) const { return {(x-left)/scale,(y-top)/scale}; }
+    PointerSample logical(float x,float y) const { return vk_presentation().logical(x/w,y/h); }
 } view;
 void adjust(SDL_Window *win){
     int width,height;
     SDL_GetWindowSize(win,&width,&height);
     if(width<=0 || height<=0)return;
     view.w=width; view.h=height;
-    view.scale=std::min(view.w/1280.f,view.h/720.f);
-    view.left=(view.w-1280*view.scale)/2;view.top=(view.h-720*view.scale)/2;
 }
 void point(Input& in,std::vector<PointerSample>& samples,PointerSample p,int state){
     const PointerSample previous{in.x,in.y};
@@ -220,9 +217,10 @@ int main(int argc,char **argv) try {
                     break;
                 case SDL_FINGERDOWN:case SDL_FINGERMOTION:case SDL_FINGERUP: {
                     const auto &f=e.tfinger;
-                    const auto p=view.logical(f.x*view.w,f.y*view.h);
+                    const auto p=vk_presentation().logical(f.x,f.y);
                     const bool begin=e.type==SDL_FINGERDOWN,end=e.type==SDL_FINGERUP;
-                    if(fingers.route(input,f.fingerId,begin,end,frame.walkTouch,p.x,p.y))
+                    const bool menu=begin && fingers.pointer!=-1 && game_menu_press(p.x,p.y);
+                    if(fingers.route(input,f.fingerId,begin,end,frame.walkTouch,p.x,p.y,menu))
                         point(input,samples,p,begin?1:end?2:0);
                     break;
                 }

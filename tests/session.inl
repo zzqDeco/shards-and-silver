@@ -7,15 +7,17 @@ bool syntheticTouch;
 constexpr Uint32 replayMouse=0x5353;
 void push(float x,float y,int state){
     SDL_Event e{};
+    const float scale=std::min(view.w/1280.f,view.h/720.f);
+    const float px0=(x-640)*scale+view.w*.5f,py0=(y-360)*scale+view.h*.5f;
     if(syntheticTouch){
         e.type=state==1?SDL_FINGERDOWN:state==2?SDL_FINGERUP:SDL_FINGERMOTION;
-        e.tfinger.x=(view.left+x*view.scale)/view.w;
-        e.tfinger.y=(view.top+y*view.scale)/view.h;
+        e.tfinger.x=px0/view.w;
+        e.tfinger.y=py0/view.h;
         e.tfinger.fingerId=17;
         e.tfinger.touchId=9;
     }else{
         e.type=state==1?SDL_MOUSEBUTTONDOWN:state==2?SDL_MOUSEBUTTONUP:SDL_MOUSEMOTION;
-        int px=int(std::round(view.left+x*view.scale)),py=int(std::round(view.top+y*view.scale));
+        int px=int(std::round(px0)),py=int(std::round(py0));
         if(state==0){
             e.motion.which=replayMouse;
             e.motion.x=px;e.motion.y=py;

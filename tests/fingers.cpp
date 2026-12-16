@@ -1,9 +1,26 @@
 #include "../src/fingers.h"
+#include "../src/vk.h"
+#include <cmath>
 #include <cassert>
 #include <cstdio>
 #include <initializer_list>
 
+static void viewport() {
+    // Real point locations on the 956 x 440 pt simulator, sampled independently
+    // of the inverse transform, including the trim of the stand-up button.
+    const Presentation phone(2868,1320);
+    const auto stand=phone.logical(713.f/956,399.f/440);
+    assert(std::abs(stand.x-1024.5f)<.3f && std::abs(stand.y-652.91f)<.1f);
+    const auto back=phone.logical(133.f/956,33.f/440);
+    assert(std::abs(back.x-76)<1 && std::abs(back.y-54)<.1f);
+    const Presentation wide(2601,1080), tall(1280,1101);
+    assert(wide.x==100 && wide.dw==2400 && tall.y==118 && tall.dh==864);
+    assert(std::abs(wide.logical(340.f/2601,81.f/1080).x)<.001f);
+    assert(std::abs(tall.logical(.5f,190.f/1101).y)<.001f);
+    assert(wide.logical(0,.5f).x<0 && tall.logical(.5f,0).y<0);
+}
 int main(){
+    viewport();
     for(bool moveFirst : {true,false})for(bool liftMoveFirst : {true,false}){
         Fingers f;
         Input in{};
@@ -38,5 +55,18 @@ int main(){
         assert(f.route(in,303,true,false,false,128,580));
         assert(f.route(in,303,false,true,false,128,580));
     }
+    Fingers fingers;
+    Input input{};
+    assert(fingers.route(input,1,true,false,false,343,595));
+    assert(fingers.route(input,2,true,false,false,1024,608,true));
+    assert(!fingers.route(input,1,false,true,false,343,595));
+    assert(fingers.pointer==2 && fingers.route(input,2,false,true,false,1024,608));
+    // The replacement is restricted to button presses. A second finger
+    // cannot take control of a held shot or cause it to fire.
+    assert(fingers.route(input,3,true,false,false,680,305));
+    assert(!fingers.route(input,4,true,false,false,1044,565));
+    assert(!fingers.route(input,4,false,true,false,1044,565));
+    assert(fingers.route(input,3,false,true,false,680,305));
+    puts("PASS drawable crop, phone touch coordinates and menu ownership");
     puts("PASS two-finger routing, both press and lift orders, crossing, cancellation and menu");
 }

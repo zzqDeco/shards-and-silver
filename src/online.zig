@@ -617,8 +617,8 @@ fn host(g: *r.Game, in: d.Input) void {
     }
 }
 
-pub fn digit(x: f32, y: f32) ?u8 {
-    for (0..12) |i| if (ui.key(i).contains(x, y)) return @intCast(i);
+fn digit(in: d.Input) ?u8 {
+    for (0..12) |i| if (ui.key(i).hot(in)) return @intCast(i);
     return null;
 }
 fn open(g: *r.Game) void {
@@ -666,7 +666,7 @@ fn enterCode(g: *r.Game, in: d.Input) void {
             return;
         }
     }
-    const i = digit(in.pressX, in.pressY) orelse return;
+    const i = digit(in) orelse return;
     g.net.errorHint = null;
     if (i == 9) {
         g.net.editing = null;

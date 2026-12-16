@@ -6,6 +6,16 @@ pub var game = r.Game{};
 extern fn language_chinese() c_int;
 extern fn save_language(chinese: c_int) void;
 
+// A resting thumb must not lock the next button. Keep exclusive ownership
+// of actual drags (look, aiming and the precision dial).
+export fn game_menu_press(x: f32, y: f32) c_int {
+    const ui = @import("ui.zig");
+    if (game.help or game.phase == .choose or game.phase == .finish or game.phase == .settle) return 1;
+    if (game.phase != .welcome) return 0;
+    if (game.inn.mode != .floor) return 1;
+    return @intFromBool(game.inn.nearby() != null and ui.interact.contains(x, y, true));
+}
+
 export fn game_update(input: *const d.Input, frame: *d.Frame) void {
     // Pick against the image on screen before advancing the camera.
     d.scene.out = frame;

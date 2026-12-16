@@ -530,6 +530,8 @@ pub const Game = struct {
         }
     }
 };
+pub const resultsAt = 1.7;
+
 pub fn toolbar(g: *Game, input: d.Input) bool {
     const press = input.pressed != 0;
     if (g.help) {
@@ -581,6 +583,8 @@ pub fn update(g: *Game, input: d.Input) void {
         return;
     }
     if (g.phase == .setting) {
+        // The practice board already shows its toolbar during setup.
+        if (g.training and toolbar(g, input)) return;
         g.time += dt;
         for (g.bodies[0..g.n], 0..) |b, i| {
             if (!b.alive or b.kind == .cup or !crossed(g, dt, @import("staging.zig").land(g, i))) continue;
@@ -651,7 +655,7 @@ pub fn update(g: *Game, input: d.Input) void {
         },
         .rolling => g.move(dt),
         .settle => {
-            if (g.time > 1.7 and (confirm or (press and ui.next.hot(input)))) {
+            if (g.time >= resultsAt and (confirm or (press and ui.next.hot(input)))) {
                 if (g.round == 2) {
                     g.enter(.finish);
                     sound(5, 0.85);

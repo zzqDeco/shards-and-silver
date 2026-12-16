@@ -23,10 +23,10 @@ void check(VkResult result,const char *name,int line) {
 #define VK(x) check((x),#x,__LINE__)
 // Render a little beyond the 1280 x 720 safe area. Crop to the drawable
 // aspect at the final blit, so phone notches never cover interactive elements.
-constexpr int W=1600,H=864;
+constexpr int W=Presentation::width,H=Presentation::height;
 #include "scene_limits.h"
 struct Device {
-    int cropW=1280,cropH=720;
+    Presentation display;
     VkInstance instance;
     VkPhysicalDevice gpu;
     VkDevice dev;
@@ -126,9 +126,6 @@ bool makeSwap(int w,int h) {
     auto it=std::find_if(formats.begin(),formats.end(),[](auto f){return f.format==VK_FORMAT_B8G8R8A8_UNORM;});
     if(it==formats.end()) throw std::runtime_error("No BGRA8 UNORM surface");
     vk.size=extent;
-    const double ratio=double(vk.size.width)/vk.size.height;
-    vk.cropW=std::clamp(int(720*ratio+1)&~1,1280,W);
-    vk.cropH=std::clamp(int(1280/ratio+1)&~1,720,H);
     VkSwapchainCreateInfoKHR s{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
     s.surface=vk.surface;
     s.minImageCount=std::max(3u,caps.minImageCount);
@@ -145,6 +142,7 @@ bool makeSwap(int w,int h) {
     if(created==VK_ERROR_OUT_OF_DATE_KHR)return false;
     VK(created);
     vk.swap=next;
+    vk.display={int(extent.width),int(extent.height)};
     vk.drawableW=w;vk.drawableH=h;
     vk.resizePending=false;
     VK(vkGetSwapchainImagesKHR(vk.dev,vk.swap,&n,nullptr)); vk.images.resize(n);
@@ -157,6 +155,7 @@ bool makeSwap(int w,int h) {
 }
 #include "passes.inl"
 }
+const Presentation& vk_presentation() { return vk.display; }
 void vk_start(SDL_Window *win) {
     vk.window=win;
     uint32_t n;
@@ -283,12 +282,12 @@ void vk_frame(const Frame &f,const char* capture) {
     if(capture) {
         VK(vkWaitForFences(vk.dev,1,&vk.fence,VK_TRUE,UINT64_MAX));
         std::ofstream file(capture,std::ios::binary);
-        file<<"P6\n"<<vk.cropW<<' '<<vk.cropH<<"\n255\n";
+        file<<"P6\n"<<vk.display.cropW<<' '<<vk.display.cropH<<"\n255\n";
         auto rgba=static_cast<const unsigned char*>(streams.readback.data);
         std::array<char,W*3> row;
-        for(int y=0;y<vk.cropH;y++){
-            for(int x=0;x<vk.cropW;x++,rgba+=4) memcpy(&row[x*3],rgba,3);
-            file.write(row.data(),vk.cropW*3);
+        for(int y=0;y<vk.display.cropH;y++){
+            for(int x=0;x<vk.display.cropW;x++,rgba+=4) memcpy(&row[x*3],rgba,3);
+            file.write(row.data(),vk.display.cropW*3);
         }
         file.close();
         if(!file) throw std::runtime_error(std::string("Cannot save readback ")+capture);
