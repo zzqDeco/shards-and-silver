@@ -65,21 +65,29 @@ struct Pass {
         sub.pipelineBindPoint=VK_PIPELINE_BIND_POINT_GRAPHICS;
         if(!shadow){sub.colorAttachmentCount=1;sub.pColorAttachments=&color;}
         if(stage!=Stage::UI)sub.pDepthStencilAttachment=&z;
-        VkSubpassDependency dep{};
-        dep.srcSubpass=0;dep.dstSubpass=VK_SUBPASS_EXTERNAL;
+        VkPipelineStageFlags attachments=0;
+        VkAccessFlags writes=0,reads=0;
         if(!shadow){
-            dep.srcStageMask=VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-            dep.srcAccessMask=VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+            attachments|=VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+            writes|=VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+            reads|=VK_ACCESS_COLOR_ATTACHMENT_READ_BIT;
         }
         if(stage!=Stage::UI){
-            dep.srcStageMask|=VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT|VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
-            dep.srcAccessMask|=VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+            attachments|=VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT|VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+            writes|=VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+            reads|=VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT;
         }
-        dep.dstStageMask=stage==Stage::UI?VK_PIPELINE_STAGE_TRANSFER_BIT:VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
-        dep.dstAccessMask=stage==Stage::UI?VK_ACCESS_TRANSFER_READ_BIT:VK_ACCESS_SHADER_READ_BIT;
+        // The same offscreen targets are reused every frame. Finish the
+        // previous sample/blit before clearing, then publish this pass's writes.
+        const auto consumer=stage==Stage::UI?VK_PIPELINE_STAGE_TRANSFER_BIT:VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+        const auto read=stage==Stage::UI?VK_ACCESS_TRANSFER_READ_BIT:VK_ACCESS_SHADER_READ_BIT;
+        const VkSubpassDependency deps[]={
+            {VK_SUBPASS_EXTERNAL,0,consumer,attachments,read,reads|writes,0},
+            {0,VK_SUBPASS_EXTERNAL,attachments,consumer,writes,read,0},
+        };
         VkRenderPassCreateInfo ri{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
         ri.attachmentCount=world?2:1; ri.pAttachments=a;
-        ri.subpassCount=1;ri.pSubpasses=&sub;ri.dependencyCount=1;ri.pDependencies=&dep;
+        ri.subpassCount=1;ri.pSubpasses=&sub;ri.dependencyCount=2;ri.pDependencies=deps;
         VK(vkCreateRenderPass(vk.dev,&ri,nullptr,&render));
         VkImageView views[]={shadow?targets.sunDepth.view:world?targets.scene.view:targets.finalImage.view,targets.depth.view};
         VkFramebufferCreateInfo fi{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
@@ -197,13 +205,22 @@ void setupPasses() {
     passes.geometry.init(Stage::World,module(world_vert),module(world_frag));
     passes.composite.init(Stage::UI,module(ui_vert),module(ui_frag));
 }
+// A following tile copy or blit can overlap this clear.
+void clearBeforeCopy(VkImage image,VkClearColorValue color) {
+    vkCmdClearColorImage(vk.cmd,image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,&color,1,&colorRange);
+    barrier(image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_TRANSFER_WRITE_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT);
+}
 void drawPasses(const Frame &f,VkImage image,bool capture) {
+    if(f.split>f.count || f.count>maxVertices)throw std::runtime_error("Invalid frame vertex ranges");
     auto &tiles=ui_font::atlas;
     if(tiles.uploaded!=tiles.used) {
         const bool initial=tiles.uploaded==0;
         barrier(targets.font.image,initial?VK_IMAGE_LAYOUT_UNDEFINED:VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                 VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,initial?0:VK_ACCESS_SHADER_READ_BIT,VK_ACCESS_TRANSFER_WRITE_BIT,
                 initial?VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT:VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT);
+        // Keep unused glyphs transparent without uploading a full atlas.
+        if(initial)clearBeforeCopy(targets.font.image,{});
         tiles.upload([&](uint32_t x,uint32_t y,uint32_t width){
             VkBufferImageCopy cp{};
             cp.bufferOffset=y*ui_font::width+x;
@@ -222,12 +239,7 @@ void drawPasses(const Frame &f,VkImage image,bool capture) {
     blit.srcSubresource=blit.dstSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
     blit.srcOffsets[0]={(W-cropW)/2,(H-cropH)/2,0};
     blit.srcOffsets[1]={(W+cropW)/2,(H+cropH)/2,1};
-    if(dw!=w||dh!=h){
-        VkClearColorValue c{{0.033f,0.022f,0.041f,1}};
-        vkCmdClearColorImage(vk.cmd,image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,&c,1,&colorRange);
-        barrier(image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_TRANSFER_WRITE_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT);
-    }
+    if(dw!=w||dh!=h)clearBeforeCopy(image,{{0.033f,0.022f,0.041f,1}});
     blit.dstOffsets[0]={x,y,0};blit.dstOffsets[1]={x+dw,y+dh,1};
     vkCmdBlitImage(vk.cmd,targets.finalImage.image,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,&blit,VK_FILTER_NEAREST);
     if(capture) {
