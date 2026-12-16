@@ -60,7 +60,7 @@ func tableRoutes(parent context.Context, f *floor, l *league) http.Handler {
 	if l != nil {
 		local, _ = l.accounts.(*house)
 		if local != nil {
-			mux.HandleFunc("POST "+accountPath+"{action}", local.account)
+			mux.HandleFunc("POST "+accountPath+"{action}", func(w http.ResponseWriter, r *http.Request) { local.account(w, r, l) })
 		}
 	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -106,7 +106,7 @@ func tableRoutes(parent context.Context, f *floor, l *league) http.Handler {
 			c.Close(websocket.StatusPolicyViolation, "wrong table path")
 			return
 		}
-		p := &player{out: make(chan []byte, 32), stop: stop}
+		p := &player{detailed: r.Header.Get("X-Shards-Results") == "2", out: make(chan []byte, 32), stop: stop}
 		forward := f.forward
 		if b[1] == 'S' {
 			if !f.join(p, b[3]) {

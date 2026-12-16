@@ -138,10 +138,11 @@ pub fn guests(g: *const r.Game, time: f32) View {
 // Stay on the chair side. Follow the server's tray before settling behind the crest.
 pub fn setting(g: *const r.Game, initial: View) View {
     const home = tray(g);
-    const eye = home.eye + d.Y * s(1.32) - inward(g.localPlayer()) * s(0.75);
-    const look = d.mix(@import("staging.zig").serviceMark(g), d.zero, span(g.time, 0.55, 1.48));
-    const close = span(g.time, 0.04, 0.64) * (1 - span(g.time, 0.76, 1.56));
-    return initial.blend(View.toward(eye, look, 1.24 + 0.71 * close), span(g.time, 0, 0.60));
+    const look = d.mix(@import("staging.zig").serviceMark(g), d.zero, span(g.time, 0.84, 1.72));
+    const close = span(g.time, 0.04, 0.62) * (1 - span(g.time, 0.83, 1.72));
+    const forward = inward(g.localPlayer());
+    const eye = home.eye + d.Y * s(1.32 - 0.83 * close) - forward * s(0.75) - d.cross(forward, d.Y) * s(1.24 * close);
+    return initial.blend(View.toward(eye, look, 1.24 + 1.07 * close), span(g.time, 0, 0.60));
 }
 
 pub fn enter(g: *const r.Game) View {
