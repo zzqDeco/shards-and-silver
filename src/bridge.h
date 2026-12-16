@@ -7,7 +7,7 @@ struct Frame {
     Vertex *vertices;
     uint32_t count, split;
     Camera camera;
-    int quit,mouseLook;
+    int quit,mouseLook,walkTouch;
 };
 struct PointerSample { float x,y; };
 struct Input {
@@ -16,6 +16,8 @@ struct Input {
     int down,pressed,released,cancel;
     float pressX,pressY;
     int touch;
+    int stickHeld;
+    float stickX,stickY,stickStartX,stickStartY;
     float wheel,turn,lift,lookX,lookY;
     const PointerSample *samples;
     size_t sampleCount;

@@ -115,6 +115,57 @@ vec3 varnish(vec3 view,float shadow,float span) {
     float gloss=band(light*(.34+.57*rim+.45*ripple),7.);
     return (gloss*vec3(.34,.19,.072)+rim*rim*vec3(.099,.106,.15))*(1.-shadow*.94);
 }
+// Project the village at several distances beyond the glass. Using wall
+// coordinates keeps the skyline continuous between neighbouring windows.
+vec3 village(vec3 view) {
+    vec3 across=cross(vec3(0.,1.,0.),n);
+    vec2 uv=vec2(dot(pos,across),pos.y-2.6);
+    vec2 ray=vec2(dot(-view,across),-view.y)/max(.12,dot(view,n));
+    vec2 sky=floor(ray*105.)/105.;
+    vec3 color=mix(vec3(.56,.76,.89),vec3(.08,.16,.35),smoothstep(-.27,.45,sky.y));
+    if(hash(floor(sky*105.))>.994)color+=.41;
+    if(n.x>.9) {
+        float moon=length(sky-vec2(.176,.127));
+        color+=.16*exp(-10.*moon);
+        if(moon<.078)color=vec3(1.,.96,.77);
+    }
+    vec2 hills=floor((uv+ray*31.)*3.)/3.;
+    float ridge=-4.5+1.9*sin(.32*hills.x)+1.4*cos(hills.x*.69)+.38*hash(vec2(hills.x,0.));
+    if(hills.y<ridge)color=vec3(.25,.39,.56);
+    if(hills.y<ridge-1.1)color=vec3(.19,.30,.45);
+    // Slate roofs and warm, recessed windows on the far side of the street.
+    vec2 h=floor((uv+ray*8.)*12.)/12.;
+    float lot=floor(h.x/3.75);
+    vec2 g=vec2(mod(h.x,3.75)-1.875,h.y+2.55+1.47*hash(vec2(3.,lot)));
+    float roof=1.86-abs(g.x)*.88;
+    if((g.y<roof && abs(g.x)<1.86) || (abs(g.x-.91)<.19 && g.y<1.92)) {
+        color=vec3(.10,.15,.25);
+        if(g.y<roof-.32 && abs(g.x)<1.57) {
+            color=vec3(.20,.24,.33);
+            vec2 window=abs(vec2(abs(g.x)-.82,g.y+.91));
+            if(window.x<.28 && window.y<.44 && window.x>.04 && window.y>.04)
+                color=vec3(1.,.66,.20);
+        } else if(g.y>roof-.19)color+=vec3(.13,.20,.24);
+    }
+    // Near firs slide faster than the distant ridge as the player walks.
+    vec2 p=floor((uv+ray*3.5)*16.)/16.;
+    float x=mod(p.x+4.75,7.)-3.5;
+    float height=p.y+3.5-1.22*hash(vec2(floor((p.x+4.75)/7.),8.));
+    float width=(3.55-height)*.33-.22*fract(height*1.28);
+    if(abs(x)<width && height>-.71)color=vec3(.056,.129,.19);
+    // Amber light catches the cobbles between the cottages and the inn.
+    if(p.y< -3.55) {
+        vec2 lane=uv-ray*(uv.y+3.55)/min(-.05,ray.y);
+        float row=floor(lane.y*5.);
+        float stone=hash(vec2(floor(lane.x*2.6+row*.5),row));
+        float pool=1.-smoothstep(.0,1.4,abs(mod(lane.x+1.5,3.75)-1.875));
+        color=mix(vec3(.085,.13,.21),vec3(.39,.25,.17),pool*.68)*(stone*.35+.78);
+    }
+    float glaze=.14+.25*pow(1.-abs(dot(n,view)),3.);
+    float streak=abs(fract(uv.x*.41-uv.y*.141+.1*ray.x)-.5);
+    if(streak<.014 || (streak>.048 && streak<.056))color+=.09;
+    return mix(color,tint.rgb,glaze);
+}
 void main(){
     float span=max(length(dFdx(pos)),length(dFdy(pos)));
     vec3 V=c.eye.xyz-pos;
@@ -122,6 +173,7 @@ void main(){
     vec3 view=V/dist;
     vec3 rgb=tint.rgb;
     float t=c.eye.w;
+    if(mat==PANE){outColor=vec4(village(view),1.);return;}
     if(mat==INK) {outColor=tint;return;}
     // Only obstructing game pieces have translucent surfaces. Keep their
     // footprints and a faint cool edge while leaving the aim line visible.
@@ -145,7 +197,7 @@ void main(){
         float outside=smoothstep(southWall-.15,southWall+.55,pos.z);
         float table=lamp(c.key.xyz-pos,1.76)*c.key.w+lamp(c.fill.xyz-pos,1.72)*c.fill.w;
         table*=1.+.028*sin(t*6.2)+.019*sin(t*13.3);
-        float crown=lamp(wheelPoint-pos,3.);
+        float crown=lamp(wheelPoint-pos,3.)*(1.+.04*sin(t*4.3)+.014*sin(t*9.2));
         float shadow=shade(pos);
         float sky=max(0.,dot(n,normalize(sunlight)));
         float rim=max(0.,dot(n,vec3(.48,.49,-.73)));

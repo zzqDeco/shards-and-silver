@@ -135,14 +135,18 @@ fn approach(g: *r.Game, x: f32, z: f32) !void {
 
 fn sitAt(g: *r.Game, desk: usize, side: usize, touch: bool) !void {
     const seat = inn.desks[desk].chairs()[side];
+    // Approach from either cross-aisle, then pass beside the stool.
+    const aisle: f32 = if (side == 1) -1.48 else 9.72;
     try approach(g, inn.entrance[0], g.inn.pos[2]);
     if (side < 2) {
-        try approach(g, seat.pos[0] + 1.32, seat.pos[2]);
+        try approach(g, seat.pos[0] + 1.48, aisle);
+        try approach(g, seat.pos[0] + 1.48, seat.pos[2]);
     } else {
-        try approach(g, seat.pos[0], 5.1);
-        try approach(g, seat.pos[0], seat.pos[2] + @as(f32, if (desk == 0) -1.32 else 1.32));
+        const x = seat.pos[0] + @as(f32, if (side == 2) 1.48 else -1.48);
+        try approach(g, x, aisle);
+        try approach(g, x, seat.pos[2]);
     }
-    var use = if (touch) tap(630, 370) else keyboard(16);
+    var use = if (touch) click(ui.interact) else keyboard(16);
     use.touch = @intFromBool(touch);
     step(g, use);
     rest(g, 41);
@@ -150,6 +154,76 @@ fn sitAt(g: *r.Game, desk: usize, side: usize, touch: bool) !void {
     const gap = d.scene.eye - seat.pos;
     if (@abs(gap[0]) + @abs(gap[2]) > 0.01 or gap[1] >= inn.entrance[1] - seat.pos[1]) return error.NotSitting;
     if (d.dot(d.scene.front, d.norm(inn.desks[desk].stage.p - d.scene.eye)) < 0.93) return error.FacingAway;
+}
+
+fn testFreeSeats() !void {
+    // Walk each route from the entrance through the real collision checks.
+    // The east aisle meets both cross aisles and the rear dining area.
+    for (inn.freeSeats, 0..) |seat, i| {
+        var g = r.Game{ .phase = .welcome };
+        const x = seat.pos[0];
+        const z = seat.pos[2];
+        if (i < 8) {
+            try sitAt(&g, i / 4, i % 4, true);
+        } else {
+            if (seat.mode == .gift or x > 9) {
+                try approach(&g, 8.7, z);
+            } else {
+                if (x < 0) try approach(&g, x + 1.52, -1.48);
+                try approach(&g, x + 1.52, z);
+            }
+            var use = click(ui.interact);
+            use.touch = 1;
+            step(&g, use);
+            rest(&g, 41);
+        }
+        if (g.inn.mode != seat.mode or @abs(d.scene.eye[0] - x) > 0.06 or @abs(d.scene.eye[2] - z) > 0.06) return error.WrongFreeSeat;
+        const forward = d.v(@sin(seat.yaw), 0, -@cos(seat.yaw));
+        if (d.dot(d.scene.front, forward) < 0.76) return error.SeatFacing;
+        const standing = g.inn.pos;
+        step(&g, click(if (i < 8) ui.closeTable else ui.stand));
+        rest(&g, 41);
+        if (g.inn.mode != .floor or !inn.clear(g.inn.pos) or @reduce(.Or, standing != g.inn.pos)) return error.ExitBlocked;
+        _ = printf("PASS seat %u walked in, tapped, faced and stood at %.2f %.2f\n", @as(c_uint, @intCast(i + 1)), @as(f64, standing[0]), @as(f64, standing[2]));
+    }
+}
+
+fn testTwoThumbs() !void {
+    for ([_]f32{ -35, 35 }) |dx| for ([_]f32{ -25, 25 }) |dy| {
+        var g = r.Game{ .phase = .welcome };
+        var in = press(.{ .x = 890, .y = 300 });
+        in.touch = 1;
+        in.stickHeld = 1;
+        in.stickY = 442;
+        in.stickStartY = 522;
+        step(&g, in);
+        in.pressed = 0;
+        const yaw = g.inn.yaw;
+        const pitch = g.inn.pitch;
+        const originPos = g.inn.pos;
+        in.x += dx;
+        in.y += dy;
+        step(&g, in);
+        if ((g.inn.yaw - yaw) * dx <= 0 or (g.inn.pitch - pitch) * dy <= 0 or g.inn.pos[2] >= originPos[2]) return error.WalkAndLook;
+        const here = g.inn.pos;
+        const facing = g.inn.yaw;
+        if (dx > 0) {
+            step(&g, release(in));
+            if (g.inn.pos[2] >= here[2] or g.inn.yaw != facing) return error.WalkLost;
+        } else {
+            in.stickHeld = 0;
+            in.x += dx;
+            step(&g, in);
+            if (g.inn.yaw >= facing or @reduce(.Or, here != g.inn.pos)) return error.LookLost;
+        }
+        const last = g.inn.pos;
+        in.cancel = 1;
+        in.stickHeld = 1;
+        in.x += dx;
+        step(&g, in);
+        if (g.inn.gesture != .idle or @reduce(.Or, last != g.inn.pos)) return error.LostCancel;
+    };
+    _ = printf("PASS independent walking, FPS yaw and pitch, both releases and cancel\n");
 }
 
 fn testFloor() !void {
@@ -230,12 +304,8 @@ fn testMenu() !void {
     try approach(&g, 8.5, 9.15);
     step(&g, keyboard(16));
     rest(&g, 41);
-    if (g.inn.mode != .stool) return error.NoStool;
+    if (g.inn.mode != .gift or !g.inn.profile.loading()) return error.NoDaily;
     const stool = d.scene.eye;
-    step(&g, click(ui.chat));
-    if (g.inn.mode != .talking) return error.NoTalk;
-    step(&g, click(ui.chat));
-    if (g.inn.mode != .gift) return error.NoDaily;
     step(&g, click(ui.stand));
     rest(&g, 45);
     if (g.inn.mode != .floor) return error.NoStand;
@@ -264,7 +334,7 @@ fn testMenu() !void {
     try returnToInn(&g);
     const offset = d.scene.eye - stool;
     if (d.dot(offset, offset) > 0.01) return error.DidNotReturnToBar;
-    _ = printf("PASS walk, look, sit, talk, gift, stand, LAN join, layout, turn back immediately and mid-walk\n");
+    _ = printf("PASS walk, look, sit, check-in, stand, LAN join, layout, turn back immediately and mid-walk\n");
 }
 
 fn landing(g: *r.Game, i: usize, seconds: f32) !void {
@@ -290,7 +360,7 @@ fn landing(g: *r.Game, i: usize, seconds: f32) !void {
 
 fn start(g: *r.Game, role: u8, table: usize, players: usize) !void {
     if (g.phase == .opening) try finishPhase(g, .opening, r.openSeconds, .welcome);
-    if (g.inn.mode == .stool) {
+    if (g.inn.mode == .gift) {
         step(g, click(ui.stand));
         rest(g, 45);
     }
@@ -1143,13 +1213,13 @@ fn testTables() !void {
     const Range = @import("warmup.zig").Range;
     for (0..2) |table| {
         var g = r.Game{ .phase = .welcome, .nextTable = table, .language = if (table == 1) .zh else .en };
-        var finger = press(.{ .x = 140, .y = 550 });
+        var finger = idle;
         finger.touch = 1;
-        step(&g, finger);
-        finger.pressed = 0;
-        finger.y = 472;
+        finger.stickHeld = 1;
+        finger.stickStartY = 550;
+        finger.stickY = 472;
         for (0..21) |_| step(&g, finger);
-        step(&g, release(finger));
+        step(&g, idle);
         if (g.inn.pos[2] > inn.entrance[2] - 1.3) return error.TouchStick;
         try sitAt(&g, 0, table, true);
         if (g.inn.mode != .online) return error.OnlineDesk;
@@ -1233,9 +1303,21 @@ fn testRanked() !void {
     step(&g, click(ui.host));
     if (!g.inn.ranked or g.net.offer != 19 or g.phase != .walk) return error.MissingOffer;
     g = .{ .phase = .welcome, .inn = .{ .mode = .gift, .profile = .{ .status = .ready, .period = 17 } } };
-    step(&g, click(ui.chat));
-    step(&g, click(ui.chat));
+    step(&g, click(ui.checkIn));
+    step(&g, click(ui.checkIn));
     if (g.inn.profile.status != .claim or g.inn.profile.claimed or g.inn.mode != .gift) return error.OptimisticGrant;
+    var packet: [98]u8 = @splat(0);
+    packet[1] = 1;
+    packet[2] = 17;
+    @memcpy(packet[26..28], "40");
+    @memcpy(packet[50..52], "30");
+    packet[74] = '5';
+    g.inn.profile.receive(&packet);
+    step(&g, click(ui.checkIn));
+    if (g.inn.profile.status != .ready or !g.inn.profile.claimed or g.inn.profile.canClaim()) return error.DuplicateGrant;
+    step(&g, click(ui.back));
+    if (g.inn.mode != .rising) return error.CheckInBack;
+    _ = printf("PASS check-in waits for confirmation, blocks repeat claim, Back stands up\n");
 }
 
 pub fn run() !void {
@@ -1243,6 +1325,8 @@ pub fn run() !void {
     d.scene.out = &f;
     try testRanked();
     try testFloor();
+    try testTwoThumbs();
+    try testFreeSeats();
     try testMenu();
     try testTables();
     try testGuests();

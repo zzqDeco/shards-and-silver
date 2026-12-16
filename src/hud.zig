@@ -195,6 +195,67 @@ fn button(in: d.Input, area: ui.Rect, title: []const u8) void {
     fitted(x, cy - 1, 27, w - 78, 0x392126, title);
 }
 
+const epoch = @import("std").time.epoch;
+const clock = struct {
+    extern fn time(t: ?*isize) isize;
+};
+
+fn calendar(g: *const r.Game, in: d.Input) void {
+    const p = &g.inn.profile;
+    const w = g.words();
+    // Use the server's reset period. Before sign-in, preview today's
+    // calendar using the inn's 04:00 UTC+8 reset, without granting anything.
+    const day: u64 = if (p.period != 0) p.period else @intCast(@divFloor(clock.time(null) + 4 * 3600, 86400));
+    const year = (epoch.EpochDay{ .day = @intCast(day) }).calculateYearDay();
+    const date = year.calculateMonthDay();
+    const offset = (day + 3 - date.day_index) % 7;
+    var buf: [96]u8 = undefined;
+    const cx = ui.checkIn.x;
+    cut(cx, 392, 543, 562, ink, 190);
+    cut(cx, 384, 538, 559, brass, 255);
+    cut(cx, 384, 532, 553, 0x2d1c26, 253);
+    cut(cx, 384, 517, 538, 0x211924, 250);
+    for (r.sides) |side| {
+        diamond(cx + 244 * side, 132, 5, honey);
+        diamond(cx + 244 * side, 636, 5, honey);
+    }
+    text(cx, 158, 34, honey, w.daily);
+    filigree(cx, 192, 419);
+    text(cx, 219, 23, paper, format(&buf, "{d} / {d:0>2}", .{ year.year, @backingInt(date.month) }) catch unreachable);
+    for (w.weekdays, 0..) |name, i| text(cx + (fl(i) - 3) * 65, 257, 19, honey, name);
+    const count = epoch.getDaysInMonth(year.year, date.month);
+    for (0..count) |i| {
+        const pos = offset + i;
+        const x = cx + (fl(pos % 7) - 3) * 65;
+        const y = 296 + fl(pos / 7) * 39;
+        const today = i == date.day_index;
+        const confirmed = today and p.status == .ready and p.claimed;
+        if (today) cut(x, y, 54, 35, if (confirmed) 0x266758 else honey, 255);
+        if (confirmed) {
+            line(x - 11, y, x - 3, y + 8, 5, 0xfff1ba, 255);
+            line(x - 3, y + 8, x + 12, y - 9, 5, 0xfff1ba, 255);
+        } else {
+            text(x, y, 22, if (today) ink else paper, format(&buf, "{d}", .{i + 1}) catch unreachable);
+        }
+    }
+    const note = switch (p.status) {
+        .ready => format(&buf, "+{s}     {s}   {s}", .{ p.amount(1), w.balance, p.amount(0) }) catch unreachable,
+        .signin => w.needLogin,
+        .unavailable => w.giftHint,
+        else => w.dialing,
+    };
+    fitted(cx, 531, 20, 458, paper, note);
+    if (p.status == .ready and p.claimed) {
+        text(cx, ui.checkIn.y, 25, 0xa4e5b1, w.claimed);
+    } else if (!p.loading()) {
+        button(in, ui.checkIn, switch (p.status) {
+            .signin => w.signIn,
+            .ready => w.claim,
+            else => w.retryGift,
+        });
+    }
+}
+
 fn welcome(g: *const r.Game, in: d.Input) void {
     if (g.inn.mode == .menu) {
         sign(172.5, 31, "SHARDS", 5, true);
@@ -223,33 +284,24 @@ fn welcome(g: *const r.Game, in: d.Input) void {
             button(in, ui.quit, w.quit);
         },
         .floor => {
+            if (a.nearby()) |seat| {
+                button(in, ui.interact, seat.prompt(w));
+            }
             if (in.touch != 0) {
-                const x = if (a.gesture == .move) a.x else 139;
-                const y = if (a.gesture == .move) a.y else 569;
+                const stick = @import("inn.zig").movement(in);
+                const x = if (in.stickHeld != 0) in.stickStartX else 139;
+                const y = if (in.stickHeld != 0) in.stickStartY else 569;
                 for (0..24) |i| {
                     const p = d.circle(fl(i) * d.tau / 24);
                     const q = d.circle(fl(i + 1) * d.tau / 24);
                     line(x + p[0] * 67, y + p[2] * 67, x + q[0] * 67, y + q[2] * 67, 3, honey, 153);
                 }
-                diamond(x + a.stick[0] * 57, y + a.stick[2] * 57, 9, honey);
+                diamond(x + stick[0] * 57, y + stick[2] * 57, 9, honey);
             }
         },
         .sitting, .rising => {},
-        .stool, .talking, .gift => {
-            if (a.mode != .stool) {
-                plaque(640, 500, 732, 97, brass);
-                text(640, 480, 19, honey, if (a.mode == .gift) w.daily else w.bar);
-                if (a.mode == .gift and a.profile.status == .ready) {
-                    var buf: [144]u8 = undefined;
-                    const detail = format(&buf, "{s} {s}     {s}  {s}", .{ if (a.profile.claimed) w.claimed else w.daily, a.profile.amount(1), w.balance, a.profile.amount(0) }) catch unreachable;
-                    fitted(640, 518, 22, 683, paper, detail);
-                } else fitted(640, 518, 22, 683, paper, if (a.mode != .gift) w.greeting else if (a.profile.status == .signin) w.needLogin else if (a.profile.loading()) w.dialing else w.giftHint);
-            }
-            button(in, ui.chat, switch (a.mode) {
-                .stool => w.talk,
-                .talking => w.daily,
-                else => if (a.profile.loading()) w.dialing else if (a.profile.status == .signin) w.signIn else if (a.profile.canClaim()) w.claim else w.back,
-            });
+        .stool, .gift => {
+            if (a.mode == .gift) calendar(g, in);
             button(in, ui.stand, w.stand);
         },
         .entry => {
@@ -593,7 +645,14 @@ pub fn draw(g: *const r.Game, in: d.Input) void {
     switch (g.phase) {
         .opening, .buy, .setting, .returning => return,
         .welcome => {
-            if (g.inn.mode == .floor and in.touch == 0) return;
+            if (g.inn.mode == .floor and in.touch == 0) {
+                if (g.inn.nearby()) |seat| {
+                    var buf: [90]u8 = undefined;
+                    plaque(640, 624, 320, 62, brass);
+                    fitted(640, 623, 24, 290, honey, format(&buf, "E   {s}", .{seat.prompt(g.words())}) catch unreachable);
+                }
+                return;
+            }
             welcome(g, in);
         },
         .choose => {

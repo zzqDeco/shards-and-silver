@@ -13,8 +13,9 @@ export fn game_update(input: *const d.Input, frame: *d.Frame) void {
     const previous = game.language;
     const visible = warmup.update(&game, input.*);
     if (previous != game.language) save_language(@intFromBool(game.locale() == .zh));
-    frame.mouseLook = @intFromBool(input.touch == 0 and visible.phase == .welcome and
-        visible.inn.mode == .floor and !visible.help and frame.quit == 0);
+    const walking = visible.phase == .welcome and visible.inn.mode == .floor and !visible.help and frame.quit == 0;
+    frame.mouseLook = @intFromBool(input.touch == 0 and walking);
+    frame.walkTouch = @intFromBool(input.touch != 0 and walking);
     effects.step(visible, input.dt);
     @import("camera.zig").update(visible, frame, input.dt);
     @import("world.zig").draw(visible, input.dt);
@@ -22,7 +23,7 @@ export fn game_update(input: *const d.Input, frame: *d.Frame) void {
         .aim => if (visible.drag or visible.controls.precision) 1 else 0.88,
         .rolling => 1,
         .wait, .arrive, .setting, .settle, .finish => 0.62,
-        .welcome => if (visible.inn.mode == .talking or visible.inn.mode == .gift) 0.52 else 0,
+        .welcome => if (visible.inn.mode == .gift) 0.52 else 0,
         else => 0,
     };
     const door = if (game.phase == .opening) d.ease((game.time - 1.22) / 1.16) else 1;

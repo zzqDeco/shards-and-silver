@@ -17,3 +17,5 @@ clang++ -O2 -std=c++17 -DSHARDS_TEST -I.deps tests/audio.mm build/listener.o -fr
 build/test-audio
 clang++ -O2 -std=c++17 tests/transport.cpp -o build/test-transport
 build/test-transport
+clang++ -O2 -std=c++17 tests/fingers.cpp -o build/test-fingers
+build/test-fingers

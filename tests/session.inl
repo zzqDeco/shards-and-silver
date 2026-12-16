@@ -196,35 +196,37 @@ struct Session {
         }
         if(aimAge>start+duration+at(5))throw std::runtime_error("Release not accepted");
     }
-    // A short single-client walk for stereo and camera review. Like the
-    // multiplayer replay it only submits SDL events to the running game.
+    // Follow the east aisle to the bar, then walk west past the south seats.
+    // The stick delta takes the entrance heading (-0.88 rad) into account.
+    void approach(bool online){
+        if(age==at(1.f))push(140,530,1);
+        else if(age==at(1.f)+1)push(202,479,0);
+        else if(age==at(1.72f))push(202,479,2);
+        else if(age==at(1.95f))click(ui::interact);
+        else if(ranked&&age==at(3.35f))click(ui::checkIn);
+        else if(age==at(3.95f))click(ui::stand);
+        else if(age==at(4.75f))push(140,530,1);
+        else if(age==at(4.75f)+1)push(89,468,0);
+        else if(age==at(online?5.65f:7.46f))push(89,468,2);
+        else if(age==at(7.75f))click(ui::interact);
+    }
     bool visit(const ObservedFrame &f){
-        auto swipe=[&](float start,float duration,float from,float to){
-            int firstFrame=at(start),lastFrame=at(start+duration);
-            if(age==firstFrame)push(from,344,1);
-            if(age>firstFrame && age<lastFrame) {
-                float u=float(age-firstFrame)/(lastFrame-firstFrame);
-                push(from+(to-from)*u*u*(3-2*u),344,0);
-            }
-            if(age==lastFrame)push(to,344,2);
-        };
+        syntheticTouch=true;
         if(f.state==Bar){
             if(back)return age>at(.85f);
-            if(age==at(.7f))click(395,632);
-            if(age==at(3.1f)||age==at(4.32f))click(ui::chat);
-            if(age==at(5.81f))click(ui::stand);
-            swipe(6.61f,1.01f,567,833);
-            if(age==at(7.80f))push(140,565,1);
-            if(age==at(7.90f))push(136,487,0);
-            if(age==at(10.78f))push(136,487,2);
-            swipe(10.92f,1.0f,613,771);
-            swipe(12.48f,2.81f,1040,242);
-            if(age==at(15.68f))click(640,632);
-            if(age==at(22.65f))click(ui::host);
-            if(age==at(21.7f)){
-                if(f.inn!=6)throw std::runtime_error("Route to online table blocked");
+            approach(true);
+            // Turn from the desk toward the hearth, then look back at the seat.
+            const int start=at(5.86f),end=at(7.53f);
+            if(age>=start && age<=end){
+                const float u=float(age-start)/(end-start);
+                const float turn=.5f-.5f*std::cos(6.283185f*u);
+                push(583+231*turn,344-53*turn,age==start?1:age==end?2:0);
+            }
+            if(age==at(9.1f)){
+                if(f.inn!=5)throw std::runtime_error("Route to online table blocked");
                 click(ui::join);
             }
+            if(age==at(10.f))click(ui::host);
         }
         if(f.state==Wait && f.range<0)throw std::runtime_error("Local table exposed the LAN lobby");
         if(f.state==Wait && f.range==Aim){
@@ -260,22 +262,9 @@ struct Session {
                     printf("Journey complete frames=%d restarted=%d\n",frames,restarted);
                     return true;
                 }
-            }else if(age==at(1.f))push(140,530,1);
-            // Walk up the clear east aisle with the virtual stick. The
-            // initial yaw is -0.88. Release, then tap a nearby stool.
-            else if(age==at(1.f)+1)push(202,479,0);
-            else if(age==at(1.67f))push(202,479,2);
-            else if(age==at(1.9f))click(640,360);
-            else if(age==at(3.4f))click(ui::chat);
-            else if(age==at(4.1f))click(ui::chat);
-            else if(ranked&&age==at(4.52f))click(ui::chat);
-            else if(age==at(4.8f))click(ui::stand);
-            else if(age==at(5.6f))push(140,530,1);
-            else if(age==at(5.6f)+1)push(relay?62:202,relay?510:479,0);
-            else if(!relay && age==at(7.24f))push(89,468,0);
-            else if(age==at(relay?5.91f:7.65f))push(89,468,2);
-            else if(age==at(7.75f))click(640,360);
-            else if(age==at(8.63f)&&(host||relay)&&second)click(ui::layout);
+            }else approach(relay);
+            if(back)break;
+            if(age==at(8.63f)&&(host||relay)&&second)click(ui::layout);
             else if(age==at(8.8f)&&!discover)click((host||relay)&&!ranked?ui::host:ui::join);
             else if(ranked&&age==at(9.8f))click(ui::host);
             else if(discover&&age>=at(8.8f)&&f.rooms>0)click(505,324);
@@ -353,12 +342,11 @@ struct Session {
             break;
         case Bar:
             if(age==at(.75f))return back?"23-bar":"05-bar";
-            if(age==at(3.1f))return "05-seat";
-            if(age==at(3.8f))return "05-talk";
-            if(age==at(4.5f))return "05-gift";
-            if(ranked&&age==at(4.74f))return "05-claimed";
+            if(age==at(1.86f))return "05-prompt";
+            if(age==at(3.1f))return "05-calendar";
+            if(ranked&&age==at(3.86f))return "05-claimed";
             if(ranked&&age==at(9.6f))return "05-rank";
-            if(age==at(8.6f))return "05-lan";
+            if(age==at(8.6f))return relay||tour?"05-online":"05-lan";
             break;
         case Code: if(f.retry&&retryAge==1)return "05-retry";break;
         case Wait:

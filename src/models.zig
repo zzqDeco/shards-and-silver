@@ -140,7 +140,32 @@ pub fn coin(t: T, index: usize) void {
     }
 }
 
+// Small open pixel rings swell from the head and pop into a pair of glints.
+// They stay attached to the ale, and never float off a fallen tankard.
+fn fizz(t: T) void {
+    if (t.y[1] < 0.51) return;
+    const time = d.scene.out.camera.eye[3];
+    for (0..8) |i| {
+        const k = d.rand(i + 191);
+        const u = @mod(time * (0.78 + k * 0.61) + fl(i) * 0.377 + t.p[0] * 0.23, 1);
+        if (u > 0.87) continue;
+        const drift = 0.028 * @sin(fl(i) + u * 7);
+        const origin = t.move(0.43 * (k - 0.5) + drift, 0.457 + u * (0.22 + d.rand(i + 9) * 0.24), 0.36 * (d.rand(i + 72) - 0.5)).p;
+        const size = (0.008 + 0.007 * d.rand(i + 91)) * @min(1, 0.43 + u * 3);
+        const puff = (T{ .p = origin, .x = d.scene.right, .y = d.scene.up, .z = -d.scene.front }).scale(size);
+        if (u > 0.71) {
+            for (r.sides) |s| rect(puff, s * (2.3 + (u - 0.71) * 14), s * 1.7, 0, 1.3, 1.3, 1, 0xffe2a1, .lit);
+        } else {
+            for (r.sides) |s| {
+                const col: u32 = if (s > 0) 0xfffae2 else 0xffc35b;
+                rect(puff, 0, 2 * s, 0, 3, 1, 1, col, .lit);
+                rect(puff, -2 * s, 0, 0, 1, 3, 1, col, .lit);
+            }
+        }
+    }
+}
 pub fn mug(t: T) void {
+    fizz(t);
     const stave = [4]u32{ 0xa75a2b, 0x854324, 0x934822, 0xb26433 };
     // Outside and inside walls are separate so the lip reads even at eye level.
     cyl(t.move(0, -0.105, 0), 0.351, 0.76, 16, 0x361c1c, .wood);
@@ -231,12 +256,14 @@ pub fn lamp(t: T, time: f32) void {
         link.x *= d.s(0.61);
         arc(link, 0.161, 0.042, 8, iron, .metal, 255, 0);
     }
-    const swing = t.roll(0.025 * @sin(time * 1.6));
+    const phase = t.p[0] * 0.46 + t.p[2];
+    const swing = t.move(0, 0.94, 0).roll(0.028 * @sin(time * 1.6 + phase)).move(0, -0.94, 0);
     cyl(swing.move(0, 0.872, 0), 0.109, 0.154, 6, brass, .brass);
     tube(swing.move(0, 0.626, 0), 0.49, 0.177, 0.425, 6, iron, .metal);
     cyl(swing.move(0, 0.42, 0), 0.487, 0.06, 6, gold, .metal);
     cyl(swing, 0.336, 0.83, 6, 0xffa545, .ember);
-    cyl(swing.move(0, 0.026, 0), 0.348, 0.55, 6, 0xffdc77, .ember);
+    const light = 0.51 + 0.043 * @sin(time * 4.1 + phase) + 0.021 * @sin(time * 7.4);
+    cyl(swing.move(0, 0.026, 0), 0.348, light, 6, 0xffdc77, .ember);
     for (0..6) |i| {
         const post = swing.yaw(fl(i) * d.tau / 6);
         rect(post, 0.348, 0, 0, 0.076, 0.91, 0.079, brass, .brass);

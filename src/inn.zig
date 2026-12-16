@@ -5,7 +5,7 @@ const ui = @import("ui.zig");
 const math = @import("std").math;
 const v = d.v;
 
-pub const Mode = enum { floor, sitting, stool, talking, gift, rising, online, lan, entry, menu };
+pub const Mode = enum { floor, sitting, stool, gift, rising, online, lan, entry, menu };
 pub const entrance = v(7.68, 2.75, 13.60);
 // Match staging stays in its existing coordinate system, independent of
 // where the player sat down to choose a game in the lobby.
@@ -14,13 +14,24 @@ const onlineScale = 0.435;
 pub const onlineTable = d.tr(1.52, @import("layout.zig").floor * (1 - onlineScale), 11.70).yaw(onlineYaw).scale(onlineScale);
 const layout = @import("layout.zig");
 const barStop = v(8.53, 2.75, 9.15);
-const tableScale = 0.36;
+const tableScale = 0.345;
 const tableRadius = layout.halfW * tableScale;
-const stoolOffset = tableRadius + 0.9;
+const stoolOffset = tableRadius + 1.0;
 pub const Seat = struct {
     mode: Mode,
     pos: d.V,
     yaw: f32,
+    reach: f32 = 2.22,
+
+    pub fn prompt(self: Seat, w: *const @import("i18n.zig").Copy) []const u8 {
+        return switch (self.mode) {
+            .online => w.tableOne,
+            .lan => w.tableTwo,
+            .gift => w.daily,
+            .stool => w.sit,
+            else => unreachable,
+        };
+    }
 };
 const Desk = struct {
     mode: Mode,
@@ -44,7 +55,33 @@ const Desk = struct {
         };
     }
 };
-pub const desks = [_]Desk{ .init(.online, 1.52, 10.58), .init(.lan, 0.05, -0.40) };
+const row = 4.10;
+pub const desks = [_]Desk{ .init(.online, 2.22, row), .init(.lan, -9.05, row) };
+
+// Occupied seats keep their solid footprints but cannot be selected.
+pub const freeSeats = blk: {
+    var list: [17]Seat = undefined;
+    var n = 0;
+    for (desks) |desk| for (desk.chairs()) |seat| {
+        list[n] = seat;
+        n += 1;
+    };
+    list[n] = .{ .mode = .gift, .pos = layout.barSeat.p, .yaw = 1.33, .reach = 2.64 };
+    n += 1;
+    for (0..layout.stools.len) |i| {
+        if (layout.atCounter(i)) continue;
+        list[n] = .{ .mode = .stool, .pos = layout.highStool(i).p, .yaw = d.pi / 2, .reach = 2.64 };
+        n += 1;
+    }
+    for (layout.suppers, 0..) |top, i| for (r.sides) |side| {
+        if (i == 0 and side < 0) continue;
+        const p = layout.supperSeat(top, side).p;
+        list[n] = .{ .mode = .stool, .pos = p, .yaw = math.atan2(top.p[0] - p[0], p[2] - top.p[2]) };
+        n += 1;
+    };
+    if (n != list.len) @compileError("unassigned tavern seats");
+    break :blk list;
+};
 
 fn distance2(p: d.V, q: d.V) f32 {
     const delta = (p - q) * v(1, 0, 1);
@@ -61,44 +98,39 @@ pub const State = struct {
     stride: f32 = 0,
     reply: f32 = 0,
     seat: ?Seat = null,
-    stick: d.V = d.zero,
-    gesture: enum { idle, move, tap, look } = .idle,
+    gesture: enum { idle, tap, look } = .idle,
     x: f32 = 0,
     y: f32 = 0,
     ranked: bool = false,
     profile: @import("rank.zig").Profile = .{},
 
     pub fn atBar() State {
-        return .{ .mode = .stool, .sit = 1, .pos = barStop, .yaw = 1.33 };
+        return .{ .mode = .gift, .sit = 1, .pos = barStop, .yaw = 1.33, .profile = .{ .status = .query } };
     }
     pub fn nearby(self: *const State) ?Seat {
-        if (distance2(self.pos, barStop) < 3.21) return .{ .mode = .stool, .pos = layout.barSeat.p, .yaw = 1.33 };
-        var best: f32 = 1.85 * 1.85;
+        var best: f32 = math.inf(f32);
         var nearest: ?Seat = null;
-        for (desks) |desk| for (desk.chairs()) |seat| {
+        for (freeSeats) |seat| {
             const gap = distance2(self.pos, seat.pos);
-            if (gap < best) {
+            if (gap < seat.reach * seat.reach and gap < best) {
                 nearest = seat;
                 best = gap;
             }
-        };
+        }
         return nearest;
     }
     pub fn back(self: *State) void {
         self.mode = switch (self.mode) {
             .floor => .menu,
             .menu => .floor,
-            .stool, .sitting, .rising, .online, .lan => .rising,
-            .talking => .stool,
-            .gift => .talking,
+            .stool, .sitting, .rising, .online, .lan, .gift => .rising,
             .entry => .online,
         };
     }
     fn interact(self: *State, seat: Seat) void {
         self.gesture = .idle;
-        self.stick = d.zero;
         self.stride = 0;
-        self.seat = if (seat.mode == .stool) null else seat;
+        self.seat = if (seat.mode == .gift) null else seat;
         self.mode = .sitting;
         r.sound(0, 0.43);
     }
@@ -109,8 +141,9 @@ pub const State = struct {
 pub fn clear(p: d.V) bool {
     const x = p[0];
     const z = p[2];
-    if (x < -9.14 or x > 9.11 or z < -9.23 or z > 15.93) return false;
+    if (x < -14.85 or x > 9.11 or z < -9.23 or z > 15.93) return false;
     if (x < -4.02 and z > 10.70) return false; // gallery and casks
+    for (0..layout.stools.len) |i| if (distance2(p, layout.highStool(i).p) < 1.14 * 1.14) return false;
     if (distance2(p, layout.barSeat.p) < 1.14 * 1.14) return false;
     for (desks) |desk| {
         const delta = @abs(p - desk.stage.p);
@@ -119,48 +152,45 @@ pub fn clear(p: d.V) bool {
     }
     for (layout.suppers) |t| {
         if (distance2(p, t.p) < 2.12 * 2.12) return false;
-        for (r.sides) |side| if (distance2(p, t.move(0.18 * side, 0, 2.317 * side).p) < 1.24 * 1.24) return false;
+        for (r.sides) |side| if (distance2(p, layout.supperSeat(t, side).p) < 1.24 * 1.24) return false;
     }
     return true;
+}
+
+pub fn movement(in: d.Input) d.V {
+    if (in.stickHeld == 0 or in.cancel != 0) return d.zero;
+    const delta = v(in.stickX - in.stickStartX, 0, in.stickY - in.stickStartY);
+    const length = @sqrt(d.dot(delta, delta));
+    return if (length < 7) d.zero else delta * d.s(1 / @max(length, 64));
 }
 
 fn walk(self: *State, in: d.Input) void {
     const dt = in.dt;
     if (in.touch != 0 and in.pressed != 0) {
-        self.gesture = if (in.pressX < 278 and in.pressY > 404) .move else .tap;
+        self.gesture = .tap;
         self.x = in.pressX;
         self.y = in.pressY;
     }
     if (self.gesture == .tap) {
         if (@abs(in.x - self.x) > 7 or @abs(in.y - self.y) > 7) {
             self.gesture = .look;
-        } else if (in.released != 0 and in.cancel == 0) {
+        } else if (in.released != 0 and in.cancel == 0 and in.stickHeld == 0) {
             if (self.nearby()) |seat| return self.interact(seat);
         }
     }
-    if (in.cancel != 0 or in.down == 0) {
-        self.gesture = .idle;
-        self.stick = d.zero;
+    if (self.gesture == .look and in.cancel == 0) {
+        self.yaw += (in.x - self.x) * 0.005;
+        self.pitch = math.clamp(self.pitch + (in.y - self.y) * 0.004, -0.69, 0.92);
+        self.x = in.x;
+        self.y = in.y;
     }
-    switch (self.gesture) {
-        .idle, .tap => {},
-        .move => {
-            const delta = v(in.x - self.x, 0, in.y - self.y);
-            const length = @sqrt(d.dot(delta, delta));
-            self.stick = if (length < 7) d.zero else delta * d.s(1 / @max(length, 64));
-        },
-        .look => {
-            self.yaw += (self.x - in.x) * 0.005;
-            self.pitch = math.clamp(self.pitch + (self.y - in.y) * 0.004, -0.69, 0.92);
-            self.x = in.x;
-            self.y = in.y;
-        },
-    }
+    if (in.cancel != 0 or in.down == 0) self.gesture = .idle;
+    const stick = movement(in);
     // Relative motion is a distance since the last frame, not a velocity.
     self.yaw += in.turn * dt * 2.26 + in.lookX * 0.0032;
     self.pitch = math.clamp(self.pitch - in.lift * dt * 1.45 + in.lookY * 0.0032, -0.69, 0.92);
-    const dx = d.fl((in.keys >> 9) & 1) - d.fl((in.keys >> 7) & 1) + self.stick[0];
-    const dz = d.fl((in.keys >> 8) & 1) - d.fl((in.keys >> 6) & 1) + self.stick[2];
+    const dx = d.fl((in.keys >> 9) & 1) - d.fl((in.keys >> 7) & 1) + stick[0];
+    const dz = d.fl((in.keys >> 8) & 1) - d.fl((in.keys >> 6) & 1) + stick[2];
     const vel = v(dx * @cos(self.yaw) - dz * @sin(self.yaw), 0, dx * @sin(self.yaw) + dz * @cos(self.yaw));
     const speed = @sqrt(d.dot(vel, vel));
     const step = vel * d.s(dt * 6.35 / @max(1, speed));
@@ -191,7 +221,7 @@ pub fn tick(g: *r.Game, in: d.Input) void {
             if (press and ui.quit.hot(in)) d.scene.out.quit = 1;
         },
         .floor => {
-            if (use) {
+            if (use or (press and in.touch != 0 and ui.interact.hot(in))) {
                 if (self.nearby()) |seat| return self.interact(seat);
             }
             walk(self, in);
@@ -200,34 +230,21 @@ pub fn tick(g: *r.Game, in: d.Input) void {
             const down = self.mode == .sitting;
             self.sit = d.clamp(self.sit + (if (down) in.dt else -in.dt) / 0.63);
             if (self.sit == 1 or self.sit == 0) {
-                self.mode = if (!down) .floor else if (self.seat) |seat| seat.mode else .stool;
+                self.mode = if (!down) .floor else if (self.seat) |seat| seat.mode else .gift;
+                if (self.mode == .gift) self.profile = .{ .status = .query };
                 if (!down) self.seat = null;
                 r.sound(15, 0.34);
             }
         },
-        .stool, .talking, .gift => {
+        .stool, .gift => {
             if (press and ui.stand.hot(in)) {
                 self.mode = .rising;
-                return;
-            }
-            if (use or (press and ui.chat.hot(in))) {
-                if (self.mode == .gift) {
-                    if (self.profile.loading()) return;
-                    if (self.profile.canClaim()) {
-                        self.profile.status = .claim;
-                        return;
-                    }
-                }
-                self.reply = 1;
-                self.mode = switch (self.mode) {
-                    .stool => .talking,
-                    .talking => blk: {
-                        self.profile = .{ .status = .query };
-                        break :blk .gift;
-                    },
-                    else => .talking,
-                };
-                r.sound(0, 0.39);
+            } else if (self.mode == .gift and (use or (press and ui.checkIn.hot(in)))) {
+                if (self.profile.canClaim()) {
+                    self.profile.status = .claim;
+                    self.reply = 1;
+                    r.sound(0, 0.39);
+                } else if (self.profile.status == .unavailable) self.profile.status = .query;
             }
         },
         .entry => {

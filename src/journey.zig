@@ -59,7 +59,7 @@ fn atBar(eye: V, look: V, zoom: f32) View {
 }
 fn stool(clock: f32) View {
     const breath = v(0.036 * @sin(clock * 0.53), 0.016 * @sin(clock * 0.89), 0);
-    return atBar(r.barSeat.p + v(0, 4.48, 0) + breath, r.bar.at(v(-0.46, 1.04, -1.24)), 1.52);
+    return atBar(r.barSeat.p + v(0, 4.48, 0) + breath, r.bar.at(v(-2.45, 1.20, -1.24)), 1.58);
 }
 
 fn roam(g: *const r.Game) View {

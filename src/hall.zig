@@ -91,38 +91,32 @@ fn trusses() void {
     for ([_]f32{ -8, 0, 7.1, 13.35 }) |z| box(tr(east - 2.74, 4.54, z).roll(0.727), 3.16, 0.335, 0.304, grain, .wood);
 }
 
-// Arched leaded glass with a night-sky gradient, diamond lattice and golden boss.
+// One uninterrupted view through each opening. A thin central mullion
+// carries the weight of the arch without overlaying multiple lattices.
 fn lancet(t: T) void {
-    rect(t, 0, 0.5, -0.46, 3.34, 3.88, 1.28, iron, .stone);
-    const panes = [_]u32{ 0x273154, 0x354368, 0x435a84, 0x516d98, 0x6488af };
-    for (panes, 0..) |c, i| rect(t, 0, -0.803 + fl(i) * 0.677, 0.212, 2.83, 0.677, 0.098, c, .lit);
-    const arch = [_]f32{ 2.85, 2.74, 2.44, 2.03, 1.39 };
-    for (arch, 0..) |w, i| rect(t, 0, 2.407 + fl(i) * 0.334, 0.212, w, 0.334, 0.098, if (i < 2) 0x6c99bb else 0x88b8d5, .lit);
-    for (sides) |s| {
-        rect(t, 1.58 * s, 0.545, 0.211, 0.286, 3.934, 0.38, beam, .beam);
-        for (0..4) |i| {
-            const a = (fl(i) + 0.5) * pi / 8;
-            const stone = t.move(s * 1.564 * @cos(a), 2.404 + 1.564 * @sin(a), -0.312).roll(s * a);
-            box(stone, 0.361, 0.591, 1.461, slate[i], .stone);
-        }
-        for (0..4) |i| {
-            const x = (fl(i) - 1.5) * 0.696;
-            for (0..3) |j| {
-                const y = -0.403 + fl(j) * 1.338;
-                box(t.move(x, y, 0.295).roll(s * 0.48), 0.039, 1.537, 0.04, 0x212539, .flat);
-            }
-        }
-        rect(t, s * 1.375, 0.6, 0.32, 0.038, 3.51, 0.054, 0x99bbd3, .lit);
-        box(t.move(s * 0.672, 2.978, 0.313).roll(-s * 0.884), 0.057, 1.301, 0.057, iron, .metal);
+    const spring = 2.39;
+    const radius = 1.44;
+    const glass = t.move(0, spring, 0.224);
+    const base = -1.16 - spring;
+    d.quad(glass.move(-radius, base, 0).p, glass.move(radius, base, 0).p, glass.move(radius, 0, 0).p, glass.move(-radius, 0, 0).p, 0x638cb6, .pane);
+    for (0..12) |i| {
+        const a = fl(i) * pi / 12;
+        const b = fl(i + 1) * pi / 12;
+        const p = glass.move(radius * @cos(a), radius * @sin(a), 0).p;
+        const q = glass.move(radius * @cos(b), radius * @sin(b), 0).p;
+        d.quad(glass.p, p, q, q, 0x638cb6, .pane);
+        const arch = t.move(0, spring, 0.03).roll((a + b) * 0.5).move(1.566, 0, 0);
+        box(arch, 0.304, 0.416, 0.687, slate[i % slate.len], .stone);
     }
-    rect(t, 0, 3.348, 0.313, 0.064, 1.014, 0.064, iron, .metal);
-    for (0..3) |i| rect(t, 0.697 * (fl(i) - 1), 0.69, 0.32, 0.101, 3.806, 0.117, dark, .beam);
-    for ([_]f32{ 0.255, 1.594 }) |y| rect(t, 0, y, 0.329, 2.9, 0.081, 0.112, dark, .wood);
-    const seal = t.move(0, 2.599, 0.364).pitch(pi / 2);
-    cyl(seal, 0.558, 0.072, 8, iron, .metal);
-    cyl(seal.move(0, 0.048, 0), 0.461, 0.059, 8, 0xdd994f, .lit);
-    box(seal.move(0, 0.091, 0).yaw(pi / 4), 0.456, 0.034, 0.456, 0xffdf96, .lit);
-    rect(t, 0, -1.268, 0.301, 3.71, 0.234, 0.744, grain, .wood);
+    for (sides) |s| {
+        rect(t, 1.56 * s, 0.626, 0.058, 0.294, 3.61, 0.621, beam, .beam);
+        rect(t, 1.56 * s, spring, 0.081, 0.411, 0.191, 0.738, grain, .wood);
+        box(t.move(0.495 * s, spring + 0.478, 0.273).roll(-s * 0.78), 0.048, 1.37, 0.055, dark, .beam);
+    }
+    rect(t, 0, 1.337, 0.268, 0.084, 4.98, 0.103, dark, .beam);
+    rect(t, 0, spring, 0.268, 2.872, 0.089, 0.104, dark, .beam);
+    box(t.move(0, spring, 0.345).roll(pi / 4), 0.158, 0.158, 0.055, brass, .brass);
+    rect(t, 0, -1.268, 0.204, 3.71, 0.234, 0.844, grain, .wood);
 }
 
 fn pennant(t: T, id: usize) void {
@@ -218,11 +212,20 @@ fn hearth(time: f32) void {
         cyl(t.move(0, 0.689, 1.785).roll(pi * 0.5 + s * 0.181), 0.125, 2.988, 9, 0x4b1e15, .wood);
         box(t.move(s * 1.351, 0.806, 1.864), 0.084, 0.67, 0.195, iron, .metal);
     }
-    for (0..25) |i| {
-        const y = @mod(d.rand(i * 43) * 2.816 + time * (0.81 + d.rand(i)), 2.816);
-        const w = (2.82 - y) * 0.023;
-        const x = 2.31 * (d.rand(i * 17) - 0.5) + 0.156 * @sin(fl(i) + y * 4);
-        rect(t, x, y + 0.664, 1.506, w, w * 1.6, w, 0xffcd4b, .ember);
+    // Fast sparks leave the coals, slow down in the draught, then cool.
+    for (0..56) |i| {
+        const seed = d.rand(i * 47 + 121);
+        const clock = time * (0.51 + 0.76 * seed) + d.rand(i + 53);
+        const u = @mod(clock, 1);
+        const phase = fl(i) * 2.39 + @floor(clock) * 1.72;
+        const height = 0.81 + (2.42 + 0.68 * @sin(phase)) * (1.54 * u - 0.54 * u * u);
+        const x = 2.06 * (seed - 0.5) + 0.27 * u * @sin(phase + u * 9.4);
+        const z = 1.28 + 0.44 * d.rand(i * 7) + 0.1 * @sin(u * 8 + phase);
+        const p = t.move(x, height, z).roll(0.48 * @cos(phase + 8 * u));
+        const w = (0.025 + 0.048 * d.rand(7 + i)) * (1 - u * u);
+        const hot: u32 = if (u < 0.29) 0xffef9e else if (u < 0.66) 0xffaf3b else 0xe95022;
+        box(p, w, w * (1.19 + seed), w, hot, .ember);
+        if (i % 3 == 0) rect(p, 0, -w * 2.1, 0, w * 0.65, w * 1.32, w * 0.7, 0xea5624, .ember);
     }
 }
 
@@ -450,11 +453,11 @@ fn taproom(time: f32) void {
 
     tallSeat(r.barSeat);
     for (layout.stools, 0..) |x, i| {
-        const chair = counter.move(x, floor, 2.1);
+        const chair = layout.highStool(i);
         tallSeat(chair);
         const mark = counter.move(x, 0.285, 0.26);
         d.arc(mark, 0.318, 0.044, 17, 0x4b201c, .wood, 180, 5);
-        if (i == 0 or i == 3) {
+        if (layout.atCounter(i)) {
             people.barPatron(chair.move(0, 0.32, 0).yaw(pi + 0.087), if (i == 0) 2 else 0, time);
         } else if (i == 2 or i == 4) m.mug(mark.move(0.218, 0.451, 0.197).scale(0.93).yaw(0.364 * fl(i)));
         if (i < 6) bottle(counter.move(x + 0.55, 0.281, -0.49), 6 * i);
@@ -490,7 +493,7 @@ fn supperTable(top: T, time: f32, occupied: bool) void {
     const glass = top.move(-0.586, 0.0, -0.188);
     bottle(glass, if (occupied) 2 else 5);
     for (sides) |side| {
-        const seat = top.move(0.18 * side, -2.142, side * 2.317).yaw(if (side > 0) pi - 0.21 else 0.125);
+        const seat = layout.supperSeat(top, side);
         tallSeat(seat);
         if (occupied and side < 0) people.patron(seat.move(0, 0.32, 0), 1, time);
         const mug = top.move(0.138 * side, 0, side * 0.978);
@@ -544,17 +547,43 @@ fn backRoom(time: f32) void {
     hearth(time);
 }
 
-// Four chains meet above the playing table.
-fn wheel(t: T, time: f32) void {
+// The viewer usually sees the underside. Carry the enamel, brass edging
+// and cast droplets around both faces of the forged band.
+fn wheel(mount: T, time: f32) void {
+    const t = mount.move(0, 1.35, 0).roll(0.026 * @sin(1.16 * time)).pitch(0.016 * @sin(1.65 * time)).move(0, -1.35, 0);
+    const gold = 0xf4bb62;
+    const enamel = 0x23827c;
     for (0..8) |i| {
         const a = t.yaw(fl(i) * pi / 4);
-        const bracket = a.move(1.326, 0, 0);
-        box(bracket, 0.106, 0.163, 1.123, iron, .metal);
-        rect(bracket, 0, 0.076, 0, 0.128, 0.03, 1.125, brass, .brass);
-        if (i % 2 == 0) box(a.move(0.733, 0.635, 0).roll(pi / 4), 0.064, 1.826, 0.064, iron, .metal);
-        m.candle(bracket.move(0, 0.092, 0).scale(0.765), time, fl(i));
+        const band = a.move(1.326, 0, 0);
+        box(band, 0.183, 0.227, 1.106, 0x513237, .metal);
+        rect(band, 0.094, 0, 0, 0.023, 0.144, 1.019, enamel, .flat);
+        for (sides) |s| {
+            rect(band, 0, s * 0.112, 0, 0.222, 0.045, 1.126, gold, .brass);
+            box(band.move(0.121, 0, s * 0.292).pitch(pi / 4), 0.043, 0.091, 0.091, gold, .brass);
+            rect(band, 0, -0.139, s * 0.303, 0.136, 0.019, 0.378, enamel, .flat);
+        }
+        box(band.move(0.124, 0, 0).pitch(pi / 4), 0.047, 0.177, 0.177, 0xffbf50, .lit);
+        tube(band.move(0, 0.163, 0), 0.103, 0.241, 0.122, 8, brass, .brass);
+        m.candle(band.move(0, 0.225, 0).scale(0.855), time, fl(i));
+        tube(band.move(0, -0.183, 0), 0.08, 0.16, 0.093, 8, gold, .brass);
+        tube(band.move(0, -0.302, 0), 0.012, 0.083, 0.184, 5, 0x419a87, .metal);
+        if (i % 2 == 0) {
+            const cable = a.move(1.21, 0.107, 0).roll(0.744);
+            for (0..9) |j| {
+                var link = cable.move(0, 0.101 + fl(j) * 0.187, 0).yaw(fl(j % 2) * pi / 2).pitch(pi / 2);
+                link.x *= d.s(0.62);
+                d.arc(link, 0.127, 0.032, 8, if (j % 3 == 0) gold else iron, .metal, 255, 0);
+            }
+        }
     }
-    cyl(t.move(0, 1.275, 0), 0.238, 0.317, 8, brass, .brass);
+    cyl(t.move(0, 1.354, 0), 0.229, 0.254, 8, brass, .brass);
+    cyl(t.move(0, 0.833, 0), 0.046, 0.812, 8, iron, .metal);
+    tube(t.move(0, 0.394, 0), 0.386, 0.076, 0.281, 8, gold, .brass);
+    tube(t.move(0, 0.031, 0), 0.221, 0.308, 0.451, 8, 0xffb347, .ember);
+    for (0..8) |i| box(t.yaw(fl(i) * pi / 4).move(0.254, 0.034, 0).roll(-0.19), 0.051, 0.472, 0.045, iron, .metal);
+    tube(t.move(0, -0.235, 0), 0.108, 0.268, 0.142, 8, brass, .brass);
+    tube(t.move(0, -0.398, 0), 0.012, 0.105, 0.194, 5, gold, .brass);
 }
 
 // Knee braces rise to a low lintel. Guests can see a second bay through
@@ -616,7 +645,7 @@ fn gallery(time: f32) void {
 }
 
 fn farWall(g: *const r.Game) void {
-    wall(tr(-2.34, 0, south).yaw(pi), 20.92, 4);
+    wall(tr((west + 8.12) * 0.5, 0, south).yaw(pi), 8.12 - west, 5);
     wall(tr(15.29, 0, south).yaw(pi), 6.42, 1);
     for (layout.southWindows) |p| lancet(p);
     for ([_]f32{ -5.57, 14.79 }, 0..) |x, i|
@@ -665,7 +694,7 @@ pub fn room(g: *const r.Game) void {
     const behindArch = follow and eyeX < -3.42 and eyeZ > 11.56;
     boards();
     if (d.scene.eye[1] < 5.45) trusses();
-    if (inView(midX, -11.5, hallWidth * 0.5 + 1, 4.2)) {
+    if (inView(midX, -9.8, hallWidth * 0.5 + 1, 6.9)) {
         wall(tr(midX, 0, north), hallWidth, 5);
         for (layout.northWindows) |p| lancet(p);
         backRoom(time);

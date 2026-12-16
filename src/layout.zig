@@ -4,7 +4,7 @@ const d = @import("draw.zig");
 const tr = d.tr;
 const v = d.v;
 pub const floor = -2.46;
-pub const west = -12.8;
+pub const west = -18.2;
 pub const east = 18.5;
 pub const north = -15;
 pub const south = 18;
@@ -29,11 +29,20 @@ pub const hearth = tr(5.32, floor, north + 0.68);
 pub const firePoint = hearth.move(0, 1.62, 1.58).p;
 pub const suppers = [_]d.T{
     tr(-6.75, -0.318, -6.85).yaw(0.43),
-    tr(4.36, -0.318, -8.78).yaw(-0.34),
+    tr(4.36, -0.318, -6.5).yaw(-0.34),
 };
 pub const snug = tr(-8.78, -0.318, 13.98).yaw(-0.845);
 pub const rearGuests = tr(-8.27, floor, -10.901);
 pub const stools = [_]f32{ -18.43, -15.76, -12.83, -10.14, -7.19, -4.58, -1.82 };
+pub fn highStool(i: usize) d.T {
+    return bar.move(stools[i], floor, 2.1);
+}
+pub fn atCounter(i: usize) bool {
+    return i == 0 or i == 3;
+}
+pub fn supperSeat(top: d.T, side: f32) d.T {
+    return top.move(0.18 * side, -2.142, side * 2.317).yaw(if (side > 0) d.pi - 0.21 else 0.125);
+}
 pub const barLights = [_]d.T{ bar.move(-17.7, 3.18, 0), bar.move(-11.3, 3.18, 0), bar.move(-5.3, 3.18, 0), bar.move(2.72, 3.18, 0) };
 pub const backLights = [_]d.T{ tr(-8.25, 2.75, -11.15), tr(-2.25, 2.75, -11.15), tr(-4.06, 2.75, 12.42), tr(-4.27, 2.31, 16.60), tr(-8.78, 2.47, 14.29) };
 pub const westWindows = windows(west + 0.837, 0, d.pi / 2, &.{ -6.2, 2.25, 9.6 });

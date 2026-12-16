@@ -16,6 +16,7 @@ pub const Frame = extern struct {
     camera: Camera,
     quit: c_int,
     mouseLook: c_int = 0,
+    walkTouch: c_int = 0,
 };
 pub const Input = extern struct {
     dt: f32,
@@ -29,6 +30,11 @@ pub const Input = extern struct {
     pressX: f32 = 0,
     pressY: f32 = 0,
     touch: c_int = 0,
+    stickHeld: c_int = 0,
+    stickX: f32 = 0,
+    stickY: f32 = 0,
+    stickStartX: f32 = 0,
+    stickStartY: f32 = 0,
     wheel: f32 = 0,
     turn: f32 = 0,
     lift: f32 = 0,
@@ -231,7 +237,7 @@ pub fn project(p: V) Point {
 pub fn packedColor(c: u32, alpha: u32) u32 {
     return ((c & 255) << 16) | (c & 0xff00) | ((c >> 16) & 255) | (alpha << 24);
 }
-pub const Mat = enum(u8) { flat, wood, metal, lit, ink, beam, stone, leather, cloth, wax, silver, ember, oak, brass, foam, plaster, inlay };
+pub const Mat = enum(u8) { flat, wood, metal, lit, ink, beam, stone, leather, cloth, wax, silver, ember, oak, brass, foam, plaster, inlay, pane };
 fn put(p: V, n: V, c: u32, k: f32) void {
     if (scene.out.count >= 1200000) @panic("geometry capacity");
     scene.out.vertices[scene.out.count] = .{ .p = p, .n = n, .rgba = c, .kind = k };

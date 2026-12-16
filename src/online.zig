@@ -756,7 +756,7 @@ pub fn update(g: *r.Game, in: d.Input) void {
                 },
                 else => {},
             }
-            const openSignIn = g.inn.profile.status == .signin and (if (g.inn.mode == .entry) ui.host.hot(in) else ui.chat.hot(in));
+            const openSignIn = g.inn.profile.status == .signin and (if (g.inn.mode == .entry) ui.host.hot(in) else ui.checkIn.hot(in));
             if (in.pressed != 0 and !g.help and (openSignIn or (account_signed_in() != 0 and ui.account.hot(in) and !g.inn.profile.loading()))) {
                 account_show(@intFromBool(g.locale() == .zh));
                 return;

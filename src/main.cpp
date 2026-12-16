@@ -1,4 +1,5 @@
 #include "vk.h"
+#include "fingers.h"
 #include <vector>
 #ifdef SHARDS_TEST
 #include "../tests/probe.h"
@@ -28,6 +29,7 @@ namespace {
 struct Viewport {
     int w=1280,h=720;
     float scale=1,left=0,top=0;
+    PointerSample logical(float x,float y) const { return {(x-left)/scale,(y-top)/scale}; }
 } view;
 void adjust(SDL_Window *win){
     int width,height;
@@ -37,9 +39,9 @@ void adjust(SDL_Window *win){
     view.scale=std::min(view.w/1280.f,view.h/720.f);
     view.left=(view.w-1280*view.scale)/2;view.top=(view.h-720*view.scale)/2;
 }
-void point(Input& in,std::vector<PointerSample>& samples,float x,float y,int state){
+void point(Input& in,std::vector<PointerSample>& samples,PointerSample p,int state){
     const PointerSample previous{in.x,in.y};
-    in.x=(x-view.left)/view.scale;in.y=(y-view.top)/view.scale;
+    in.x=p.x;in.y=p.y;
     if(state==1){
         in.down=in.pressed=1;
         in.pressX=in.x;in.pressY=in.y;
@@ -141,17 +143,16 @@ int main(int argc,char **argv) try {
     }
     uint64_t last=stm_now();
     bool quit=false,hidden=false;
-    SDL_FingerID finger=-1;
+    Fingers fingers;
     SDL_Event e;
     bool deferredPress=false;
     MouseLook look;
     auto releaseInput=[&]{
         look.set(false);
-        input.cancel=1;
-        input.down=input.pressed=input.released=input.keys=0;
+        fingers.cancel(input);
+        input.keys=0;
         input.lookX=input.lookY=input.wheel=0;
         samples.clear();
-        finger=-1;
     };
     while(!quit && !frame.quit) {
         input.pressed=input.released=input.keys=0;
@@ -203,26 +204,28 @@ int main(int argc,char **argv) try {
 #ifdef SHARDS_TEST
                     if(e.motion.which!=replayMouse)break;
 #endif
-                    if(e.motion.which==SDL_TOUCH_MOUSEID||finger!=-1)break;
+                    if(e.motion.which==SDL_TOUCH_MOUSEID||fingers.active())break;
                     if(look.active){
                         input.lookX+=e.motion.xrel;
                         input.lookY+=e.motion.yrel;
-                    }else if(!input.released)point(input,samples,e.motion.x,e.motion.y,0);
+                    }else if(!input.released)point(input,samples,view.logical(e.motion.x,e.motion.y),0);
                     break;
                 case SDL_MOUSEBUTTONDOWN:case SDL_MOUSEBUTTONUP:
 #ifdef SHARDS_TEST
                     if(e.button.which!=replayMouse)break;
 #endif
-                    if(look.active||e.button.which==SDL_TOUCH_MOUSEID||finger!=-1)break;
+                    if(look.active||e.button.which==SDL_TOUCH_MOUSEID||fingers.active())break;
                     if(e.button.button==SDL_BUTTON_RIGHT&&e.type==SDL_MOUSEBUTTONDOWN)input.cancel=1;
-                    if(e.button.button==SDL_BUTTON_LEFT)point(input,samples,e.button.x,e.button.y,e.type==SDL_MOUSEBUTTONDOWN?1:2);
+                    if(e.button.button==SDL_BUTTON_LEFT)point(input,samples,view.logical(e.button.x,e.button.y),e.type==SDL_MOUSEBUTTONDOWN?1:2);
                     break;
-                case SDL_FINGERDOWN:case SDL_FINGERMOTION:case SDL_FINGERUP:
-                    if(e.type==SDL_FINGERDOWN && finger==-1)finger=e.tfinger.fingerId;
-                    if(finger!=e.tfinger.fingerId)break;
-                    point(input,samples,e.tfinger.x*view.w,e.tfinger.y*view.h,e.type==SDL_FINGERDOWN?1:e.type==SDL_FINGERUP?2:0);
-                    if(e.type==SDL_FINGERUP)finger=-1;
+                case SDL_FINGERDOWN:case SDL_FINGERMOTION:case SDL_FINGERUP: {
+                    const auto &f=e.tfinger;
+                    const auto p=view.logical(f.x*view.w,f.y*view.h);
+                    const bool begin=e.type==SDL_FINGERDOWN,end=e.type==SDL_FINGERUP;
+                    if(fingers.route(input,f.fingerId,begin,end,frame.walkTouch,p.x,p.y))
+                        point(input,samples,p,begin?1:end?2:0);
                     break;
+                }
             }
         }
         if(quit)break;
@@ -247,6 +250,7 @@ int main(int argc,char **argv) try {
         input.samples=samples.data();
         input.sampleCount=samples.size();
         game_update(&input,&frame);
+        if(!frame.walkTouch)fingers.releaseStick(input);
         const bool showMenu=look.active && !frame.mouseLook && focused && !frame.quit;
         look.set(!background && focused && frame.mouseLook);
         if(showMenu)SDL_WarpMouseInWindow(win,view.w/2,view.h/2);
