@@ -43,7 +43,7 @@ const Rig = struct {
         const forward = d.norm(self.target() - self.eye());
         const right = v(@cos(self.yaw), 0, @sin(self.yaw));
         const up = d.cross(right, forward);
-        const ray = forward + (right * s(pixel.x - 640) + up * s(360 - pixel.y)) / s(360 * self.zoom);
+        const ray = forward + (right * s(pixel.x - d.viewport.cx) + up * s(d.viewport.cy - pixel.y)) / s(d.viewport.cy * self.zoom);
         self.pivot += offset - ray * s(d.dot(offset, forward));
     }
     fn blend(a: Rig, b: Rig, t: f32) Rig {
@@ -87,27 +87,15 @@ fn seat(g: *const r.Game, player: usize) Rig {
     const p = g.bodies[player].pos();
     // Turn towards the new lie from the chair. Lean at most one unit
     // towards it, then let deliberate orbiting bring the eye in closer.
-    const heading: f32 = switch (player) {
-        0 => 0.16,
-        1 => d.pi - 0.28,
-        2, 3 => -r.bearings[player],
-        else => unreachable,
-    };
+    const heading = -r.bearings[player];
     const moved = (p - r.spawn(g.table, player)) * v(1, 0, 1);
     const distance = @sqrt(d.dot(moved, moved));
     const seated = 1 - ease(@abs(turn(0, g.controls.yaw)) / 1.15);
     const sight = facing(heading) * s(3.53) + moved * s(seated * distance / (1 + distance));
     const back = @sqrt(d.dot(sight, sight));
     const yaw = g.controls.yaw + std.math.atan2(sight[0], -sight[2]);
-    const right = v(@cos(yaw), 0, @sin(yaw));
-    const over: f32 = switch (player) {
-        0 => 0.53,
-        1 => -0.45,
-        2, 3 => 0,
-        else => unreachable,
-    };
     return .{
-        .pivot = v(p[0], 0.20, p[2]) + right * s(over),
+        .pivot = v(p[0], 0.20, p[2]),
         .yaw = yaw,
         .back = back,
         .rise = 2.21 + g.controls.pitch,
@@ -161,14 +149,10 @@ fn aimed(g: *r.Game, dt: f32) Rig {
         // Spectating keeps left and right consistent. Approach a three-quarter
         // view of the active piece, leading its shot as the power builds.
         const looking = ease(g.power * 1.7);
-        const bearing: f32 = if (g.player == 2) 0.90 else 0.38;
-        const side: f32 = switch (g.localPlayer()) {
-            0 => bearing,
-            1 => d.pi - bearing,
-            2 => -d.pi * 0.5 + (if (g.player == 0) -bearing else bearing),
-            3 => d.pi * 0.5 + (if (g.player == 0) bearing else -bearing),
-            else => unreachable,
-        };
+        const viewer = g.localPlayer();
+        const right = d.cross(journey.inward(viewer), d.Y);
+        const lateral = d.dot(right, -journey.inward(g.player));
+        const side = -r.bearings[viewer] + (if (lateral == 0) 0.38 else 0.90 * lateral);
         a = .{ .pivot = v(p[0], 0.16, p[2]) + g.aim * s(0.74 * looking), .yaw = side, .back = 3.90 - 0.88 * looking, .rise = 3.32 - 0.98 * looking, .ahead = 1.46, .zoom = 1.61 + 0.08 * looking };
     }
     if (g.camera.exchange > 0) {
@@ -241,7 +225,7 @@ pub fn obstructs(g: *const r.Game, index: usize) bool {
         .crest, .coin => crosses(eye, ray, body, b.dim * v(1, 0.5, 1)),
         .log => crosses(eye, ray, body, b.dim * s(0.5)),
         .cup, .shard => {
-            const parts: []const shapes.Part = if (b.kind == .cup) &shapes.cup else shapes.relic(b.dim[0]);
+            const parts: []const shapes.Part = if (b.kind == .cup) &shapes.cup else &shapes.relic;
             for (parts) |part| if (crosses(eye, ray, part.at(body), part.half)) return true;
             return false;
         },
@@ -288,4 +272,43 @@ pub fn update(g: *r.Game, f: *d.Frame, dt: f32) void {
     const shot = g.camera.rig;
     g.camera.previousView = .{ .eye = shot.eye(), .yaw = shot.yaw, .pitch = std.math.atan2(shot.rise, shot.back + shot.ahead), .zoom = shot.zoom };
     g.camera.previousView.show(g, f);
+}
+
+test "scene preserves framing around all four seats and both spectator sides" {
+    const expect = std.testing.expect;
+    const close = std.testing.expectApproxEqAbs;
+    var frame: d.Frame = undefined;
+    defer d.scene = .{};
+    for (0..r.maxPlayers) |viewer| {
+        var g = r.Game{ .phase = .arrive, .role = @intCast(viewer + 1) };
+        for (0..r.maxPlayers) |i| {
+            const at = r.spawn(0, i);
+            g.bodies[i] = .{ .id = 0, .kind = .crest, .dim = d.Y, .pose = .{ .x = at[0], .y = at[1], .z = at[2], .qx = 0, .qy = 0, .qz = 0, .qw = 1, .speed = 0 } };
+        }
+        g.enter(.setting);
+        for ([_]f32{ 0, 0.70, r.setSeconds }) |time| {
+            g.time = time;
+            update(&g, &frame, 0);
+            const mark = @import("staging.zig").service(&g, time);
+            const visible = time > 0 and time < r.setSeconds;
+            try expect(d.visible(mark.tray.p) == visible);
+            try expect(d.visible(mark.root.move(0, 4.8, 0).p) == visible);
+            if (visible) {
+                const cap = d.project(mark.root.move(0, 5.76, 0).p);
+                const rim = d.project(mark.tray.move(-1.15, 0, 0).p);
+                try expect(cap.y > 0 and rim.y < d.viewport.height);
+            }
+        }
+        const right = d.cross(journey.inward(viewer), d.Y);
+        const home = seat(&g, viewer);
+        try close(@as(f32, 0), d.dot(home.eye(), right), 0.00001);
+        for (0..r.maxPlayers) |other| {
+            const lateral = d.dot(-journey.inward(other), right);
+            if (lateral == 0) continue;
+            g.player = other;
+            g.camera.rig = home;
+            const watching = aimed(&g, 3);
+            try close(0.90 * lateral, turn(home.yaw, watching.yaw), 0.00001);
+        }
+    }
 }

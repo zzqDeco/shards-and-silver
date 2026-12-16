@@ -1,5 +1,7 @@
-// The Silver Hart tables. Coordinates are measured from the playing surface,
-// with the floor at -2.46 and both chair cushions and actors sharing -1.25.
+// The Silver Hart tables. The tabletop is in board units. Everything
+// below the playing surface is measured in the same room units as the inn.
+const inn = @import("inn.zig");
+const floor = @import("layout.zig").floor;
 const d = @import("draw.zig");
 const r = @import("rules.zig");
 const m = @import("models.zig");
@@ -16,51 +18,58 @@ const shadow = 0x311b1d;
 const steel = 0x3b4251;
 const brass = 0xaf773b;
 const gold = 0xd79d50;
+const slabCenter = -0.339;
+const slabThickness = 0.276;
 
-// The chair, its knight and both hands share +Z towards the playing surface.
-pub fn seat(id: usize) T {
-    const forward = @import("journey.zig").inward(id);
-    return .{ .p = r.seats[id] * d.v(1, 0, 1), .x = d.cross(d.Y, forward), .z = forward };
+// A guest stands on the floor, facing the centre of the selected table.
+pub fn seat(g: *const r.Game, id: usize) T {
+    const stage = r.stage(g);
+    const forward = d.norm(stage.dir(@import("journey.zig").inward(id)));
+    return .{ .p = stage.at(r.seats[id]), .x = d.cross(d.Y, forward), .z = forward };
 }
 
-pub fn arrivalAge(g: *const r.Game, id: usize) f32 {
-    return 1.67 + (g.time - r.arriveTime(g, id));
-}
-
-pub fn chairBack(g: *const r.Game, id: usize) f32 {
-    if (g.phase != .arrive or id >= g.players) return 0;
-    const age = arrivalAge(g, id);
-    return 1.22 * (d.ease((age - 0.33) / 0.32) - d.ease((age - 1.24) / 0.32));
+// Turn beside the fixed stool, step in front of its cushion and sit back.
+pub fn approach(home: T, age: f32) T {
+    const cross = d.ease((age - 0.56) / 0.68);
+    const turn = d.ease((age - 0.24) / 0.37);
+    const step = d.ease((age - 0.59) / 0.28) - d.ease((age - 0.89) / 0.55);
+    return home.move(-1.84 * (1 - cross), 0, 0.23 * step - 0.38 * (1 - turn)).yaw((1 - turn) * 1.08);
 }
 
 fn joinery(t: T) void {
-    // Trestle feet, tenons, diagonals and a through-stretcher.
-    bevel(t.move(0, -1.895, 0), 10.218, 0.284, 0.293, 0.04, oak, .wood);
+    // Cut full-height trestles to the underside of the uniformly scaled oak.
+    // The brass pegs and bevels keep their proportions on every face.
+    const under = (slabCenter - slabThickness * 0.5) * inn.tableScale;
+    const top = under - 0.21;
+    const foot = floor + 0.24;
+    const brace = foot + 0.23;
+    const ends = inn.tableRadius - 1.01;
+    bevel(t.move(0, brace, 0), 2 * ends + 0.65, 0.162, 0.183, 0.023, oak, .wood);
     for (r.sides) |side| {
-        const end = t.move(side * 4.458, 0, 0);
-        bevel(end.move(0, -0.665, 0), 0.832, 0.356, 6.651, 0.055, walnut, .wood);
-        bevel(end.move(0, -2.222, 0), 0.891, 0.281, 6.353, 0.06, oak, .wood);
-        bevel(end.move(0, -1.943, 0), 0.46, 0.351, 5.353, 0.041, walnut, .beam);
-        rect(end, side * 0.525, -1.91, 0, 0.164, 0.427, 0.121, steel, .metal);
+        const end = t.move(side * ends, 0, 0);
+        bevel(end.move(0, under - 0.105, 0), 0.38, 0.21, 3.14, 0.032, walnut, .wood);
+        bevel(end.move(0, floor + 0.12, 0), 0.41, 0.24, 2.98, 0.035, oak, .wood);
+        bevel(end.move(0, brace, 0), 0.24, 0.19, 2.35, 0.024, walnut, .beam);
+        rect(end, side * 0.23, brace, 0, 0.077, 0.27, 0.089, steel, .metal);
         for (r.sides) |z| {
-            const leg = end.move(0, -1.452, z * 2.451);
-            bevel(leg, 0.598, 1.492, 0.619, 0.082, oak, .beam);
-            bevel(leg.move(0, -0.827, 0), 0.94, 0.362, 0.799, 0.059, walnut, .wood);
-            d.shadow(end.move(0, -2.447, z * 2.451), 0.86, 0.761, 153);
-            for ([_]f32{ -0.473, 0.414 }) |h| {
-                bevel(leg.move(0, h, 0), 0.691, 0.195, 0.686, 0.031, steel, .metal);
-                rect(leg, 0, h, 0.339 * z, 0.071, 0.071, 0.048, brass, .brass);
-                rect(leg, 0.345 * side, h, 0, 0.048, 0.071, 0.071, brass, .brass);
+            const leg = end.move(0, 0, z * 1.135);
+            bevel(leg.move(0, (foot + top) * 0.5, 0), 0.259, top - foot + 0.034, 0.289, 0.039, oak, .beam);
+            bevel(leg.move(0, foot + 0.06, 0), 0.366, 0.199, 0.347, 0.027, walnut, .wood);
+            d.shadow(leg.move(0, floor + 0.009, 0), 0.391, 0.353, 153);
+            for ([_]f32{ foot + 0.23, top - 0.22 }) |h| {
+                bevel(leg.move(0, h, 0), 0.291, 0.112, 0.317, 0.016, steel, .metal);
+                rect(leg, 0, h, 0.159 * z, 0.041, 0.041, 0.023, brass, .brass);
+                rect(leg, 0.146 * side, h, 0, 0.023, 0.041, 0.041, brass, .brass);
             }
-            box(leg.move(0, 0.109, -0.742 * z).pitch(-0.825 * z), 0.287, 1.765, 0.275, oak, .beam);
+            box(leg.move(0, top - 0.36, -0.37 * z).pitch(-0.785 * z), 0.147, 1.054, 0.145, oak, .beam);
         }
-        const apron = t.move(0, -0.611, side * 3.11);
-        bevel(apron, 8.483, 0.42, 0.26, 0.04, walnut, .wood);
-        rect(apron, 0, -0.138, side * 0.135, 8.182, 0.056, 0.044, oak, .wood);
+        const apron = t.move(0, under - 0.128, side * 1.343);
+        bevel(apron, 2 * ends - 0.34, 0.253, 0.131, 0.022, walnut, .wood);
+        rect(apron, 0, -0.078, side * 0.068, 3.07, 0.032, 0.022, oak, .wood);
         for (0..5) |i| {
-            const pin = apron.move((fl(i) - 2) * 1.913, 0, side * 0.139);
-            box(pin.roll(d.pi / 4), 0.233, 0.233, 0.038, steel, .metal);
-            box(pin.move(0, 0, side * 0.03).roll(d.pi / 4), 0.098, 0.098, 0.053, brass, .brass);
+            const pin = apron.move((fl(i) - 2) * 0.701, 0, side * 0.071);
+            box(pin.roll(d.pi / 4), 0.098, 0.098, 0.018, steel, .metal);
+            box(pin.move(0, 0, side * 0.014).roll(d.pi / 4), 0.041, 0.041, 0.024, brass, .brass);
         }
     }
 }
@@ -190,8 +199,7 @@ fn tabletop(t: T) void {
     const l = r.halfL;
     const planks = [_]u32{ 0x995837, 0x8b4a2d, 0x844126, 0x91522e, 0x9c5b36, 0x7e4229, 0x924f2c };
     const border: u32 = 0xba8c55;
-    joinery(t);
-    bevel(t.move(0, -0.339, 0), 2 * w - 0.08, 0.276, 2 * l - 0.086, 0.045, walnut, .wood);
+    bevel(t.move(0, slabCenter, 0), 2 * w - 0.08, slabThickness, 2 * l - 0.086, 0.045, walnut, .wood);
     rect(t, 0, -0.218, 0, 2 * w - 0.057, 0.25, 2 * l - 0.122, shadow, .wood);
     const pitch = l * 0.2;
     for (0..10) |i| {
@@ -226,12 +234,13 @@ fn tabletop(t: T) void {
 }
 
 pub fn lobby(index: usize) void {
-    const desk = @import("inn.zig").desks[index];
+    const desk = inn.desks[index];
+    joinery(.{ .p = desk.stage.p });
     tabletop(desk.stage);
     const leather: u32 = if (index == 0) 0x175657 else 0x822831;
     for (desk.chairs()) |seatMark| {
         const p = seatMark.pos;
-        @import("hall.zig").stool(d.tr(p[0], p[1], p[2]).yaw(seatMark.yaw).scale(0.86), leather);
+        @import("hall.zig").stool(d.tr(p[0], p[1], p[2]).yaw(seatMark.yaw).scale(inn.stoolScale), leather);
     }
     const tag = desk.stage.move(r.halfW - 1.14, 0.02, 0).yaw(d.pi / 2);
     bevel(tag, 1.76, 0.042, 1.10, 0.04, brass, .brass);

@@ -57,14 +57,8 @@ fn rest(g: *const r.Game, side: f32) T {
     const i = g.localPlayer();
     const inward = journey.inward(i);
     const across = d.cross(inward, d.Y);
-    const edge: f32 = if (i == 2) r.halfW else r.halfL;
-    // On the side seat the mug is on opposite sides in the two layouts.
-    const x: f32 = switch (i) {
-        0 => if (side < 0) -1.17 else if (g.table == 0) 0.72 else 1.12,
-        1 => if (side < 0) -1.86 else 0.28,
-        else => if (d.dot(r.cupAnchor(g.table, i).p, across) * side > 0) 0.42 * side else 1.45 * side,
-    };
-    const pivot = -inward * s(edge + 0.02) + across * s(x) + d.Y * s(0.122);
+    // Both layouts rotate the same rail and mug clearance with the seat.
+    const pivot = -inward * s(r.halfL + 0.02) + across * s(1.14 * side) + d.Y * s(0.122);
     return palm(pivot, across).yaw(-side * 0.46);
 }
 fn elbow(side: f32) V {

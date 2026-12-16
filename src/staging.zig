@@ -1,9 +1,9 @@
-const shapes = @import("shapes.zig");
 // The table is dressed in canonical board space. Each path ends at the
 // settled rigid body's pose, including the small tilt of stacked timbers.
 
 const d = @import("draw.zig");
 const r = @import("rules.zig");
+const inn = @import("inn.zig");
 const relic = @import("relic.zig");
 const T = d.T;
 const V = d.V;
@@ -17,10 +17,16 @@ const ease = d.ease;
 fn aisle(g: *const r.Game) T {
     return (T{}).yaw(r.bearings[g.localPlayer()]);
 }
+pub fn inRoom(g: *const r.Game, poseInBoard: T) T {
+    const stage = r.stage(g);
+    return .{ .p = stage.at(poseInBoard.p), .x = stage.dir(poseInBoard.x), .y = stage.dir(poseInBoard.y), .z = stage.dir(poseInBoard.z) };
+}
 pub fn serviceMark(g: *const r.Game) V {
-    return aisle(g).at(v(-r.halfW + 0.14, 1.66, 5.58));
+    const mark = service(g, 0.70);
+    return d.mix(mark.tray.p, mark.root.move(0, 4.8, 0).p, 0.5);
 }
 pub const flight = 0.72;
+pub const trayScale = 0.62;
 pub const Service = struct { root: T, tray: T, lean: f32, sweep: f32, step: f32 };
 pub fn service(g: *const r.Game, time: f32) Service {
     const approach = ease(time / 0.69);
@@ -30,13 +36,18 @@ pub fn service(g: *const r.Game, time: f32) Service {
     const lean = ease((time - 0.29) / 0.45) * (1 - ease((time - 1.46) / 0.45));
     const sweep = ease((time - 0.61) / 0.82);
     const reach = @sin(sweep * d.pi);
-    const root = aisle(g).move(-r.halfW - 1.16, @import("layout.zig").floor, 5.04 + 8.2 * travel).yaw(1.17 + 1.66 * (1 - approach) - 1.12 * retreat);
+    // Express room-sized strides in board space so the tray and the
+    // departing coins can share their exact release frame.
+    const root = aisle(g).scale(1.0 / inn.tableScale)
+        .move(-inn.tableRadius - 1.04, @import("layout.zig").floor, inn.tableRadius - 0.08 + 2.84 * travel)
+        .yaw(1.84 + 1.19 * (1 - approach) - 1.79 * retreat);
     const tray = root.move(-0.52, 3.39 + 0.16 * reach + 0.054 * step, 1.24 + 0.37 * lean)
-        .pitch(0.055 + 0.15 * reach).roll(-0.08 * reach);
+        .pitch(0.055 + 0.15 * reach).roll(-0.08 * reach).scale(trayScale);
     return .{ .root = root, .tray = tray, .lean = lean, .sweep = sweep, .step = step };
 }
 pub fn trayCoin(tray: T, j: usize) T {
-    return tray.move((fl(j % 2) - 0.5) * 0.68, 0.172, (fl(j / 2) - 0.5) * 0.66).scale(0.78);
+    const size = 0.78 * inn.tableScale / trayScale;
+    return tray.move((fl(j % 2) - 0.5) * 0.68, 0.132 + size * r.coinHalf, (fl(j / 2) - 0.5) * 0.66).scale(size);
 }
 
 pub fn land(g: *const r.Game, index: usize) f32 {
@@ -45,38 +56,32 @@ pub fn land(g: *const r.Game, index: usize) f32 {
         .crest => 1.86 + fl(b.local) * 0.085,
         .coin => 1.45 + fl(b.local) * 0.13,
         .cup => 0,
-        .shard => r.propTime + 0.033 * b.pose.x,
-        .log => 1.08 + 0.031 * b.pose.x + 0.38 * (b.pose.y + b.dim[1] * 0.5),
+        .shard => r.propTime + 0.033 * d.dot(b.pos(), aisle(g).x),
+        .log => 1.08 + 0.031 * d.dot(b.pos(), aisle(g).x) + 0.38 * (b.pose.y + b.dim[1] * 0.5),
     };
 }
 
-fn attach(frame: T, width: f32, at: V) T {
-    var held = frame;
-    held.p += at - relic.anchor(frame, width);
+fn hanging(at: T) T {
+    const x = -at.x;
+    var held = (T{ .x = x, .z = d.cross(x, d.Y) }).roll(-0.76).scale(inn.tableScale);
+    held.p += at.p - relic.anchor(held);
     return held;
 }
 
-fn hanging(at: T, width: f32) T {
-    const side: f32 = if (shapes.small(width)) -1 else 1;
-    const x = at.x * s(side);
-    const t = T{ .x = x, .z = d.cross(x, d.Y) };
-    return attach(t.roll(side * 0.76), width, at.p);
-}
-
 // During the spectral entrance these models fade with their owner.
-pub fn wear(id: usize, base: T, standing: f32) void {
+pub fn wear(id: usize, pelvis: T, standing: f32) void {
     // Keep the belt behind the hip while passing the table edge.
-    const hip = base.yaw(-2.03 * standing);
-    const waist = T{ .p = hip.at(v(-0.78, 1.90 + 0.459 * standing, 0.55)), .x = -hip.x, .z = hip.z };
-    const width = r.shardWidths[id];
-    relic.draw(hanging(waist, width), id, false);
+    const hip = pelvis.yaw(-2.03 * standing);
+    const waist = T{ .p = hip.at(v(-0.67, 0.24, 0.37)), .x = -hip.x, .z = hip.z };
+    relic.draw(hanging(waist), id, false);
 }
 
 // A short fan out from the tray. Land exactly at the immutable board pose.
 pub fn pose(g: *const r.Game, index: usize, time: f32) ?T {
     const b = g.bodies[index];
     const end = d.rigid(b.pose);
-    const t = time - land(g, index);
+    const landing = land(g, index);
+    const t = time - landing;
     if (t >= 0) return end;
     if (b.kind == .log or b.kind == .shard) {
         if (t <= -0.43) return null;
@@ -88,12 +93,16 @@ pub fn pose(g: *const r.Game, index: usize, time: f32) ?T {
         part.p[1] += (if (b.kind == .log) @as(f32, 0.34) else 0.61) * lift;
         return part;
     }
-    if (t <= -flight) return null;
-    const u = 1 + t / flight;
+    // The tray stops drawing a coin at this exact instant, including if
+    // departure freezes the scene on the release frame.
+    const release = landing - flight;
+    if (time < release) return null;
+    const u = (time - release) / flight;
     const travel = ease(u);
     const arc = 4 * u * (1 - u);
-    const tray = service(g, land(g, index) - flight).tray;
+    const tray = service(g, release).tray;
     const coin = b.kind == .coin;
+    if (time == release) return if (coin) trayCoin(tray, b.local) else null;
     const start = if (coin) trayCoin(tray, b.local) else tray;
     const size = if (coin) 0.78 + 0.22 * travel else ease(u / 0.22);
     // Carry the tray's tilt through release, then unwind into the exact
@@ -104,7 +113,7 @@ pub fn pose(g: *const r.Game, index: usize, time: f32) ?T {
     const z = d.norm(d.cross(axis, face));
     const frame = T{ .x = d.cross(face, z), .y = face, .z = z };
     var piece = frame.pitch(0.52 * arc).scale(size);
-    piece.p = d.mix(start.p, end.p, travel) + tray.x * s((fl(b.local) - 1.5) * arc * 0.44);
+    piece.p = d.mix(start.p, end.p, travel) + d.norm(tray.x) * s((fl(b.local) - 1.5) * arc * 0.44);
     piece.p[1] += arc * (1.42 + fl(b.local % 2) * 0.33);
     return piece;
 }

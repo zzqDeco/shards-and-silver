@@ -3,6 +3,7 @@ const d = @import("draw.zig");
 const m = @import("models.zig");
 const r = @import("rules.zig");
 const table = @import("table.zig");
+const inn = @import("inn.zig");
 const staging = @import("staging.zig");
 const T = d.T;
 const V = d.V;
@@ -20,7 +21,8 @@ const gold = 0xdba55c;
 const umber = 0x522f2a;
 const plates = [_]u32{ 0x62758d, 0x748399, 0x4c6285, 0x877654 };
 const cloaks = [_]u32{ 0x156767, 0xac3422, 0x4c4291, 0xb16b17 };
-const hipDrop = 0.459;
+const hipHeight = 1.957;
+const hipDrop = hipHeight - (@import("hall.zig").stoolHeight * inn.stoolScale + 0.28);
 
 fn oval(t: T, depth: f32) T {
     var a = t;
@@ -41,7 +43,7 @@ fn length(a: V) f32 {
 fn legs(base: T, hip: V, gait: f32, sit: f32, steel: u32) void {
     for (r.sides) |side| {
         const stride = gait * side;
-        const ankle = v(side * 0.39, 0.185 + 0.13 * @max(stride, 0), 1.13 * sit + 0.59 * stride);
+        const ankle = v(side * 0.39, 0.1855 + 0.13 * @max(stride, 0), 1.13 * sit + 0.59 * stride);
         const thigh = hip + v(side * 0.33, 0, 0);
         const knee = v(side * (0.312 + 0.083 * sit), (hip[1] + ankle[1]) * 0.5 + 0.52 * sit + 0.1 * @max(0, stride), 0.135 + 1.02 * sit + 0.32 * stride);
         const leg = link(base, ankle, knee);
@@ -75,6 +77,12 @@ fn crestFeathers(t: T, id: usize, time: f32) void {
         return;
     }
     const arch = t.move(0, 0.66, 0.02);
+    const plume: [3]u32 = switch (id) {
+        0 => .{ 0x1c6967, 0x42b391, 0x17424a },
+        1 => .{ 0xc12a1e, 0xff6532, 0x801e29 },
+        3 => .{ 0xc37918, 0xffce61, 0x814019 },
+        else => unreachable, // The Raven wears the winged helm above.
+    };
     cyl(arch, 0.206, 0.175, 8, iron, .metal);
     cyl(arch.move(0, 0.085, 0), 0.222, 0.053, 8, gold, .brass);
     // A parted plume. The tips lag behind the roots when it springs back.
@@ -83,9 +91,9 @@ fn crestFeathers(t: T, id: usize, time: f32) void {
         const wave = @sin(k * 2.9);
         const u = arch.move(k * (0.711 + 0.085 * @sin(time * 2 - k)), 0.122 + 0.569 * wave - 0.218 * k, -0.9 * k);
         const h = 0.294 + wave * 0.09 - k * 0.135;
-        box(u, 0.207 + 0.087 * wave, h, 0.153, if (id == 1) 0xc12a1e else 0x1c6967, .cloth);
-        rect(u, 0.017, 0.089, 0.019, 0.152, 0.114, 0.165, if (id == 1) 0xff6532 else 0x42b391, .cloth);
-        if (i % 3 != 0) rect(u, -0.066, -0.093, 0, 0.155, 0.136, 0.115, if (id == 1) 0x801e29 else 0x17424a, .cloth);
+        box(u, 0.207 + 0.087 * wave, h, 0.153, plume[0], .cloth);
+        rect(u, 0.017, 0.089, 0.019, 0.152, 0.114, 0.165, plume[1], .cloth);
+        if (i % 3 != 0) rect(u, -0.066, -0.093, 0, 0.155, 0.136, 0.115, plume[2], .cloth);
     }
 }
 
@@ -233,10 +241,7 @@ const Motion = struct {
     push: V,
     legs: f32,
     finger: V,
-    ledge: f32,
     handle: T = .{},
-    finial: V = d.zero,
-    grasp: f32 = 0,
     hold: f32 = 0,
     serve: f32 = 0,
     lean: f32 = 0,
@@ -270,7 +275,7 @@ fn arm(base: T, body: T, id: usize, side: f32, a: Motion) void {
     const standingElbow = v(side * 0.865, 2.327, -0.46 * stride);
     const restElbow = v(side * 1.084, 2.32, 0.452);
     var elbow = d.mix(standingElbow, restElbow, a.sit) + v(-side * 0.368, 0.487, 0.486) * s(point);
-    const idle = v(side * 0.813, 2.649, a.ledge - 0.116);
+    const idle = v(side * 0.813, 2.649, inn.stoolGap - 0.148);
     const direction = d.norm((a.finger - v(side * 0.68, 0, 0.69)) * v(1, 0, 1));
     // Work backwards from the extended index finger. Curl the wrist under
     // tension without sliding the fingertip across the crest.
@@ -288,23 +293,13 @@ fn arm(base: T, body: T, id: usize, side: f32, a: Motion) void {
     elbow = d.mix(elbow, (shoulder + hand) * s(0.5) + v(side * 0.218, 0.124, -0.07), point * (1 - distant));
     var forward = d.norm(d.mix(base.yaw(-side * 0.276).z, base.dir(direction), point));
     // Roll the wrist around the handle. Pull back before lowering the hand.
-    const grip = if (side < 0) a.hold else 0;
+    const grip = if (side > 0) a.hold else 0;
     if (grip > 0) {
         const release = @sin(d.pi * grip);
         hand = d.mix(hand, localPoint(base, a.handle.p), grip) + v(0, 0.172 * release, -0.325 * release);
-        const bent = (hand + shoulder) * s(0.5) + v(0.132 * side, -0.413 + 0.436 * a.serve, -0.13);
+        const bent = (hand + shoulder) * s(0.5) + v(0.132 * side, -0.413 + 0.52 * a.serve, -0.23);
         elbow = d.mix(elbow, bent, grip);
-        forward = d.norm(d.mix(forward, -a.handle.z, grip));
-    }
-    // The free hand closes over the brass finial while the other hand
-    // keeps the tankard level. Lift off before turning into the seat.
-    const grasp = if (side > 0) a.grasp else 0;
-    if (grasp > 0) {
-        const at = localPoint(base, a.finial);
-        const along = d.norm((at - shoulder) * v(1, 0, 1));
-        hand = d.mix(hand, at - along * s(0.141), grasp) + v(0, 0.515, -0.465) * s(@sin(d.pi * grasp));
-        elbow = d.mix(elbow, (hand + shoulder) * s(0.5) + v(side * 0.128, -0.319, 0), grasp);
-        forward = d.norm(d.mix(forward, base.dir(along), grasp));
+        forward = d.norm(d.mix(forward, -d.norm(a.handle.z), grip));
     }
     const upper = link(base, elbow, shoulder);
     tube(upper, 0.208, 0.272, length(shoulder - elbow), 8, iron, .metal);
@@ -318,14 +313,13 @@ fn arm(base: T, body: T, id: usize, side: f32, a: Motion) void {
     cyl(wrist.move(0, -0.391 * len, 0), 0.228, 0.093, 8, gold, .brass);
     cyl(wrist.move(0, 0.158 * len, 0), 0.233, 0.081, 8, iron, .metal);
     const palm = T{ .p = base.at(hand), .x = d.cross(d.Y, forward), .y = base.y, .z = forward };
-    const curl = grip + grasp;
-    const bend = (1.1 * (1 - a.sit) + angle * point) * (1 - grip - grasp);
-    gauntlet(palm.pitch(bend).roll(-side * d.pi * 0.5 * grip), id, side, point, curl);
+    const bend = (1.1 * (1 - a.sit) + angle * point) * (1 - grip);
+    gauntlet(palm.pitch(bend).roll(-side * d.pi * 0.5 * grip), id, side, point, grip);
 }
 
 fn figure(base: T, id: usize, time: f32, a: Motion) void {
     const breath = @sin(time * 2.079 + fl(id) * 2);
-    const hip = v(0, 1.957 - hipDrop * a.sit - 0.047 * @abs(a.gait), 0);
+    const hip = v(0, hipHeight - hipDrop * a.sit - 0.047 * @abs(a.gait), 0);
     const lean = 0.067 * a.sit + 0.28 * a.sit * (1 - a.sit) + 0.234 * a.windup + 0.067 * a.release + a.lean;
     const twist = 0.162 * a.gait - (0.285 * a.windup + 0.28 * a.serve) * a.gaze + 0.017 * @sin(time * 1.379);
     const body = base.move(hip[0], hip[1] + 0.021 * breath, hip[2] - 0.217 * a.windup - 0.113 * a.serve).yaw(twist).pitch(lean).roll(a.tilt);
@@ -339,35 +333,25 @@ fn figure(base: T, id: usize, time: f32, a: Motion) void {
     helm(head, id, time);
 }
 
-// Start beside the chair. The free hand pulls the finial out, the boots
-// pass in front of the cushion and only then does the knight turn and sit.
-fn approach(home: T, id: usize, back: f32, age: f32) T {
-    const cross = d.ease((age - 0.51) / 0.61);
-    const turn = d.ease((age - 0.65) / 0.45);
-    const lower = d.ease((age - 1.07) / 0.37);
-    const gap = 0.262 * @sin(cross * d.pi) + 0.09 * (1 - cross);
-    return home.move(-2.1 * (1 - cross), r.seats[id][1], gap - back * lower).yaw((1 - turn) * d.pi / 2);
-}
-
 fn carry(g: *const r.Game, base: T, id: usize, age: f32, motion: *Motion) void {
-    const carried = base.at(v(-0.628, 3.244 + 0.036 * motion.gait, 1.203 + 0.061 * motion.gait));
-    const anchor = r.cupAnchor(g.table, id);
-    const set = d.ease((age - 1.18) / 0.49);
-    const axis = d.norm(d.mix(base.dir(v(-0.765, 0, -0.644)), anchor.x, set));
-    const cup = T{
+    const carried = base.at(v(0.828, 3.244 + 0.036 * motion.gait, 1.203 + 0.061 * motion.gait));
+    const anchor = staging.inRoom(g, r.cupAnchor(g.table, id));
+    const set = d.ease(1 + (age - r.cupLanding) / 0.49);
+    const axis = d.norm(d.mix(base.dir(v(-0.765, 0, -0.644)), d.norm(anchor.x), set));
+    const cup = (T{
         .p = d.mix(carried, anchor.p, set) + v(0, 0.237 * @sin(set * d.pi), 0),
         .x = axis,
         .z = d.cross(axis, d.Y),
-    };
+    }).scale(inn.tableScale);
     // Jolt takes the mug at r.arriveTime. Keep following its handle while
     // the gauntlet uncurls, even after the physics body becomes visible.
     if (!g.seated(id)) m.mug(cup);
-    motion.handle = cup.move(0.654, 0, 0.12);
-    motion.hold = 1 - d.ease((age - 1.67) / 0.32);
+    motion.handle = cup.move(0.654, 0.22, 0.12);
+    motion.hold = 1 - d.ease((age - r.cupLanding) / r.cupRelease);
     motion.serve = d.ease((age - 1.19) / 0.41) * motion.hold;
     const aside = localPoint(base, anchor.p)[0];
     motion.gaze += 0.285 * aside * motion.serve;
-    motion.lean = (if (id == 0) @as(f32, 0.285) else 0.20) * motion.serve;
+    motion.lean = 0.15 * motion.serve;
     motion.tilt = -0.122 * aside * motion.serve;
 }
 
@@ -404,10 +388,11 @@ pub fn actors(g: *r.Game, dt: f32) void {
         .arrive, .setting, .aim, .rolling, .settle, .finish, .returning => {},
         else => return,
     }
-    const target = if (g.phase == .aim or g.phase == .rolling) g.bodies[g.player].pos() else d.zero;
+    const stage = r.stage(g);
+    const target = if (g.phase == .aim or g.phase == .rolling) stage.at(g.bodies[g.player].pos()) else stage.p;
     if (g.phase == .aim and g.player != g.localPlayer()) {
         if (g.power > 0) {
-            g.windup.contactPoint = target + g.strike + v(0, 0.116, 0);
+            g.windup.contactPoint = target + stage.dir(g.strike + v(0, 0.116, 0));
             g.windup.tension = g.power;
         }
         g.windup.raise = d.clamp(g.windup.raise + (if (g.power > 0) dt else -dt) / 0.225);
@@ -417,22 +402,22 @@ pub fn actors(g: *r.Game, dt: f32) void {
     const launch = if (g.phase == .rolling) g.time else 0;
     const pull = d.ease(g.windup.raise) * (1 - d.ease((launch - 0.097) / 0.389));
     const flick = d.ease(launch / 0.097) * pull;
-    const launchDir = d.norm(g.shotVelocity);
+    const launchDir = d.norm(stage.dir(g.shotVelocity));
+    const arriving = g.phase == .arrive or (g.phase == .returning and g.leftFrom == .arrive);
+    const elapsed = if (g.phase == .returning) g.leftAt else g.time;
     for (0..g.players) |id| {
         if (id == g.localPlayer()) continue;
-        if (g.phase == .returning and !g.seated(id)) continue;
-        const age = if (g.phase == .arrive) table.arrivalAge(g, id) else r.arriveSeconds;
+        if (g.phase == .returning and !arriving and !g.seated(id)) continue;
+        const age = if (arriving) elapsed - r.guestStagger * fl(r.arrivalIndex(g, id)) else r.arriveSeconds;
         if (age < 0) continue;
-        const home = table.seat(id);
-        const back = table.chairBack(g, id);
-        const base = approach(home, id, back, age);
+        const home = table.seat(g, id);
+        const base = table.approach(home, age);
         const camera = d.scene.eye - base.p;
         if (camera[0] * camera[0] + camera[2] * camera[2] < 2.55 and camera[1] < 5.5) continue;
         const sit = d.ease((age - 1.03) / 0.53);
         const turn = d.dot(base.z, home.z);
         const active = g.player == id;
         const local = localPoint(base, target) * v(1, 0, 1);
-        const seat = r.seats[id];
         const first = d.scene.out.count;
         d.shadow(base.move(0, 0.01, 0), 0.934, 0.735, 95);
         var motion = Motion{
@@ -444,15 +429,11 @@ pub fn actors(g: *r.Game, dt: f32) void {
             .push = v(d.dot(launchDir, base.x), 0, d.dot(launchDir, base.z)),
             .gaze = turn * 0.823 * d.norm(local)[0],
             .finger = localPoint(base, g.windup.contactPoint),
-            .legs = d.ease((age - 0.935) / 0.34),
-            .ledge = if (id >= 2) @abs(seat[0]) - r.halfW else @abs(seat[2]) - r.halfL,
+            .legs = d.ease((age - 0.52) / 0.33),
         };
-        if (g.phase == .arrive) {
-            motion.finial = home.at(v(-0.859, 0.815, -0.969 - back));
-            motion.grasp = d.ease((age - 0.11) / 0.22) * (1 - d.ease((age - 0.65) / 0.2));
-            motion.gaze += 0.39 * motion.grasp;
-            if (age < 1.99) carry(g, base, id, age, &motion);
-            staging.wear(id, base, 1 - sit);
+        if (arriving) {
+            if (age < r.cupLanding + r.cupRelease) carry(g, base, id, age, &motion);
+            staging.wear(id, base.move(0, hipHeight - hipDrop * sit, 0), 1 - sit);
         }
         figure(base, id, g.clock, motion);
         if (age < 0.39) materialize(first, base, id, age);
@@ -592,7 +573,7 @@ fn pageHead(head: T, blink: bool) void {
     }
 }
 
-fn servingTray(g: *const r.Game, tray: T) void {
+fn servingTray(g: *const r.Game, tray: T, elapsed: f32) void {
     tube(tray, 0.845, 1.069, 0.177, 24, umber, .wood);
     cyl(tray.move(0, 0.083, 0), 1.083, 0.068, 24, gold, .brass);
     cyl(tray.move(0, 0.12, 0), 0.977, 0.023, 24, 0x772c3b, .cloth);
@@ -606,19 +587,21 @@ fn servingTray(g: *const r.Game, tray: T) void {
         for (r.sides) |end| rect(tray, 1.099 * side, 0.122, 0.217 * end, 0.226, 0.071, 0.074, gold, .brass);
         rect(tray, 1.221 * side, 0.12, 0, 0.099, 0.101, 0.484, umber, .leather);
     }
-    for (0..4) |j| if (g.time < staging.land(g, r.coinIndex(j)) - staging.flight) m.coin(staging.trayCoin(tray, j), j);
+    for (0..r.coinValues.len) |j| if (elapsed < staging.land(g, r.coinIndex(j)) - staging.flight) m.coin(staging.trayCoin(tray, j), j);
 }
 
-pub fn server(g: *const r.Game) void {
-    const pose = staging.service(g, g.time);
-    const root = pose.root;
+pub fn server(g: *const r.Game, elapsed: f32) void {
+    const pose = staging.service(g, elapsed);
+    const root = staging.inRoom(g, pose.root);
+    const tray = staging.inRoom(g, pose.tray);
+    d.shadow(root.move(0, 0.01, 0), 0.83, 0.73, 95);
     const lean = pose.lean;
     const sweep = pose.sweep;
     const reach = @sin(sweep * d.pi);
     const torso = root.move(0, 3.34 + 0.089 * @abs(pose.step), 0.161 * lean).pitch(0.108 * lean).roll(0.036 * pose.step);
     for (r.sides) |side| {
         const stride = side * pose.step;
-        const foot = v(0.33 * side, 0.167 + 0.189 * @max(0, stride), stride * 0.496);
+        const foot = v(0.33 * side, 0.1655 + 0.189 * @max(0, stride), stride * 0.496);
         const knee = v(0.326 * side, 1.35, 0.166 + stride * 0.271);
         const hip = v(0.31 * side, 2.76, 0);
         tube(link(root, knee, hip), 0.236, 0.328, length(hip - knee), 9, 0x363046, .cloth);
@@ -645,11 +628,11 @@ pub fn server(g: *const r.Game) void {
     tube(torso.move(0, 0.902, 0), 0.506, 0.362, 0.254, 12, 0xbd473a, .cloth);
     box(torso.move(0.224, 0.703, 0.552).roll(0.43), 0.206, 0.519, 0.159, 0xb53932, .cloth);
     const head = torso.move(0, 1.481, 0.12).yaw(-0.488 + 0.835 * sweep).pitch(-0.16 + 0.376 * reach).scale(1.08);
-    pageHead(head, g.time > 1.27 and g.time < 1.36);
-    const wrist = localPoint(root, pose.tray.at(v(-0.147, -0.203, -0.186)));
+    pageHead(head, elapsed > 1.27 and elapsed < 1.36);
+    const wrist = localPoint(root, tray.at(v(-0.147, -0.203, -0.186)));
     sleeve(root, localPoint(root, torso.at(v(-0.56, 0.571, 0.13))), v(-0.968, 2.99, 0.71), wrist);
-    palmOpen(pose.tray.move(-0.147, -0.203, -0.186), -1, 0.16);
-    servingTray(g, pose.tray);
+    palmOpen(tray.move(-0.147, -0.203, -0.186).scale(1.0 / staging.trayScale), -1, 0.16);
+    servingTray(g, tray, elapsed);
     const hand = v(0.221 + 1.094 * sweep, 3.846 + 0.361 * reach, 1.121 + 0.84 * reach);
     sleeve(root, localPoint(root, torso.at(v(0.55, 0.561, 0.13))), v(1.017 + 0.28 * sweep, 3.382 + 0.32 * reach, 0.74 + 0.34 * reach), hand);
     palmOpen(root.move(hand[0], hand[1], hand[2]).roll(-reach * 0.51), 1, 0.41 * (1 - sweep));
