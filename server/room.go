@@ -20,15 +20,16 @@ const (
 )
 
 type player struct {
-	queued  time.Time
-	skill   float64
-	account string
-	offer   uint64
-	out     chan []byte
-	stop    func()
-	seat    int // 0 while queued, 1 for the host, 2 to 4 for guests
-	credit  float64
-	updated time.Time
+	detailed bool // opt in to prize and forfeit fields in a ranked receipt
+	queued   time.Time
+	skill    float64
+	account  string
+	offer    uint64
+	out      chan []byte
+	stop     func()
+	seat     int // 0 while queued, 1 for the host, 2 to 4 for guests
+	credit   float64
+	updated  time.Time
 }
 
 type floor struct {

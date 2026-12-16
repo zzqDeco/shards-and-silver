@@ -20,7 +20,7 @@ func encodeSeason(state season) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(snapshotFile{2, b, sha256.Sum256(b)})
+	return json.Marshal(snapshotFile{3, b, sha256.Sum256(b)})
 }
 
 var errDamaged = errors.New("inconsistent standings or ledger")
@@ -32,7 +32,7 @@ func decodeSeason(b []byte) (season, error) {
 		return state, err
 	}
 	if file.Version != 0 {
-		if file.Version != 1 && file.Version != 2 || sha256.Sum256(file.Data) != file.Digest {
+		if file.Version < 1 || file.Version > 3 || sha256.Sum256(file.Data) != file.Digest {
 			return state, errDamaged
 		}
 		b = file.Data
@@ -87,6 +87,7 @@ func (v *ledger) consistent(state season) bool {
 		match uint64
 	}
 	holds, refunds := map[payment]int64{}, map[payment]int64{}
+	awards := map[payment]int64{}
 	for _, e := range v.Journal {
 		if _, ok := v.Players[e.Account]; !ok {
 			return false
@@ -107,6 +108,11 @@ func (v *ledger) consistent(state season) bool {
 				return false
 			}
 			holds[key] = -e.Change
+		case "prize":
+			if e.Change <= 0 || holds[key] == 0 || awards[key] != 0 {
+				return false
+			}
+			awards[key] = e.Change
 		case "refund":
 			if e.Change <= 0 || holds[key] != e.Change || refunds[key] != 0 {
 				return false
@@ -137,12 +143,19 @@ func (v *ledger) consistent(state season) bool {
 			if finished {
 				return false
 			}
+		case "distributed":
+			if !finished || id <= state.LegacyThrough || h.Price > 1_000_000 || r.Forfeits >= (1<<seats)-1 || r.Awards != prizes(id, h.Price, r.Result.Scores, r.Forfeits) {
+				return false
+			}
 		case "spent":
 			if !finished {
 				return false
 			}
 		case "refunded":
 		default:
+			return false
+		}
+		if h.Status != "distributed" && (r.Forfeits != 0 || r.Awards != [seats]int64{}) {
 			return false
 		}
 		if id <= state.LegacyThrough && (h.Players[3] != "" || h.Offers[3] != 0) {
@@ -153,11 +166,12 @@ func (v *ledger) consistent(state season) bool {
 				continue
 			}
 			key := payment{who, id}
-			if holds[key] != h.Price || (h.Status == "refunded") != (refunds[key] == h.Price) {
+			if awards[key] != r.Awards[i] || holds[key] != h.Price || (h.Status == "refunded") != (refunds[key] == h.Price) {
 				return false
 			}
 			delete(holds, key)
 			delete(refunds, key)
+			delete(awards, key)
 		}
 	}
 	for id := range state.Receipts {
@@ -165,7 +179,7 @@ func (v *ledger) consistent(state season) bool {
 			return false
 		}
 	}
-	return len(holds) == 0 && len(refunds) == 0
+	return len(holds) == 0 && len(refunds) == 0 && len(awards) == 0
 }
 
 func loadStandings(path string) (*standings, error) {

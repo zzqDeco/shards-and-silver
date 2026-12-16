@@ -462,15 +462,23 @@ pub const Game = struct {
         sound(5, 0.75);
         if (tracing()) _ = printf("round %d shots=%d/%d/%d/%d awards=%d,%d,%d,%d totals=%d/%d/%d/%d\n", @as(c_int, @intCast(g.round + 1)), @as(c_int, g.shots[0]), @as(c_int, g.shots[1]), @as(c_int, g.shots[2]), @as(c_int, g.shots[3]), g.awarded[0], g.awarded[1], g.awarded[2], g.awarded[3], @as(c_int, g.scores[0]), @as(c_int, g.scores[1]), @as(c_int, g.scores[2]), @as(c_int, g.scores[3]));
     }
+    pub fn rankedActive(g: *const Game) bool {
+        return g.net.matchID != 0 and g.phase != .finish;
+    }
+    pub fn forfeited(g: *const Game, i: usize) bool {
+        return g.net.receipt[3] & (@as(u32, 1) << @intCast(i)) != 0;
+    }
     pub fn highScore(g: *const Game) u8 {
         var high: u8 = 0;
-        for (g.scores[0..g.players]) |score| high = @max(high, score);
+        for (g.scores[0..g.players], 0..) |score, i| {
+            if (!g.forfeited(i)) high = @max(high, score);
+        }
         return high;
     }
     pub fn winner(g: *const Game) i32 {
         const high = g.highScore();
         var win: i32 = -1;
-        for (g.scores[0..g.players], 0..) |val, i| if (val == high) {
+        for (g.scores[0..g.players], 0..) |val, i| if (!g.forfeited(i) and val == high) {
             if (win >= 0) return -1;
             win = @intCast(i);
         };
@@ -548,10 +556,6 @@ pub fn toolbar(g: *Game, input: d.Input) bool {
 fn crossed(g: *const Game, dt: f32, time: f32) bool {
     return g.time >= time and g.time - dt < time;
 }
-fn footsteps(g: *const Game, dt: f32, start: f32, end: f32) void {
-    const step = (g.time - start) / 0.46;
-    if (step >= 0 and g.time < end and @floor(step) > @floor(step - dt / 0.46)) sound(16, 0.43);
-}
 pub fn update(g: *Game, input: d.Input) void {
     const dt = input.dt;
     const press = input.pressed != 0;
@@ -596,7 +600,7 @@ pub fn update(g: *Game, input: d.Input) void {
     const menu = g.phase != .choose;
     if (menu and toolbar(g, input)) return;
     const cancelled = inputDriver.cancelRequested(g, input);
-    if (!cancelled and (input.keys & 1 != 0 or (g.phase != .welcome and g.phase != .finish and menu and press and ui.back.hot(input)))) {
+    if (!g.rankedActive() and !cancelled and (input.keys & 1 != 0 or (g.phase != .welcome and g.phase != .finish and menu and press and ui.back.hot(input)))) {
         if (g.phase == .welcome) {
             g.inn.back();
             return;
@@ -620,7 +624,6 @@ pub fn update(g: *Game, input: d.Input) void {
         },
         .choose, .wait => {}, // Only the network layer can assign a seat or start a match.
         .walk => {
-            footsteps(g, dt, 0.39, walkSeconds - 0.94);
             if (crossed(g, dt, walkSeconds - 0.9)) sound(15, 0.54);
             if (crossed(g, dt, placeTime)) {
                 g.putDown(g.localPlayer());

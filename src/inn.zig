@@ -212,9 +212,14 @@ pub fn tick(g: *r.Game, in: d.Input) void {
     switch (self.mode) {
         .menu => {
             if (use or (press and ui.resumeWalk.hot(in))) self.mode = .floor;
-            if (press and ui.quit.hot(in)) d.scene.out.quit = 1;
+            if (press and in.touch == 0 and ui.quit.hot(in)) d.scene.out.quit = 1;
         },
         .floor => {
+            if (press and in.touch != 0 and ui.pause.hot(in)) {
+                self.gesture = .idle;
+                self.mode = .menu;
+                return;
+            }
             if (use or (press and in.touch != 0 and ui.interact.hot(in))) {
                 if (self.nearby()) |seat| return self.interact(seat);
             }
@@ -242,11 +247,7 @@ pub fn tick(g: *r.Game, in: d.Input) void {
             }
         },
         .entry => {
-            if (self.profile.status == .signin) {
-                if (!press or !ui.join.hot(in)) return;
-            } else {
-                if (!press or !ui.host.hot(in) or self.profile.loading()) return;
-            }
+            if (!press or !ui.host.hot(in) or self.profile.loading()) return;
             self.mode = .online;
             self.ranked = true;
             g.net = .{ .offer = if (self.profile.canQueue()) self.profile.offer else 0 };
