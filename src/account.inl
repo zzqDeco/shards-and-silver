@@ -55,7 +55,7 @@ using Surface = NSView;
 
 // Keep in sync with the two enums in login.zig.
 enum Page { Login, Register, Recover };
-enum Status { Ready, Sending, InvalidName, InvalidPassword, InvalidCode, Denied, SlowDown, Offline, SaveCode, LogoutUnconfirmed, Restoring, RetryRestore, SessionOnly, ClearFailed };
+enum Status { Ready, Sending, InvalidName, InvalidPassword, InvalidCode, Denied, SlowDown, Offline, SaveCode, LogoutUnconfirmed, Restoring, RetryRestore, SessionOnly, ClearFailed, SaveFailed };
 
 static __weak Surface *surface;
 static Editor *editors[3];
@@ -64,7 +64,7 @@ static Status status;
 static NSString *issuedCode;
 static CGFloat left,top,scaleX,scaleY;
 
-extern "C" int account_signed_in() { return playerSession!=nil && !issuedCode && status!=SessionOnly; }
+extern "C" int account_signed_in() { return playerSession!=nil && status==Ready; }
 extern "C" int account_status() { return status; }
 
 static void acceptSeat(NSDictionary *result) {
@@ -196,6 +196,10 @@ extern "C" void account_page(int mode) {
     page=Page(mode);
     status=Ready;
 }
+static Status rememberLogin() {
+    if(!deviceToken)return SessionOnly; // Older servers only issue play sessions.
+    return saveDevice(deviceToken) ? Ready : SaveFailed;
+}
 static void submitCredentials(NSString *name,NSString *password,NSString *code) {
     if(status==Sending || status==Restoring || playerSession)return;
     if(!endpoint()){status=Offline;return;}
@@ -229,7 +233,7 @@ static void submitCredentials(NSString *name,NSString *password,NSString *code) 
         acceptSeat(result);
         if(page!=Login)issuedCode=code;
         deviceToken=validToken(result[@"device"]) ? result[@"device"] : nil;
-        status=issuedCode ? SaveCode : (saveDevice(deviceToken) ? Ready : SessionOnly);
+        status=issuedCode ? SaveCode : rememberLogin();
         page=Login;
     });
 }
@@ -239,7 +243,7 @@ extern "C" void account_submit() {
 }
 extern "C" void account_acknowledge() {
     removeEditors();
-    status=(issuedCode && !saveDevice(deviceToken)) ? SessionOnly : Ready;
+    status=issuedCode ? rememberLogin() : Ready;
     issuedCode=nil;
 }
 extern "C" void account_logout() {

@@ -5,7 +5,7 @@ const h = @import("hud.zig");
 const r = @import("rules.zig");
 const ui = @import("ui.zig");
 const Page = enum(c_int) { login, register, recover };
-const Status = enum(c_int) { ready, sending, name, password, code, denied, busy, offline, receipt, logout_failed, restoring, retry_restore, session_only, clear_failed };
+pub const Status = enum(c_int) { ready, sending, name, password, code, denied, busy, offline, receipt, logout_failed, restoring, retry_restore, session_only, clear_failed, save_failed };
 extern fn account_signed_in() c_int;
 extern fn account_page(page: Page) void;
 extern fn account_status() Status;
@@ -16,6 +16,10 @@ extern fn account_submit() void;
 extern fn account_restore() void;
 extern fn account_logout() void;
 extern fn account_acknowledge() void;
+
+fn loginNotice(status: Status) bool {
+    return status == .session_only or status == .save_failed;
+}
 
 const gold = 0xffce76;
 const cream = 0xffeed2;
@@ -50,6 +54,13 @@ pub const Door = struct {
         self.page = page;
         account_page(page);
     }
+    fn acknowledge(self: *Door) bool {
+        // Only show the door again if confirming a recovery code produced
+        // another notice. Redrawing the form on entry recreates native fields.
+        account_acknowledge();
+        self.locked = account_signed_in() == 0;
+        return self.locked;
+    }
     pub fn waiting(self: *Door, game: *r.Game, in: d.Input) bool {
         if (r.tracing() or account_signed_in() != 0) {
             self.* = .{ .locked = false };
@@ -77,24 +88,21 @@ pub const Door = struct {
             return true;
         }
         if (state == .sending) return true;
-        if (state == .restoring or state == .retry_restore or state == .session_only) {
+        if (state == .restoring or state == .retry_restore or loginNotice(state)) {
             if (in.touch == 0 and quit.hot(in)) {
                 d.scene.out.quit = 1;
             } else if (language.hot(in)) {
                 game.language = game.locale().other();
             } else if (state == .retry_restore) {
                 if (submit.hot(in)) account_restore() else if (recover.hot(in)) account_logout();
-            } else if (state == .session_only and submit.hot(in)) {
-                account_acknowledge();
+            } else if (loginNotice(state) and submit.hot(in)) {
+                return self.acknowledge();
             }
             return true;
         }
         if (state == .receipt) {
             if (!finish.hot(in)) return true;
-            account_acknowledge();
-            // Do not draw the form again on the acknowledgement frame.
-            self.* = .{ .locked = false };
-            return false;
+            return self.acknowledge();
         }
         const focus = account_focus();
         if (focus >= 0 and in.touch != 0) {
@@ -179,7 +187,7 @@ pub const Door = struct {
             h.plaque(quit.x, quit.y, 146, 55, if (quit.hot(in)) gold else dim);
             h.fitted(quit.x, quit.y, 22, 123, cream, game.words().quit);
         }
-        if (status == .restoring or status == .retry_restore or status == .session_only) {
+        if (status == .restoring or status == .retry_restore or loginNotice(status)) {
             inline for (0..3) |i| hide(i);
             h.icon(cx, 297, 0, 6, accent);
             if (status == .restoring) {
@@ -189,7 +197,11 @@ pub const Door = struct {
                 h.button(in, submit, if (zh) "重试" else "Try again");
                 h.text(cx, recover.y, 23, if (recover.hot(in)) gold else cream, if (zh) "换个账号" else "Switch account");
             } else {
-                h.fitted(cx, 396, 26, width, cream, if (zh) "未能在本机保存登录" else "Couldn’t save this sign-in");
+                const reason: Text = if (status == .session_only)
+                    (if (zh) "服务器仅支持本次登录" else "Server can’t remember this login")
+                else
+                    (if (zh) "未能在本机保存登录" else "Couldn’t save on this device");
+                h.fitted(cx, 396, 26, width, cream, reason);
                 h.fitted(cx, 437, 20, width, dim, if (zh) "下次启动时需要重新登录" else "Sign in again next time.");
                 h.button(in, submit, if (zh) "继续进门" else "Continue");
             }
