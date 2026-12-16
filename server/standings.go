@@ -20,7 +20,8 @@ type receipt struct {
 	Before, After [seats]rating
 }
 type season struct {
-	Ledger        *ledger `json:",omitempty"`
+	Pages         [][32]byte `json:",omitempty"` // immutable prefix, oldest first
+	Ledger        *ledger    `json:",omitempty"`
 	Next          uint64
 	LegacyThrough uint64 // last allocated ID before four-seat play
 	Ratings       map[string]rating

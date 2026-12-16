@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"strings"
@@ -62,6 +63,9 @@ func (p *provider) call(ctx context.Context, action string, v request, session s
 		return res, err
 	}
 	defer reply.Body.Close()
+	if reply.StatusCode == http.StatusUnauthorized || reply.StatusCode == http.StatusForbidden {
+		return res, errDenied
+	}
 	if reply.StatusCode != http.StatusOK {
 		return res, errors.New("account request declined")
 	}
@@ -73,16 +77,65 @@ func (p *provider) call(ctx context.Context, action string, v request, session s
 	return res, err
 }
 func (p *provider) identify(req *http.Request) string {
+	id, _ := p.subject(req)
+	return id
+}
+func (p *provider) subject(req *http.Request) (string, error) {
 	auth := req.Header.Values("Authorization")
 	if len(auth) != 1 || !strings.HasPrefix(auth[0], "Bearer ") || len(auth[0]) <= 7 {
-		return ""
+		return "", errDenied
 	}
 	res, err := p.call(req.Context(), "identify", request{}, auth[0])
-	if err != nil || len(res.Account) > 128 || strings.TrimSpace(res.Account) != res.Account {
-		return ""
+	if err != nil {
+		return "", err
 	}
-	return res.Account
+	if res.Account == "" || len(res.Account) > 128 || strings.TrimSpace(res.Account) != res.Account {
+		return "", errDenied
+	}
+	return res.Account, nil
 }
+
+// Seat discovery only. The authority owns the session. Keep slow request
+// bodies and identity lookups out of the WebSocket admission pool.
+func (p *provider) activeSeatHandler(l *league) http.HandlerFunc {
+	slots := make(chan struct{}, 4)
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		select {
+		case slots <- struct{}{}:
+			defer func() { <-slots }()
+		default:
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		if len(r.Header.Get("Authorization")) > 4096 {
+			w.WriteHeader(http.StatusRequestHeaderFieldsTooLarge)
+			return
+		}
+		kind, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 128))
+		d.DisallowUnknownFields()
+		var empty *struct{}
+		if kind != "application/json" || d.Decode(&empty) != nil || empty == nil || d.Decode(&empty) != io.EOF {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		id, err := p.subject(r)
+		if err != nil {
+			if errors.Is(err, errDenied) {
+				w.WriteHeader(http.StatusUnauthorized)
+			} else {
+				w.WriteHeader(http.StatusServiceUnavailable)
+			}
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(struct {
+			Active *activeSeat `json:"active,omitempty"`
+		}{l.seatFor(id)})
+	}
+}
+
 func (p *provider) read(ctx context.Context, action string, q request) (profile, error) {
 	v, err := p.call(ctx, action, q, "")
 	if err != nil || v.Account != q.Account {

@@ -69,7 +69,7 @@ The separate four-window replay uses synthetic identities and a temporary accoun
 
 ## Private storage and backups
 
-The service writes snapshot version 3 with prize journals. It also reads historical ratings and version 1 and 2 snapshots without redistributing old results. Historical three-seat receipts and refunds apply only to their original players. Retain a separate pre-upgrade backup. Earlier services cannot read version 3. After new activity, preserve the current ledger and use a compatible reader to avoid losing subsequent results.
+The service writes portable version 3 backups and can roll the live season over to version 4. It also reads historical ratings and version 1 and 2 snapshots without redistributing old results. Historical three-seat receipts and refunds apply only to their original players. Retain a separate pre-upgrade backup. Earlier services cannot read version 3. After new activity, preserve the current ledger and use a compatible reader to avoid losing subsequent results.
 
 One process holds an exclusive directory lock. A snapshot contains player password verifiers, recovery code hashes, balances, a journal, seat charges, placement progress, MMR and results. The service writes a private file, syncs it, atomically publishes it and syncs the parent directory before acknowledging. A storage failure closes admissions and changes the health check to 503. A missing or damaged player file blocks startup. The checksum detects accidental corruption and does not encrypt data. Use private storage and protect every backup like the live database.
 
@@ -84,9 +84,11 @@ The legacy `-accounts-socket` option requires a separate ratings directory. Only
 /shards-relay -season-dir /empty -state restore -snapshot /backup/unique.snapshot
 ```
 
-Backup reads one committed inode and verifies the copy. Creation and restore refuse to overwrite an existing file. Validate restores in a separate private directory. A restored older snapshot loses later transactions and can re-enable old password verifiers. Reconcile every intervening posting and account reset before using restored data. Never overwrite live state during a routing rollback.
+Backup reads one committed manifest and verifies its referenced pages and the independent output file. Creation and restore refuse to overwrite an existing file. Validate restores in a separate private directory. A restored older snapshot loses later transactions and can re-enable old password verifiers. Reconcile every intervening posting and account reset before using restored data. Never overwrite live state during a routing rollback.
 
-In memory, device updates share the immutable journal history. Each commit still rewrites the full journal in the JSON snapshot. Monitor size and write latency before expanding beyond one ranked table. Preserve the complete journal for balance verification and recovery.
+At 1,024 postings the next write seals the journal prefix in a private, immutable `journal-<sha256>.json` file alongside `standings.json`. Each subsequent full page is published and synced before the version 4 manifest. The manifest contains the ordered hashes and at most 1,023 recent postings. Startup and backup reconcile the entire history. Normal updates still serialize current wallets, ratings, admissions and receipts, so monitor snapshot size and latency.
+
+**Upgrade and rollback** — Keep the whole season directory together. Never copy just the live manifest or remove pages while the service or a backup might be using them. A crash can leave an unreferenced page, which a retry verifies before reuse. Run the matching relay's `-state backup` to produce one self-contained version 3 snapshot. Before going back to a compatible version 3 binary, drain all writers and restore that latest snapshot into a new empty directory. Older readers cannot open the version 4 manifest directly.
 
 ## Candidate routing and rollback · pending approval
 

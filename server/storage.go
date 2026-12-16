@@ -20,19 +20,27 @@ func encodeSeason(state season) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(snapshotFile{3, b, sha256.Sum256(b)})
+	version := 3
+	if len(state.Pages) != 0 {
+		version = 4
+	}
+	return json.Marshal(snapshotFile{version, b, sha256.Sum256(b)})
 }
 
 var errDamaged = errors.New("inconsistent standings or ledger")
 
 func decodeSeason(b []byte) (season, error) {
+	return decodeSnapshot(b, "", false)
+}
+
+func decodeSnapshot(b []byte, path string, portable bool) (season, error) {
 	var state season
 	var file snapshotFile
 	if err := json.Unmarshal(b, &file); err != nil {
 		return state, err
 	}
 	if file.Version != 0 {
-		if file.Version < 1 || file.Version > 3 || sha256.Sum256(file.Data) != file.Digest {
+		if file.Version < 1 || file.Version > 4 || sha256.Sum256(file.Data) != file.Digest {
 			return state, errDamaged
 		}
 		b = file.Data
@@ -68,9 +76,29 @@ func decodeSeason(b []byte) (season, error) {
 			}
 		}
 	}
+	if (file.Version == 4) != (len(state.Pages) > 0) {
+		return state, errDamaged
+	}
+	// Check the complete history at startup and backup. During play keep
+	// only the manifest and the active tail in memory.
+	pages := state.Pages
+	var tail []posting
+	if len(pages) > 0 {
+		if state.Ledger == nil {
+			return state, errDamaged
+		}
+		tail = state.Ledger.Journal
+		if err := state.expandPages(path); err != nil {
+			return state, err
+		}
+	}
 	// Only legacy ratings-only files had no version or checksum.
 	if v := state.Ledger; v != nil && (file.Version == 0 || !v.consistent(state)) {
 		return state, errDamaged
+	}
+	if !portable && len(pages) > 0 {
+		state.Pages = pages
+		state.Ledger.Journal = tail
 	}
 	return state, nil
 }
@@ -192,7 +220,7 @@ func loadStandings(path string) (*standings, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.season, err = decodeSeason(b)
+	s.season, err = decodeSnapshot(b, path, false)
 	return s, err
 }
 
@@ -238,6 +266,10 @@ func (s *standings) commitWithSync(next season, syncDir func(*os.File) error) er
 	if s.failed != nil {
 		return s.failed
 	}
+	if err := next.sealPages(s.path, syncDir); err != nil {
+		s.failed = err
+		return err
+	}
 	b, err := encodeSeason(next)
 	if err == nil {
 		var published bool
@@ -253,13 +285,21 @@ func (s *standings) commitWithSync(next season, syncDir func(*os.File) error) er
 }
 
 // Snapshot and restore never replace an existing destination. An online
-// backup reads a single immutable inode even as the writer publishes a new one.
-func copyState(src, dst string) error {
+// backup follows exactly one immutable manifest, even during a page rollover.
+func copyState(src, dst string, backup bool) error {
 	b, err := os.ReadFile(src)
 	if err != nil {
 		return err
 	}
-	state, err := decodeSeason(b)
+	var state season
+	if backup {
+		state, err = decodeSnapshot(b, src, true)
+		if err == nil {
+			b, err = encodeSeason(state)
+		}
+	} else {
+		state, err = decodeSeason(b)
+	}
 	if err != nil {
 		return err
 	}
@@ -294,9 +334,9 @@ func stateTask(dir, op, file string) error {
 			return errors.New("absolute snapshot path required")
 		}
 		if op == "backup" {
-			return copyState(target, file)
+			return copyState(target, file, true)
 		}
-		return copyState(file, target)
+		return copyState(file, target, false)
 	default:
 		return fmt.Errorf("unknown state action %q", op)
 	}
