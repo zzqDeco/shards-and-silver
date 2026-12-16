@@ -75,6 +75,8 @@ func tableRoutes(parent context.Context, f *floor, l *league) *tableMux {
 		local, _ = l.accounts.(*house)
 		if local != nil {
 			mux.HandleFunc("POST "+accountPath+"{action}", func(w http.ResponseWriter, r *http.Request) { local.account(w, r, l) })
+		} else if remote, ok := l.accounts.(*provider); ok {
+			mux.HandleFunc("POST "+accountPath+"active", remote.activeSeatHandler(l))
 		}
 	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {

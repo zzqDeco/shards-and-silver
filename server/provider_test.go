@@ -9,7 +9,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 // The test authority recognizes a fixed marker with no value outside this
@@ -25,6 +27,8 @@ func TestPrivateAuthority(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	pending := make(chan struct{}, 4)
+	release := make(chan struct{})
 	s := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var q request
 		if json.NewDecoder(r.Body).Decode(&q) != nil || r.Header.Get("X-Player") != "" {
@@ -34,11 +38,26 @@ func TestPrivateAuthority(t *testing.T) {
 		var v response
 		switch r.URL.Path {
 		case "/identify":
-			if r.Header.Get("Authorization") != "Bearer fixture" || q.Account != "" {
+			if q.Account != "" {
+				w.WriteHeader(400)
+				return
+			}
+			switch r.Header.Get("Authorization") {
+			case "Bearer fixture":
+				v.Account = "registered"
+			case "Bearer visitor":
+				v.Account = "outside"
+			case "Bearer pending":
+				pending <- struct{}{}
+				<-release
+				v.Account = "registered"
+			case "Bearer offline":
+				w.WriteHeader(503)
+				return
+			default:
 				w.WriteHeader(401)
 				return
 			}
-			v.Account = "registered"
 		case "/view", "/claim":
 			if r.Header.Get("Authorization") != "" {
 				w.WriteHeader(400)
@@ -89,6 +108,82 @@ func TestPrivateAuthority(t *testing.T) {
 		t.Fatal("ambiguous identity")
 	}
 	ctx := context.Background()
+	t.Run("active seat", func(t *testing.T) {
+		l := newLeague(ctx, a, &standings{}, "")
+		l.active = &contest{id: 53, layout: 1, ids: [seats]string{"a", "registered", "c", "d"}}
+		h := tableRoutes(ctx, &floor{}, l)
+		for _, tc := range []struct {
+			name, auth, body string
+			status           int
+			want             string
+		}{
+			{"owner", "Bearer fixture", "{}", 200, `{"active":{"match":53,"layout":1,"role":2}}`},
+			{"other user", "Bearer visitor", "{}", 200, "{}"},
+			{"missing", "", "{}", 401, ""},
+			{"invalid", "Bearer unknown", "{}", 401, ""},
+			{"unavailable", "Bearer offline", "{}", 503, ""},
+			{"forged subject", "Bearer visitor", `{"account":"registered"}`, 400, ""},
+			{"trailing data", "Bearer fixture", "{}{}", 400, ""},
+			{"null", "Bearer fixture", "null", 400, ""},
+			{"large body", "Bearer fixture", "{}" + strings.Repeat(" ", 128), 400, ""},
+			{"large header", "Bearer " + strings.Repeat("x", 4096), "{}", 431, ""},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				req := httptest.NewRequest("POST", accountPath+"active?account=registered", strings.NewReader(tc.body))
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("X-Player", "registered")
+				if tc.auth != "" {
+					req.Header.Set("Authorization", tc.auth)
+				}
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, req)
+				if w.Code != tc.status || w.Header().Get("Cache-Control") != "no-store" || strings.TrimSpace(w.Body.String()) != tc.want {
+					t.Fatalf("unexpected seat response, status %d", w.Code)
+				}
+			})
+		}
+		for _, path := range []string{"login", "register", "recover", "logout"} {
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, httptest.NewRequest("POST", accountPath+path, nil))
+			if w.Code != http.StatusNotFound {
+				t.Fatal("exposed local account route", path)
+			}
+		}
+	})
+	t.Run("bounded lookups", func(t *testing.T) {
+		h := tableRoutes(ctx, &floor{}, newLeague(ctx, a, &standings{}, ""))
+		lookup := func(token string) int {
+			req := httptest.NewRequest("POST", accountPath+"active", strings.NewReader("{}"))
+			req.Header.Set("Authorization", "Bearer "+token)
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, req)
+			return w.Code
+		}
+		done := make(chan int, 4)
+		for range 4 {
+			go func() { done <- lookup("pending") }()
+		}
+		timeout := time.After(2 * time.Second)
+		for range 4 {
+			select {
+			case <-pending:
+			case <-timeout:
+				close(release)
+				t.Fatal("authority did not receive four lookups")
+			}
+		}
+		status := lookup("fixture")
+		close(release)
+		for range 4 {
+			if <-done != 200 {
+				t.Error("interrupted an in-flight lookup")
+			}
+		}
+		if status != 429 || lookup("fixture") != 200 {
+			t.Fatal("lookup limit or release failed")
+		}
+	})
 	if _, err := a.view(ctx, "another", 0); err == nil {
 		t.Fatal("unrelated profile")
 	}

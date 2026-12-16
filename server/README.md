@@ -34,6 +34,12 @@ The Mac bundle and iOS app store the endpoint in `ShardsOnlineURL`. When launchi
 
 All players sign in at the door. Once inside, Table II uses LAN discovery and codes. If the queue is busy or unreachable, practice remains available. Leave and choose Casual again to retry.
 
+### External account seat lookup
+
+Only `-accounts-socket` exposes `POST /shards/v1/account/active`. An external client with an existing play session sends its bearer in the authorization header and an empty JSON object (`{}`) with content type `application/json`. The authority verifies the session. The relay returns the caller’s live seat, for example `{"active":{"match":53,"layout":1,"role":2}}`, or `{}` if none is available. The client can then resume over the ranked WebSocket. The lookup never issues or returns credentials.
+
+The relay allows four simultaneous lookups, a 128-byte body and a 4,096-byte authorization header. A rejected session returns HTTP 401. A busy relay returns 429 and an unavailable authority returns 503. Sign-in and session renewal remain with the external authority.
+
 ## Operations
 
 Run `server/package.sh` to produce a Linux amd64 Docker build context under `build/`. With the game build dependencies already prepared, it packages the relay, the native referee, a scratch Dockerfile, checksums and license notices. No registry or daemon is required to prepare it.
