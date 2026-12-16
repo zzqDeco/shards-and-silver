@@ -3,14 +3,14 @@
 <plist version="1.0">
 <dict>
   <key>CFBundleName</key><string>Shards &amp; Silver</string>
-  <key>CFBundleDisplayName</key><string>Shards &amp; Silver · Corner</string>
-  <key>CFBundleIdentifier</key><string>games.emberhall.shardsandsilver.macdemo.corner</string>
+  <key>CFBundleDisplayName</key><string>Shards &amp; Silver</string>
+  <key>CFBundleIdentifier</key><string>games.emberhall.shardsandsilver.macdemo</string>
   <key>CFBundleExecutable</key><string>Shards</string>
   <key>CFBundleIconFile</key><string>Crest.icns</string>
   <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleVersion</key><string>7</string>
-  <key>CFBundleShortVersionString</key><string>0.2.0</string>
+  <key>CFBundleVersion</key><string>9</string>
+  <key>CFBundleShortVersionString</key><string>0.2.2</string>
   <key>LSMinimumSystemVersion</key><string>26.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSBonjourServices</key><array><string>_shardstable._tcp</string></array>
