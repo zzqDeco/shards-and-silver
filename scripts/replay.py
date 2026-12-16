@@ -13,8 +13,33 @@ MAC = ROOT / "build/macosx/Shards-test"
 IOS = ROOT / "build/Xcode-iphonesimulator-tests/Build/Products/Release-iphonesimulator/Shards.app"
 
 
-def simctl(command, *args):
-    return sp.check_output(["xcrun", "simctl", command, os.environ["SIMULATOR_ID"], *args], text=True).strip()
+def simctl(command, *args, timeout=None):
+    return sp.check_output(["xcrun", "simctl", command, os.environ["SIMULATOR_ID"], *args],
+                           text=True, timeout=timeout).strip()
+
+
+def relay_address(service, log):
+    deadline = time.monotonic() + 10
+    while service.poll() is None and time.monotonic() < deadline:
+        with log.open("rb") as stream:
+            line = stream.readline(128)
+        if line.endswith(b"\n"):
+            match = re.fullmatch(rb"Listening on (127\.0\.0\.1:\d+)\n", line)
+            if match:
+                return match[1].decode("ascii")
+            break
+        time.sleep(.05)
+    raise RuntimeError(f"Relay failed to start, see {log}")
+
+
+def stop(child):
+    if child.poll() is None:
+        child.terminate()
+        try:
+            child.wait(timeout=10)
+        except sp.TimeoutExpired:
+            child.kill()
+            child.wait(timeout=10)
 
 
 def play(out, args):
@@ -68,16 +93,16 @@ def play(out, args):
     env.pop("SHARDS_ONLINE_URL", None)
     try:
         if args.relay and not args.ranked:
-            service = sp.Popen([ROOT / "build/relay", "-listen", "127.0.0.1:0"], stdout=sp.PIPE, text=True)
-            addr = service.stdout.readline().strip().removeprefix("Listening on ")
-            assert re.fullmatch(r"127\.0\.0\.1:\d+", addr)
+            log = out / "relay.log"
+            with log.open("wb") as stream:
+                service = sp.Popen([ROOT / "build/relay", "-listen", "127.0.0.1:0"], stdout=stream)
+            addr = relay_address(service, log)
             env["SHARDS_ONLINE_URL"] = f"ws://{addr}/shards/v1/play"
         marker = b"Online queued" if args.relay else b"LAN table="
         start("host", "--host", *(f"--{k}" for k in ("duo", "trio", "second", "rematch") if getattr(args, k)))
         wait_for("host", marker, 70)
         if args.relay_loss:
-            service.terminate()
-            service.wait(timeout=10)
+            stop(service)
             wait_for("host", b"Online unavailable", 30)
         else:
             start("red", "--touch")
@@ -97,16 +122,22 @@ def play(out, args):
             if name != phone and child.wait(timeout=10):
                 raise RuntimeError(f"{name} failed")
     finally:
-        if service and service.poll() is None:
-            service.terminate()
-            service.wait(timeout=10)
+        cleanup_errors = []
         if phone in clients and clients[phone].poll() is None:
-            simctl("terminate", BUNDLE)
-            clients[phone].wait(timeout=10)
-        for child in clients.values():
-            if child.poll() is None:
-                child.terminate()
-                child.wait(timeout=10)
+            try:
+                simctl("terminate", BUNDLE, timeout=10)
+                clients[phone].wait(timeout=10)
+            except (OSError, sp.SubprocessError) as error:
+                cleanup_errors.append(error)
+        for child in [service, *clients.values()]:
+            if child is not None:
+                try:
+                    stop(child)
+                except (OSError, sp.SubprocessError) as error:
+                    cleanup_errors.append(error)
+    # Only report cleanup as the failure if the replay itself succeeded.
+    if cleanup_errors:
+        raise cleanup_errors[0]
 
     for name in clients:
         seat = out / name
