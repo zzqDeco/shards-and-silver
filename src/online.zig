@@ -5,13 +5,12 @@ const ui = @import("ui.zig");
 const d = @import("draw.zig");
 const r = @import("rules.zig");
 const controls = @import("controls.zig");
-extern fn account_show(zh: c_int) void;
-extern fn account_poll() c_int;
-extern fn account_signed_in() c_int;
+extern fn account_logout() void;
+extern fn account_resume(layout: *u32, role: *u32) u64;
 extern fn relay_configured() c_int;
 extern fn relay_open(layout: u32, op: u32, reference: u64) void;
 extern fn relay_match() u64;
-extern fn relay_progress(receipt: *[3]u32) c_int;
+extern fn relay_progress(receipt: *[6]u32) c_int;
 extern fn relay_status() c_int;
 extern fn relay_read(slot: c_int, p: *anyopaque, n: u32) c_int;
 extern fn relay_write(p: *const anyopaque, n: u32) void;
@@ -37,7 +36,8 @@ pub fn configured() bool {
 pub const State = struct {
     offer: u64 = 0,
     matchID: u64 = 0,
-    receipt: [3]u32 = @splat(0),
+    // LP before/after, placements, forfeited seats, token prize, detailed receipt.
+    receipt: [6]u32 = @splat(0),
     paused: bool = false,
     retry: f32 = 0,
     elapsed: f32 = 0,
@@ -67,6 +67,7 @@ pub const State = struct {
     lastAction: ?Move = null,
     heartbeat: f32 = 0,
     nextPose: f32 = 0,
+    motion: @import("motion.zig").Playback = .{},
     sentPhase: r.State = .opening,
     sentLinks: u32 = 0,
     sentLive: bool = false,
@@ -328,6 +329,8 @@ fn sync(g: *r.Game, p: *const Snapshot, state: r.State) void {
     p.place(g);
     const pawn = p.poses[p.player];
     g.velocity = if (state == .rolling and p.time == 0) g.shotVelocity else d.v(pawn.vx, pawn.vy, pawn.vz);
+    if (changed) g.net.motion.count = 0;
+    if (state == .rolling and g.inn.mode == .online) g.net.motion.record(g, &p.poses);
     if (r.tracing() and changed and state == .settle) {
         _ = printf(
             "LAN guest round %d shots=%d/%d/%d/%d awards=%d,%d,%d,%d totals=%d/%d/%d/%d nearest=%d,%d,%d,%d alive=%u\n",
@@ -358,7 +361,7 @@ fn sync(g: *r.Game, p: *const Snapshot, state: r.State) void {
 fn localInput(g: *r.Game, in: d.Input) void {
     g.clock += in.dt;
     if (r.toolbar(g, in) or controls.cancelRequested(g, in)) return;
-    if (in.keys & 1 != 0 or (in.pressed != 0 and (if (g.phase == .finish) ui.leave.hot(in) else ui.back.hot(in)))) {
+    if (!g.rankedActive() and (in.keys & 1 != 0 or (in.pressed != 0 and (if (g.phase == .finish) ui.leave.hot(in) else ui.back.hot(in))))) {
         g.enter(.returning);
         r.sound(0, 0.55);
         return;
@@ -367,17 +370,48 @@ fn localInput(g: *r.Game, in: d.Input) void {
         g.net.pending = .capture(g, true);
     }
 }
+// A cold start waits for normal sign-in. Only the authenticated response
+// can supply an active seat. Never re-queue, replay a gesture or spend twice.
+pub fn resumeSignedIn(g: *r.Game) void {
+    var table: u32 = 0;
+    var role: u32 = 0;
+    const id = account_resume(&table, &role);
+    if (id == 0 or role == 0 or role > r.maxPlayers or table >= r.maps.len) return;
+    restoreSeat(g, id, table, @intCast(role));
+}
+
+pub fn restoreSeat(g: *r.Game, id: u64, table: usize, role: u8) void {
+    const inn = @import("inn.zig");
+    const seat = inn.desks[0].chairs()[0];
+    g.* = .{
+        .language = g.language,
+        .muted = g.muted,
+        .clock = g.clock,
+        .inn = .{ .mode = .online, .ranked = true, .seat = seat, .pos = d.v(seat.pos[0] + 1.45, inn.entrance[1], seat.pos[2] + 0.4), .yaw = seat.yaw, .sit = 1 },
+        .table = table,
+        .nextTable = 1 - table,
+        .role = role,
+        .net = .{ .matchID = id, .mode = .guest, .links = r.fullMask, .waiting = r.fullMask, .locked = true, .paused = true, .elapsed = 0.01 },
+    };
+    g.layout();
+    g.enter(.aim);
+}
+
 fn reconnect(g: *r.Game, in: d.Input) void {
-    if (in.keys & 1 != 0 or (in.pressed != 0 and ui.back.hot(in))) return leave(g, null);
     g.net.elapsed += in.dt;
-    if (g.net.elapsed >= 60) return leave(g, .disconnected);
+    if (g.net.elapsed >= 120) return leave(g, .disconnected);
     g.net.retry -= in.dt;
     if (g.net.retry <= 0) {
         relay_open(@intCast(g.table), 'U', g.net.matchID);
         g.net.retry = 1.5;
         return;
     }
-    if (relay_status() == g.role + 3 and relay_match() == g.net.matchID) {
+    const status = relay_status();
+    if (status == -3) {
+        account_logout();
+        return leave(g, .disconnected);
+    }
+    if (status == g.role + 3 and relay_match() == g.net.matchID) {
         g.net.retry = 0;
         g.net.elapsed = 0;
         g.net.lastAction = null;
@@ -401,7 +435,7 @@ fn guest(g: *r.Game, in: d.Input) void {
         const got = read(g, 0, &p, @sizeOf(Snapshot));
         if (ranked and got < 0) {
             if (g.phase == .finish) break;
-            if (got == -2) return leave(g, .disconnected);
+            if (got == -2 or got == -3) return leave(g, .disconnected);
             g.net.paused = true;
             g.net.elapsed = 0.01;
             return;
@@ -481,10 +515,7 @@ fn guest(g: *r.Game, in: d.Input) void {
     if (g.net.mode == .joining) return;
     if (ranked) {
         g.net.paused = relay_progress(&g.net.receipt) != 0;
-        if (g.net.paused) {
-            if (in.keys & 1 != 0 or (in.pressed != 0 and ui.back.hot(in))) return leave(g, null);
-            return;
-        }
+        if (g.net.paused) return;
     }
     room(g);
     switch (g.phase) {
@@ -735,7 +766,7 @@ fn membership(g: *r.Game) void {
             const result = relay_read(0, &packet, packet.len);
             if (result == 0) return;
             relay_close();
-            if (result == 1) account.receive(&packet) else account.status = if (result == -3) .signin else .unavailable;
+            if (result == 1) account.receive(&packet) else account.status = .unavailable;
             if (r.tracing()) _ = printf("Profile ready=%d claimed=%d eligible=%d\n", @as(c_int, @intFromBool(account.status == .ready)), @as(c_int, @intFromBool(account.claimed)), @as(c_int, @intFromBool(account.canQueue())));
         },
         else => {},
@@ -744,21 +775,9 @@ fn membership(g: *r.Game) void {
 
 pub fn update(g: *r.Game, in: d.Input) void {
     if (g.phase == .opening or g.phase == .welcome or g.phase == .returning) {
-        if (g.phase == .welcome and (g.inn.mode == .entry or g.inn.mode == .gift)) {
-            switch (account_poll()) {
-                1 => return,
-                2 => {
-                    g.inn.profile = .{ .status = .query };
-                    membership(g);
-                    return;
-                },
-                else => {},
-            }
-            const openSignIn = g.inn.profile.status == .signin and (if (g.inn.mode == .entry) ui.host.hot(in) else ui.checkIn.hot(in));
-            if (in.pressed != 0 and !g.help and (openSignIn or (account_signed_in() != 0 and ui.account.hot(in) and !g.inn.profile.loading()))) {
-                account_show(@intFromBool(g.locale() == .zh));
-                return;
-            }
+        if (g.phase == .welcome and g.inn.mode == .menu and !g.help and in.pressed != 0 and ui.account.hot(in)) {
+            account_logout();
+            return;
         }
         const querying = g.inn.profile.status == .pending;
         const browsing = g.phase == .welcome and g.inn.mode == .lan;

@@ -18,15 +18,17 @@ One big silver coin is worth as much as the other three combined. Do you park yo
 
 **On iPhone** · Open [Shards.xcodeproj](Shards.xcodeproj) in Xcode, choose your device and development team, then build and run. For a simulator or an existing local signing setup, see the [iPhone guide](docs/development.md#iphone).
 
-Walk to a stool and sit down. Pick a layout with your friends. You can practise while the other seats fill. The attendant sets a fresh table when the match begins.
+**At the door** · Sign in or choose **Register**. Pick a username of 3–32 letters (A–Z), digits, hyphens or underscores and a unique password of 15–128 characters. Keep both lines of the recovery code together in a safe place. The game shows it once. Confirm that you saved it to enter the tavern.
+
+Walk to a stool and sit down. Pick a layout with your friends. Practise while the other seats fill. The attendant resets the board for the match. Leave the table to stand up in the same aisle.
 
 | Where to sit | What happens there |
 | --- | --- |
 | **II · LAN** | Start here for a game on the same Wi-Fi. Host a table or choose one from the nearby list. The host can start with two or three players. Four start automatically. |
-| **I · Online** | Casual and Ranked each need four players on the same layout. Casual is free. Sign in to see your rank and the cost of a ranked game. |
-| **At the bar** | Open the check-in calendar and sign in. A tick marks your daily gift once the server confirms it. Stand up to explore again. |
+| **I · Online** | Casual and Ranked each need four players on the same layout. Casual is free. Ranked shows your rank and entry cost before you confirm. |
+| **At the bar** | Open the calendar and select **Check in**. A tick marks your daily gift once the server confirms it. Stand up to explore again. |
 
-Source builds need a [configured relay](server/README.md) for online matches. Without one, you can still practise and play on LAN. Check-in and Ranked also need the [account service and referee](server/RANKED.md).
+Every regular build needs a [configured endpoint](server/README.md#configure-the-game) with the [account service](server/RANKED.md) to enter, including for LAN. The session lasts for this app run. To switch accounts, press Esc on Mac or tap the pause icon on iPhone while walking, then choose **Sign out**.
 
 <details>
 <summary>Can't find a friend's table?</summary>

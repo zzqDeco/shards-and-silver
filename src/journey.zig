@@ -86,7 +86,12 @@ fn opening(g: *const r.Game) View {
     const latch = v(10.56, 0.94, 17.86);
     const focus = d.mix(d.mix(layout.door.move(0, 0.39, 0).p, latch, approach), r.bar.at(v(-0.27, 0.34, -0.24)), span(p, 1.48, 3.12));
     const bounce = 0.029 * @sin(p * d.tau / 0.46) * (@sin(approach * d.pi) + @sin(through * d.pi));
-    const view = atBar(head + d.Y * s(bounce), focus, 1.58 - 0.23 * through);
+    var view = atBar(head + d.Y * s(bounce), focus, 1.58 - 0.23 * through);
+    // Keep the knocker on the open side of the account screen, then
+    // centre on the latch as the player steps forward.
+    view.eye[2] += 1.28 * (1 - approach);
+    view.zoom -= 0.15 * (1 - approach);
+    view.yaw += 0.42 * (1 - approach);
     return view.blend(roam(g), turn);
 }
 
@@ -133,10 +138,11 @@ pub fn guests(g: *const r.Game, time: f32) View {
 // Stay on the chair side. Follow the server's tray before settling behind the crest.
 pub fn setting(g: *const r.Game, initial: View) View {
     const home = tray(g);
-    const eye = home.eye + d.Y * s(1.32) - inward(g.localPlayer()) * s(0.75);
-    const look = d.mix(@import("staging.zig").serviceMark(g), d.zero, span(g.time, 0.55, 1.48));
-    const close = span(g.time, 0.04, 0.64) * (1 - span(g.time, 0.76, 1.56));
-    return initial.blend(View.toward(eye, look, 1.24 + 0.71 * close), span(g.time, 0, 0.60));
+    const look = d.mix(@import("staging.zig").serviceMark(g), d.zero, span(g.time, 0.84, 1.72));
+    const close = span(g.time, 0.04, 0.62) * (1 - span(g.time, 0.83, 1.72));
+    const forward = inward(g.localPlayer());
+    const eye = home.eye + d.Y * s(1.32 - 0.83 * close) - forward * s(0.75) - d.cross(forward, d.Y) * s(1.24 * close);
+    return initial.blend(View.toward(eye, look, 1.24 + 1.07 * close), span(g.time, 0, 0.60));
 }
 
 pub fn enter(g: *const r.Game) View {

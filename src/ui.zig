@@ -29,7 +29,7 @@ fn area(x: f32, y: f32, w: f32, h: f32) Rect {
     return .{ .x = x, .y = y, .w = w, .h = h };
 }
 pub const back = area(76, 54, 100, 56).padded(15, 14);
-pub const account = area(824, 54, 190, 56).padded(10, 12);
+pub const pause = area(74, 54, 76, 66).padded(10, 12);
 pub const language = area(1020, 54, 156, 56).padded(8, 12);
 pub const help = area(1146, 54, 60, 56).padded(5, 12);
 pub const mute = area(1216, 54, 60, 56).padded(5, 12);
@@ -59,7 +59,8 @@ pub fn pad(x: f32) Rect {
 
 pub const closeTable = area(923, 198, 124, 56).padded(12, 8);
 pub const resumeWalk = area(640, 352, 308, 66).padded(12, 9);
-pub const quit = area(640, 436, 308, 66).padded(12, 9);
+pub const account = area(640, 436, 308, 66).padded(12, 9);
+pub const quit = area(640, 520, 308, 66).padded(12, 9);
 pub const interact = area(1044, 565, 294, 98).padded(14, 14);
 pub const stand = area(1024, 608, 260, 85).padded(14, 14);
 pub const checkIn = area(343, 595, 326, 80).padded(14, 14);
@@ -92,10 +93,10 @@ fn separated(a: Rect, b: Rect) bool {
 test "neighboring mobile actions do not overlap" {
     const expect = @import("std").testing.expect;
     for ([_][2]Rect{
-        .{ account, language }, .{ language, help },   .{ help, mute },
-        .{ closeTable, page },  .{ found(2), layout }, .{ layout, join },
-        .{ join, host },        .{ resumeWalk, quit }, .{ leave, rematch },
-        .{ less, powerBar },    .{ powerBar, more },   .{ more, flick },
+        .{ account, quit },    .{ language, help },      .{ help, mute },
+        .{ closeTable, page }, .{ found(2), layout },    .{ layout, join },
+        .{ join, host },       .{ resumeWalk, account }, .{ leave, rematch },
+        .{ less, powerBar },   .{ powerBar, more },      .{ more, flick },
     }) |pair| try expect(separated(pair[0], pair[1]));
     for (0..12) |i| {
         for (0..i) |j| try expect(separated(key(i), key(j)));

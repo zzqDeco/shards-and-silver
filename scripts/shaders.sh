@@ -5,7 +5,9 @@ d=build/${1:-macosx}
 mkdir -p "$d"
 scripts/generate.sh "$d"
 for f in shadow.vert world.vert world.frag ui.vert ui.frag; do
-  if [[ "shaders/$f" -nt "$d/$f.spv" || "$d/layout.glsl" -nt "$d/$f.spv" || shaders/scene.glsl -nt "$d/$f.spv" ]]; then
+  if [[ "shaders/$f" -nt "$d/$f.spv" || "$d/layout.glsl" -nt "$d/$f.spv" ||
+        shaders/scene.glsl -nt "$d/$f.spv" ||
+        ( "$f" == world.frag && shaders/street.glsl -nt "$d/$f.spv" ) ]]; then
     .deps/glsl/bin/glslang -I"$d" -V "shaders/$f" -o "$d/$f.spv"
   fi
 done

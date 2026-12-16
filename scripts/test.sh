@@ -7,6 +7,7 @@ scripts/generate.sh build/macosx
 scripts/zig.sh test src/hud.zig -lc
 scripts/zig.sh test src/ui.zig -lc
 scripts/zig.sh test src/draw.zig -lc
+scripts/zig.sh test src/motion.zig -lc
 scripts/zig.sh build-obj src/check_main.zig -target aarch64-macos.14.0 -O ReleaseFast -lc -femit-bin=build/logic.o
 clang++ -O2 -std=c++17 -fno-rtti -DNDEBUG -DSHARDS_PROBES -DJPH_OBJECT_LAYER_BITS=16 -DJPH_OBJECT_STREAM -DJPH_USE_CPU_COMPUTE -I.deps/JoltPhysics-5.7.0 -Isrc -Ibuild/macosx -c src/physics.cpp -o build/test-physics.o
 for name in logic bounce; do

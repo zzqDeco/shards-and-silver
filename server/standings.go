@@ -15,6 +15,8 @@ type result struct {
 }
 type receipt struct {
 	Result        result
+	Forfeits      byte
+	Awards        [seats]int64
 	Before, After [seats]rating
 }
 type season struct {
@@ -55,10 +57,14 @@ func (s *standings) lookup(id string) rating {
 }
 
 func (s *standings) record(id uint64, r result) (receipt, error) {
+	return s.settle(id, r, 0)
+}
+
+func (s *standings) settle(id uint64, r result, lost byte) (receipt, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if v, exists := s.Receipts[id]; exists {
-		if v.Result != r {
+		if v.Result != r || v.Forfeits != lost {
 			return receipt{}, errors.New("conflicting finish")
 		}
 		return v, nil
@@ -67,10 +73,11 @@ func (s *standings) record(id uint64, r result) (receipt, error) {
 	for _, score := range r.Scores {
 		total += uint64(score)
 	}
-	if id == 0 || id <= s.LegacyThrough || id != s.Next || total > 18 {
+	if id == 0 || id <= s.LegacyThrough || id != s.Next || total > 18 || lost >= (1<<seats)-1 {
 		return receipt{}, errors.New("invalid finish")
 	}
-	entry := receipt{Result: r}
+	entry := receipt{Result: r, Forfeits: lost}
+	order := standingsOrder(r.Scores, lost)
 
 	for i, who := range r.Players {
 		if who == "" || slices.Contains(r.Players[:i], who) {
@@ -87,13 +94,19 @@ func (s *standings) record(id uint64, r result) (receipt, error) {
 			return receipt{}, errAdmission
 		}
 		next.Ledger = s.Ledger.clone()
-		draw := allTied(r.Scores)
-		next.Ledger.close(id, draw, now)
+		entry.Awards = prizes(id, slot.Price, r.Scores, lost)
+		for i, award := range entry.Awards {
+			if award > 0 {
+				next.Ledger.post(r.Players[i], "prize", id, award, now)
+			}
+		}
+		slot.Status = "distributed"
+		next.Ledger.Admissions[id] = slot
 	}
 	next.Ratings = maps.Clone(s.Ratings)
 	next.Receipts = maps.Clone(s.Receipts)
 	for i, who := range r.Players {
-		entry.After[i] = rerate(entry.Before, r.Scores, i, now)
+		entry.After[i] = rerate(entry.Before, order, i, now)
 		next.Ratings[who] = entry.After[i]
 	}
 	next.Receipts[id] = entry

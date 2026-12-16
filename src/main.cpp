@@ -8,6 +8,7 @@
 #include "sokol_time.h"
 #include <SDL.h>
 #include <SDL_vulkan.h>
+#include <SDL_syswm.h>
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -23,6 +24,9 @@
 #if TARGET_OS_IPHONE
 bool attachGameWindow(SDL_Window *);
 #endif
+extern "C" void account_window(void *);
+extern "C" void account_bounds(float,float,float,float);
+extern "C" int game_at_door();
 extern "C" void net_close();
 extern "C" void relay_close();
 namespace {
@@ -97,6 +101,8 @@ int main(int argc,char **argv) try {
 #endif
     SDL_SetHint(SDL_HINT_IOS_HIDE_HOME_INDICATOR,"2");
     SDL_SetHint(SDL_HINT_ORIENTATIONS,"LandscapeLeft LandscapeRight");
+    // Only the embedded account editors own the soft keyboard.
+    SDL_SetHint(SDL_HINT_ENABLE_SCREEN_KEYBOARD,"0");
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS,"0");
     SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS,"0");
     if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS)||SDL_Vulkan_LoadLibrary(nullptr))
@@ -115,6 +121,14 @@ int main(int argc,char **argv) try {
 #if TARGET_OS_IPHONE
     // SDL replaces its initial view when creating the Vulkan surface.
     SDL_ShowWindow(win);
+#endif
+    SDL_SysWMinfo info{};
+    SDL_VERSION(&info.version);
+    if(!SDL_GetWindowWMInfo(win,&info))throw std::runtime_error(SDL_GetError());
+#if TARGET_OS_IPHONE
+    account_window(info.info.uikit.window);
+#else
+    account_window(info.info.cocoa.window);
 #endif
     adjust(win);
     printf("window=%dx%d fullscreen=%d\n",view.w,view.h,!windowed);
@@ -161,6 +175,7 @@ int main(int argc,char **argv) try {
 #ifdef SHARDS_TEST
         if(session.before(frame))break;
 #endif
+        const bool entry=game_at_door()!=0;
         bool snap=false;
         while(deferredPress||SDL_PollEvent(&e)){
             // Finish the current release with its own press coordinates first.
@@ -179,7 +194,7 @@ int main(int argc,char **argv) try {
                         releaseInput();
                     break;
                 case SDL_KEYDOWN:
-                    if(e.key.repeat)break;
+                    if(entry||e.key.repeat)break;
                     switch(e.key.keysym.sym){
                         case SDLK_ESCAPE:input.keys|=1;break;
                         case SDLK_RETURN:case SDLK_SPACE:input.keys|=2;break;
@@ -235,7 +250,7 @@ int main(int argc,char **argv) try {
         const auto flagsNow=SDL_GetWindowFlags(win);
         const bool focused=(flagsNow&SDL_WINDOW_INPUT_FOCUS)&&!(flagsNow&(SDL_WINDOW_MINIMIZED|SDL_WINDOW_HIDDEN));
         input.turn=input.lift=0;
-        if(focused){
+        if(focused && !entry){
             input.keys|=keys[SDL_SCANCODE_W]<<6|keys[SDL_SCANCODE_A]<<7|keys[SDL_SCANCODE_S]<<8|keys[SDL_SCANCODE_D]<<9;
             input.turn=keys[SDL_SCANCODE_RIGHT]-keys[SDL_SCANCODE_LEFT];
             input.lift=keys[SDL_SCANCODE_UP]-keys[SDL_SCANCODE_DOWN];
@@ -257,7 +272,16 @@ int main(int argc,char **argv) try {
         }
         input.samples=samples.data();
         input.sampleCount=samples.size();
+        if(entry){
+            const auto &viewport=vk_presentation();
+            const auto start=viewport.logical(0,0), end=viewport.logical(1,1);
+            account_bounds(start.x,start.y,end.x,end.y);
+        }
         game_update(&input,&frame);
+        if(entry && !game_at_door()){
+            SDL_StopTextInput();
+            releaseInput();
+        }
         if(frame.failure)throw std::runtime_error(frame.failure);
         if(!frame.walkTouch)fingers.releaseStick(input);
         const bool showMenu=look.active && !frame.mouseLook && focused && !frame.quit;

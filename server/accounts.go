@@ -40,9 +40,16 @@ type loginRequest struct {
 	Password string `json:"password"`
 	Recovery string `json:"recovery,omitempty"`
 }
+type activeSeat struct {
+	Match  uint64 `json:"match"`
+	Layout byte   `json:"layout"`
+	Role   int    `json:"role"`
+}
 type loginResponse struct {
-	Session  string `json:"session"`
-	Recovery string `json:"recovery,omitempty"`
+	player   string
+	Active   *activeSeat `json:"active,omitempty"`
+	Session  string      `json:"session"`
+	Recovery string      `json:"recovery,omitempty"`
 }
 type session struct {
 	id      string
@@ -183,6 +190,7 @@ func (a *house) authenticate(action string, v loginRequest) (loginResponse, erro
 	default:
 		return reply, errDenied
 	}
+	reply.player = w.ID
 	reply.Session = base64.RawURLEncoding.EncodeToString(randomBytes(32))
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -229,7 +237,7 @@ func (a *house) writeIdentity(action string, w wallet, v verifier, recovery [32]
 	return s.commitLedger(next)
 }
 
-func (a *house) account(w http.ResponseWriter, r *http.Request) {
+func (a *house) account(w http.ResponseWriter, r *http.Request, l *league) {
 	w.Header().Set("Cache-Control", "no-store")
 	op := r.PathValue("action")
 	if op == "logout" {
@@ -282,5 +290,6 @@ func (a *house) account(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
+	body.Active = l.seatFor(body.player)
 	json.NewEncoder(w).Encode(body)
 }
