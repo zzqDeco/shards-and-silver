@@ -37,9 +37,11 @@ Set `SHARDS_ONLINE_URL` to an [endpoint with account routes](../server/README.md
 
 ## Checks and replays
 
-`scripts/check.sh` runs the launcher checks, formatting check, native tests, signed Mac bundle verification and unsigned iOS build used in CI. Run `scripts/test.sh` for headless gameplay, collision and sound tests alone. Exercise the actual device for touch, permissions and Wi-Fi.
+`scripts/check.sh` runs the launcher checks, formatting check, native tests, signed Mac bundle verification and unsigned iOS build used in CI. The bundle checks cover both apps’ service URLs, Bonjour declarations and local network permission descriptions. Exercise the actual device for touch, permissions and Wi-Fi.
 
-The test executable is separate from the game. It drives the same SDL input and Vulkan renderer, connects local clients over loopback and compares shots and final scores. Start with the three-player check, or choose a shorter two-player game.
+Run `scripts/test.sh` for the headless tests. The logic executable runs the Jolt collision and shot routes in `src/routes_test.zig`. In a full checkout, Go 1.24 or later is required for `TestProcessLedger`, which runs `tests/player.mm` against a temporary loopback service and checks login across app and server restarts. It uses disposable accounts and storage. The same check exercises ranked timeout receipts and journal rollover, corruption and standalone restore. The iOS source archive omits the server and skips these integration tests.
+
+The replay executable is separate from the game. It drives the same SDL input and Vulkan renderer, connects local clients over loopback and compares shots and final scores. The default replay seats four players. Use `--trio` for three or `--duo` for two.
 
 ```sh
 scripts/build.sh test
@@ -67,3 +69,9 @@ The harness supplies loopback accounts, checks exactly one admission and result,
 Zig builds the scene and handles input, turns and synchronization. A C interface connects Jolt 5.7.0 to the game. Cylinders, boxes and compound shapes settle before play moves to the next seat.
 
 SDL 2.32.10 supplies the window, input and Vulkan surface. The game uses sokol_audio and sokol_time. It combines a low-resolution scene, nearest-neighbor scaling and depth-based contact shadows with Core Text glyph masks. A missing Vulkan device stops initialization. See the [dependency inventory](licensing.md) for pinned sources.
+
+### Four-seat rendering reference
+
+Each column shows one local seat. The rows show arrival, the serving tray and the first shot. These static Vulkan readbacks use prepared scene states with both languages and layouts. They show framing and HUD placement. Use a replay to check timing and a physical device to check touch behavior.
+
+![Four views of the tavern at arrival, service and aim](table-views.webp)
