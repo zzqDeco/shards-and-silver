@@ -1,6 +1,11 @@
 Shards & Silver — third-party software
 
-Jolt Physics 5.7.0
+The project LICENSE applies only to original Shards & Silver work. The following
+components retain their own terms. Which libraries ship depends on the target.
+See docs/licensing.md in the source tree for the build and distribution map.
+
+Jolt Physics 5.7.0 (MIT)
+https://github.com/jrouwe/JoltPhysics/tree/v5.7.0
 Copyright 2021 Jorrit Rouwe
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
@@ -9,7 +14,8 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-SDL 2.32.10
+SDL 2.32.10 (zlib)
+https://github.com/libsdl-org/SDL/tree/release-2.32.10
 Copyright (C) 1997-2025 Sam Lantinga <slouken@libsdl.org>
   
 This software is provided 'as-is', without any express or implied
@@ -29,7 +35,74 @@ freely, subject to the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 
 
+SDL components with separate notices
+
+src/video/yuv2rgb (BSD-3-Clause)
+Copyright (c) 2016, Adrien Descamps
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this
+  list of conditions and the following disclaimer.
+
+* Redistributions in binary form must reproduce the above copyright notice,
+  this list of conditions and the following disclaimer in the documentation
+  and/or other materials provided with the distribution.
+
+* Neither the name of yuv2rgb nor the names of its
+  contributors may be used to endorse or promote products derived from
+  this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+src/events/imKStoUCS.c
+Copyright (C) 2003-2006,2008 Jamey Sharp, Josh Triplett
+Copyright © 2009 Red Hat, Inc.
+Copyright 1990-1992,1999,2000,2004,2009,2010 Oracle and/or its affiliates.
+All rights reserved.
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of this software and associated documentation files (the "Software"),
+to deal in the Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, sublicense,
+and/or sell copies of the Software, and to permit persons to whom the
+Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice (including the next
+paragraph) shall be included in all copies or substantial portions of the
+Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+src/libm (fdlibm)
+* ====================================================
+ * Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+ *
+ * Developed at SunPro, a Sun Microsystems, Inc. business.
+ * Permission to use, copy, modify, and distribute this
+ * software is freely granted, provided that this notice
+ * is preserved.
+ * ====================================================
+
 Sokol audio and time
+https://github.com/floooh/sokol/tree/6658226af31cb10cc5857b188a10925a30409350
     zlib/libpng license
 
     Copyright (c) 2018 Andre Weissflog
@@ -53,7 +126,21 @@ Sokol audio and time
         3. This notice may not be removed or altered from any source
         distribution.
 
-Vulkan Loader and MoltenVK (Apache-2.0)
+Vulkan runtime components
+
+MoltenVK 1.4.2 (Apache-2.0)
+Copyright (c) 2015-2026 The Brenwill Workshop Ltd.
+https://github.com/KhronosGroup/MoltenVK/tree/v1.4.2
+
+Vulkan headers (Apache-2.0 OR MIT)
+Copyright 2015-2026 The Khronos Group Inc.
+https://github.com/KhronosGroup/Vulkan-Headers
+
+Vulkan Loader (Apache-2.0 with file-specific exceptions)
+https://github.com/KhronosGroup/Vulkan-Loader
+The following preamble belongs to the loader. The Apache license text below
+also applies to MoltenVK and to the Apache option for the Vulkan headers.
+
 The majority of files in this project use the Apache 2.0 License.
 There are a few exceptions and their license can be found in the source.
 Any license deviations from Apache 2.0 are "more permissive" licenses.
@@ -262,4 +349,11 @@ Any license deviations from Apache 2.0 are "more permissive" licenses.
    See the License for the specific language governing permissions and
    limitations under the License.
 
-The local Mac build uses the KosmicKrisp ICD from the LunarG SDK. The SDK itself is not part of the source repository. See https://docs.mesa3d.org/license.html and https://vulkan.lunarg.com/.
+KosmicKrisp (Mesa), local macOS runtime
+https://github.com/LunarG/KosmicKrisp
+https://docs.mesa3d.org/license.html
+
+The Mac installer downloads the Vulkan SDK 1.4.363.1 separately. Its Mesa driver
+is subject to the notices of its individual components. Consult the source
+file headers and Mesa licenses before redistributing this locally built app.
+The project archives do not include the driver or the SDK.

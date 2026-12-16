@@ -1,7 +1,8 @@
 #!/bin/bash
 # Prefer this project's simulator. Never create, reset or erase a device here.
 set -euo pipefail
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/.."
+export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
 mkdir -p build
 device=$(xcrun simctl list devices available -j | python3 -c '
 import json,os,sys
@@ -15,7 +16,7 @@ for runtime,items in reversed(list(devices.items())):
                 sys.exit(0)
             if item["state"]=="Booted": booted=item["udid"]
 if "booted" in globals() and not os.getenv("SIMULATOR_ID"): print(booted)
-else: sys.exit("请先在 Xcode 中启动一台 iOS 17 或更高版本的 iPhone 模拟器。")
+else: sys.exit("Select an available iOS 17+ iPhone with SIMULATOR_ID or start one in Xcode.")
 ')
 app=build/Xcode-iphonesimulator/Build/Products/Release-iphonesimulator/Shards.app
 if [[ ! -x "$app/Shards" ]]; then scripts/ios.sh sim; fi
@@ -28,4 +29,4 @@ if [[ -d "$developer/../Applications/DeviceHub.app" ]]; then
 else
   open -a Simulator --args -CurrentDeviceUDID "$device"
 fi
-echo '已打开「碎剑与银币」iPhone 模拟器版。'
+echo 'Opened Shards & Silver in the iPhone simulator.'

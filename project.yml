@@ -23,6 +23,10 @@ targets:
     sources:
       - path: src
         excludes: ["*.zig", "*.inl"]
+      - path: LICENSE
+        buildPhase: resources
+      - path: ThirdPartyNotices.txt
+        buildPhase: resources
       - path: ios
         excludes: ["*.xcconfig", "Info.plist"]
     configFiles:
