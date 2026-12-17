@@ -22,6 +22,10 @@ Ask the host for the game address before you start. A [Mac release](https://gith
 
 **At the door** · Sign in or choose **Register**. Pick a username of 3–32 letters (A–Z), digits, hyphens or underscores and a unique password of 15–128 characters. Keep both lines of the recovery code together in a safe place. The game shows it once. Confirm that you saved it to enter the tavern.
 
+**First Snow** · New knights get a drink and a story. Pull up a stool at the bar, then find a seat at Table I. Try three shots against the keeper’s old crest. You can retry as often as you like. Check-in is optional. No one joins your table and no tokens or ratings are at stake.
+
+While walking, press Esc on Mac or tap pause on iPhone to skip the lesson or start it again. Progress stays on this device. At the end, keep practising alone, join the casual queue or stand up.
+
 Walk to a stool and sit down. Pick a layout with your friends. Practise while the other seats fill. The attendant resets the board for the match. Leave the table to stand up in the same aisle.
 
 | Where to sit | What happens there |
