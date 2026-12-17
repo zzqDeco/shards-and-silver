@@ -159,6 +159,65 @@ fn sitAt(g: *r.Game, desk: usize, side: usize, touch: bool) !void {
     if (d.dot(d.scene.front, d.norm(inn.desks[desk].stage.p - d.scene.eye)) < 0.93) return error.FacingAway;
 }
 
+fn puzzleShot(g: *r.Game, power: f32, degrees: f32) !void {
+    const phase = g.phase;
+    g.puzzle();
+    if (g.failure != null or g.phase != phase or !g.training or g.player != 0 or g.players != 2) return error.BadPuzzleSetup;
+    g.enter(.aim);
+    const angle = degrees * d.pi / 180;
+    const dir = d.v(@sin(angle), 0, -@cos(angle));
+    g.strike = -dir * d.s(r.radius);
+    g.fire(dir * d.s(r.launchSpeed(power)));
+    for (0..800) |_| {
+        if (g.phase != .rolling) break;
+        if (g.puzzleWon()) return error.EarlyPuzzleResult;
+        r.update(g, idle);
+    }
+    if (g.failure != null or g.phase != .settle or g.totalShots != 0 or g.round != 0) return error.PuzzleDidNotSettle;
+    for (g.scores, g.gains) |score, gain| if (score != 0 or gain != 0) return error.PuzzleScoredMatch;
+    for (g.awarded, 0..) |owner, i| if (owner != g.nearest(i)) return error.PuzzleAward;
+}
+
+fn testPuzzles() !void {
+    var g = r.Game{ .lesson = .{ .step = .entrance } };
+    g.enter(.welcome);
+    if (g.lesson.step != .entrance or g.resetPreserving().lesson.step != .off) return error.LostLesson;
+    const levels = [_]@import("lesson.zig").Step{ .silver, .duel, .shards };
+    for (levels, [_]usize{ 3, 3, 9 }, [_]f32{ 0.35, 0.60, 0.55 }) |level, count, power| {
+        g.lesson.step = level;
+        g.puzzle();
+        var alive: usize = 0;
+        for (g.bodies) |b| {
+            if (!b.alive) continue;
+            if (body_added(b.id) == 0) return error.MissingPuzzlePiece;
+            alive += 1;
+            if (b.kind == .coin and g.nearest(b.local) != 1) return error.UncontestedPuzzle;
+        }
+        if (alive != count or !g.anyCoin() or g.puzzleWon()) return error.BadPuzzleSetup;
+        try puzzleShot(&g, 0.10, 0);
+        if (g.puzzleWon()) return error.WeakPuzzleWin;
+        for ([_]f32{ -5, 0, 5 }) |angle| {
+            try puzzleShot(&g, power, angle);
+            if (!g.puzzleWon()) return error.UnsolvedPuzzle;
+        }
+    }
+    g.lesson.step = .duel;
+    try puzzleShot(&g, 0.95, 0);
+    if (g.bodies[1].alive or !g.puzzleWon() or g.awarded[2] != 0) return error.LastCrestLost;
+    try puzzleShot(&g, 1, 20);
+    if (g.anyCoin() or !g.bodies[0].alive or g.puzzleWon()) return error.EmptyPuzzleWin;
+    try puzzleShot(&g, 1, -40);
+    if (g.bodies[0].alive or g.puzzleWon()) return error.FallenPuzzleWin;
+    // The player can win the three-point coin via either side of the arch.
+    g.lesson.step = .shards;
+    for ([_]f32{ -32, 30 }, [_]usize{ r.cupIndex(0), r.propIndex(0) }) |angle, index| {
+        try puzzleShot(&g, 0.65, angle);
+        if (!g.puzzleWon() or g.awarded[0] != 1 or g.awarded[2] != 0) return error.PuzzleCoinValue;
+        if (body_contacts(g.bodies[0].id) & bit(g.bodies[index]) == 0) return error.MissedPuzzleProp;
+    }
+    _ = printf("PASS three one-shot puzzles, keeper knockout, off-table misses, cup and shard routes\n");
+}
+
 fn testCreationFailure() !void {
     // Fail once at each native slot. Any attempt to continue populating
     // the board would now succeed and shift the remaining body indices.
@@ -1477,6 +1536,7 @@ pub fn run() !void {
     if (@backingInt(r.State.aim) != 4 or @backingInt(r.State.finish) != 7 or @backingInt(r.State.wait) != 9 or @backingInt(r.State.setting) != 12) return error.WirePhase;
     var f: d.Frame = undefined;
     d.scene.out = &f;
+    try testPuzzles();
     try testCreationFailure();
     try testFrameBoundaries();
     try testFloorInput();

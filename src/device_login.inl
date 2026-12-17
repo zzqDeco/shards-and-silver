@@ -17,12 +17,8 @@ static bool validToken(id token) {
     return [token rangeOfCharacterFromSet:invalid].location==NSNotFound;
 }
 
-// A bounded, case-insensitive-filesystem-safe key for a WSS origin.
-// The validated endpoint always has the same path.
-static NSString *originKey(NSURL *server) {
-    NSInteger port=server.port ? server.port.integerValue : ([server.scheme isEqual:@"wss"] ? 443 : 80);
-    NSString *origin=[NSString stringWithFormat:@"%@://%@:%ld",server.scheme.lowercaseString,server.host.lowercaseString,(long)port];
-    NSData *data=[origin dataUsingEncoding:NSUTF8StringEncoding];
+static NSString *localDigest(NSString *value) {
+    NSData *data=[value dataUsingEncoding:NSUTF8StringEncoding];
     unsigned char digest[CC_SHA256_DIGEST_LENGTH];
     CC_SHA256(data.bytes,(CC_LONG)data.length,digest);
     char name[sizeof(digest)*2];
@@ -32,6 +28,20 @@ static NSString *originKey(NSURL *server) {
         name[i*2+1]=hex[digest[i]&15];
     }
     return [[NSString alloc] initWithBytes:name length:sizeof(name) encoding:NSASCIIStringEncoding];
+}
+
+// A bounded, case-insensitive-filesystem-safe key for a WSS origin.
+// The validated endpoint always has the same path.
+static NSString *originKey(NSURL *server) {
+    NSInteger port=server.port ? server.port.integerValue : ([server.scheme isEqual:@"wss"] ? 443 : 80);
+    return localDigest([NSString stringWithFormat:@"%@://%@:%ld",server.scheme.lowercaseString,server.host.lowercaseString,(long)port]);
+}
+
+// Observe the open file, never the path after another Mac login can replace
+// it. This optional local identifier does not inspect or modify its payload.
+static NSString *loginStamp(const struct stat &st) {
+    return [NSString stringWithFormat:@"%llu.%lld.%ld",(unsigned long long)st.st_ino,
+            (long long)st.st_birthtimespec.tv_sec,st.st_birthtimespec.tv_nsec];
 }
 
 static NSString *legacyName(NSURL *server) {
@@ -73,7 +83,8 @@ static NSURL *loginFile() {
     return file;
 }
 
-static NSString *loadDevice(NSURL *file,bool &unavailable) {
+static NSString *loadDevice(NSURL *file,bool &unavailable,NSString *__strong *stamp=nullptr) {
+    if(stamp)*stamp=nil;
     unavailable=false;
     if(!file)return nil;
     int fd=open(file.fileSystemRepresentation,O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
@@ -91,10 +102,13 @@ static NSString *loadDevice(NSURL *file,bool &unavailable) {
         else unavailable=true;
     }
     close(fd);
-    return validToken(token) ? token : nil;
+    if(!validToken(token))return nil;
+    if(stamp)*stamp=loginStamp(st);
+    return token;
 }
 
-static bool saveDevice(NSString *token) {
+static bool saveDevice(NSString *token,NSString *__strong *stamp=nullptr) {
+    if(stamp)*stamp=nil;
     if(!validToken(token))return false;
     NSURL *file=loginFile();
     if(!file)return false;
@@ -109,7 +123,12 @@ static bool saveDevice(NSString *token) {
 #endif
     // The only payload is a fixed-size ASCII grant. Never publish a short write.
     ok=ok && write(fd,token.UTF8String,43)==43 && fsync(fd)==0;
-    if(close(fd)==0 && ok && !rename(path,file.fileSystemRepresentation))return true;
+    struct stat st;
+    const bool identified=stamp && fstat(fd,&st)==0;
+    if(close(fd)==0 && ok && !rename(path,file.fileSystemRepresentation)) {
+        if(identified)*stamp=loginStamp(st);
+        return true;
+    }
     unlink(path);
     return false;
 }
