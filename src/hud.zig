@@ -453,10 +453,10 @@ fn keypad(g: *const r.Game, in: d.Input) void {
     folio(view.cy, 622, 566);
     text(view.cx, 136, 29, honey, g.words().keypad);
     for (g.net.digits, 0..) |ch, i| {
-        const x = ui.codeSlot(i).x;
-        if (g.net.editing == i) cut(x, 209, 42, 58, 0x834925, 248);
-        fill(x - 17, 236, 34, 2, if (ch != ' ') honey else bronze, 255);
-        if (codeDigit(ch)) |value| num(x, 208, 32, paper, value);
+        const slot = ui.codeSlot(i);
+        if (g.net.editing == i) cut(slot.x, slot.y + 1, slot.w - 2, slot.h - 6, 0x834925, 248);
+        fill(slot.x - slot.w / 2 + 5, slot.y + slot.h / 2 - 4, slot.w - 10, 2, if (ch != ' ') honey else bronze, 255);
+        if (codeDigit(ch)) |value| num(slot.x, slot.y, 32, paper, value);
     }
     const ready = g.net.digits[8] != ' ';
     for (0..12) |i| {
@@ -464,7 +464,7 @@ fn keypad(g: *const r.Game, in: d.Input) void {
         const x = key.x;
         const y = key.y;
         const hot = key.hot(in);
-        plaque(x, y, 145, 61, if (i == 11 and ready or hot) honey else bronze);
+        plaque(x, y, key.w - 3, key.h - 5, if (i == 11 and ready or hot) honey else bronze);
         switch (i) {
             9 => text(x, y, 22, if (g.net.digits[0] != ' ') paper else bronze, g.words().erase),
             11 => text(x, y, 22, if (ready) honey else bronze, g.words().enter),

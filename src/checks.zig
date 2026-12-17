@@ -834,7 +834,7 @@ fn testGuestClock() !void {
 fn testControl() !void {
     var g = seatedGame(3);
     const seated = d.scene.eye;
-    step(&g, tap(1070, 54));
+    step(&g, click(ui.language));
     rest(&g, 70);
     if (d.scene.front[1] < -0.98) return error.UnexpectedOverhead;
     const map = face(&g, 0);

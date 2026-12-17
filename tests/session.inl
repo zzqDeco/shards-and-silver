@@ -273,7 +273,7 @@ struct Session {
             if(age==at(8.63f)&&(host||relay)&&second)click(ui::layout);
             else if(age==at(8.8f)&&!discover)click((host||relay)&&!ranked?ui::host:ui::join);
             else if(ranked&&age==at(9.8f))click(ui::confirmRanked);
-            else if(discover&&age>=at(8.8f)&&f.rooms>0)click(505,324);
+            else if(discover&&age>=at(8.8f)&&f.rooms>0)click(ui::tables[0]);
             if(age==at(7.75f))printf("Approach x=%.2f z=%.2f\n",f.eyeX,f.eyeZ);
             if(age==at(9.5f))printf("Floor mode=%d rooms=%d\n",f.inn,f.rooms);
             if(age>at(14))throw std::runtime_error("Table or discovery missing");
@@ -284,7 +284,7 @@ struct Session {
                 if(keypad==10 && f.retry){
                     if(++retryAge<at(.5f))break;
                     printf("Retry after rejection on same keypad\n");
-                    click(view_size::cx,208); // Replace only the middle digit.
+                    click(ui::codeSlots[4]); // Replace only the middle digit.
                     keypad++;
                     break;
                 }

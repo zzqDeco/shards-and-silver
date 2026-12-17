@@ -4,6 +4,7 @@ const std = @import("std");
 const expect = std.testing.expect;
 const d = @import("draw.zig");
 const r = @import("rules.zig");
+const ui = @import("ui.zig");
 const online = @import("online.zig");
 const Move = online.Move;
 const Snapshot = online.Snapshot;
@@ -225,6 +226,50 @@ test "only transient errors retry, with bounded exponential backoff" {
     }
 }
 
+fn tap(area: ui.Rect) d.Input {
+    var input = std.mem.zeroes(d.Input);
+    input.pressed = 1;
+    input.touch = 1;
+    input.pressX = area.x;
+    input.pressY = area.y;
+    return input;
+}
+
+test "LAN discovery and manual code edits use the visible targets" {
+    var room = r.Game{ .phase = .welcome, .inn = .{ .mode = .lan } };
+    room.net.foundCount = 5;
+    room.net.found[4] = 123456789;
+    r.update(&room, tap(ui.page));
+    r.update(&room, tap(ui.found(0)));
+    try expect(room.phase == .choose and room.net.selected == 123456789);
+
+    var manual = r.Game{ .phase = .choose, .inn = .{ .mode = .lan }, .net = .{ .mode = .entering } };
+    for (0..9) |i| online.update(&manual, tap(ui.key(i)));
+    online.update(&manual, tap(ui.codeSlot(4)));
+    online.update(&manual, tap(ui.key(10)));
+    try std.testing.expectEqualStrings("123406789", &manual.net.digits);
+    try expect(manual.net.editing == null and manual.net.length == 9);
+}
+
+test "leaving practice retires the queue before returning to the hall" {
+    for ([_]c_int{ 0, 2 }) |status| {
+        f = .{ .status = status };
+        var g = r.Game{ .phase = .wait, .inn = .{ .mode = .online, .ranked = true }, .net = .{ .offer = 8 } };
+        var range = @import("warmup.zig").Range{};
+        var input = std.mem.zeroes(d.Input);
+        input.dt = 0.016;
+        _ = range.update(&g, input);
+        try expect(range.active and f.opens == 1 and g.net.queue != .off);
+        _ = range.update(&g, tap(ui.back));
+        try expect(!range.active and g.phase == .returning and f.closes == 1);
+        step(&g, r.returnSeconds, 0);
+        const clock = g.clock;
+        _ = @import("game_input.zig").background(&g, &range, false, 0.05);
+        try expect(g.phase == .welcome and g.clock == clock);
+        try expect(g.net.queue == .off and g.net.offer == 0 and g.net.connected == 0);
+    }
+}
+
 test "queue authentication loss exits practice for the sign-in door" {
     var g = r.Game{ .phase = .wait, .inn = .{ .mode = .online, .ranked = true }, .net = .{ .offer = 8 } };
     f = .{ .status = -3 };
@@ -351,6 +396,34 @@ test "host Help allows peer release, normalized launch and physics ticks" {
     step(&g, 0.016, 0);
     try expect(f.steps > 0);
 }
+test "a peer firing on the turn boundary starts a new trail without an intervening draw" {
+    const effects = @import("effects.zig");
+    var g = host(false);
+    g.net.live = true;
+    g.camera.gesture.reach = 1;
+    g.fire(d.X);
+    effects.step(&g, 0.016, null);
+    try expect(g.effects.length == 1 and g.camera.gesture.reach == 1);
+    // The host settles the first shot and accepts the next one in a single tick.
+    f.incoming = shot(2, 0, 1);
+    step(&g, 0.016, 0);
+    try expect(g.phase == .rolling and g.totalShots == 2 and g.player == 1);
+    effects.step(&g, 0.016, null);
+    try expect(g.effects.length == 1 and g.camera.gesture.reach == 0);
+    try expect(@reduce(.And, g.effects.tail[0] == g.bodies[1].pos()));
+}
+test "a shot released during the camera handoff cannot resume that handoff next round" {
+    var g = host(false);
+    g.fire(d.X);
+    g.advance();
+    try expect(g.phase == .aim and g.camera.exchange > 0);
+    g.windup.raise = 1;
+    g.fire(d.Z);
+    try expect(g.windup.raise == 1);
+    g.enter(.settle);
+    g.enter(.aim);
+    try expect(g.camera.exchange == 0 and g.windup.raise == 0);
+}
 test "referee bounds layouts and gives the result panel time to be read" {
     f = .{};
     try expect(referee_start(r.maps.len) == -1);
@@ -369,7 +442,6 @@ test "referee bounds layouts and gives the result panel time to be read" {
 }
 test "scene reset handoff" {
     const camera = @import("camera.zig");
-    const ui = @import("ui.zig");
     const inn = @import("inn.zig");
     var frame: d.Frame = undefined;
     defer d.scene = .{};
