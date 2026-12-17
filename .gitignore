@@ -16,3 +16,6 @@ DerivedData/
 .env*
 *.local.*
 Local.xcconfig
+
+# Local Blender save history
+*.blend[0-9]*

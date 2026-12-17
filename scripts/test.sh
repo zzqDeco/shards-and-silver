@@ -4,14 +4,15 @@ cd "$(dirname "$0")/.."
 scripts/deps.sh macosx
 scripts/libs.sh macosx
 scripts/generate.sh build/macosx
-scripts/zig.sh test src/hud.zig -lc
+python3 -B scripts/pack_art.py build/macosx
+scripts/zig.sh test -lc --dep collection -Mroot=src/hud.zig -Mcollection=build/macosx/collection.zig
 scripts/zig.sh test src/login_test.zig -lc --test-filter login_test
 scripts/zig.sh test src/game_input.zig -lc --test-filter game_input
 scripts/zig.sh test src/online_test.zig -lc --test-filter online_test
 scripts/zig.sh test src/ui.zig -lc
 scripts/zig.sh test src/draw.zig -lc
 scripts/zig.sh test src/motion_mixer_test.zig -lc
-scripts/zig.sh test src/world.zig -lc --test-filter scene
+scripts/zig.sh test -lc --dep collection -Mroot=src/world.zig -Mcollection=build/macosx/collection.zig --test-filter scene
 # test-logic runs checks.zig, including routes_test.zig against the real Jolt world.
 scripts/zig.sh build-obj src/check_main.zig -target aarch64-macos.14.0 -O ReleaseFast -lc -femit-bin=build/logic.o
 clang++ -O2 -std=c++17 -fno-rtti -DNDEBUG -DSHARDS_PROBES -DJPH_OBJECT_LAYER_BITS=16 -DJPH_OBJECT_STREAM -DJPH_USE_CPU_COMPUTE -I.deps/JoltPhysics-5.7.0 -Isrc -Ibuild/macosx -c src/physics.cpp -o build/test-physics.o

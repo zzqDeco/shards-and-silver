@@ -17,4 +17,4 @@ d=build/$platform
 ln -sfn "$PWD/.deps/all/MoltenVK/MoltenVK/static/MoltenVK.xcframework/$fragment/libMoltenVK.a" "$d/libMoltenVK.a"
 root=src/game.zig
 if [[ ${OTHER_CPLUSPLUSFLAGS:-} == *-DSHARDS_TEST* ]]; then root=src/probe.zig; fi
-scripts/zig.sh build-obj "$root" -target "$target" -O ReleaseFast -lc -femit-bin="$d/game.o"
+scripts/zig.sh build-obj -target "$target" -O ReleaseFast -lc --dep collection -Mroot="$root" -Mcollection="$d/collection.zig" -femit-bin="$d/game.o"

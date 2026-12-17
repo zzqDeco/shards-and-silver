@@ -1,7 +1,7 @@
 #pragma once
 #include <stdint.h>
 #include <stddef.h>
-struct Vertex { float p[3], n[3]; uint32_t rgba; float kind; };
+struct Vertex { float p[3], n[3]; uint32_t rgba; float kind; uint16_t uv[2]; };
 struct Camera { float eye[4], right[4], up[4], front[4], key[4], fill[4]; };
 struct Frame {
     Vertex *vertices;
