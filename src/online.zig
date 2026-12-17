@@ -859,7 +859,9 @@ pub fn update(g: *r.Game, in: d.Input) void {
         const browsing = g.phase == .welcome and g.inn.mode == .lan;
         const closing = g.phase == .returning and g.role == 1 and g.inn.mode == .lan;
         r.update(g, in);
-        if (g.phase == .welcome and (g.inn.mode == .gift or g.inn.mode == .entry)) membership(g) else if (querying) {
+        // Start the gift query when its calendar appears, after the keeper's scene.
+        const calendar = g.inn.mode == .gift and g.lesson.step != .entrance;
+        if (g.phase == .welcome and (calendar or g.inn.mode == .entry)) membership(g) else if (querying) {
             relay_close();
             g.inn.profile = .{};
         }

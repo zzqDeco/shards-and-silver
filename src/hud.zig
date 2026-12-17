@@ -1,5 +1,6 @@
 const std = @import("std");
 const format = std.fmt.bufPrint;
+const story = @import("story_hud.zig");
 const ui = @import("ui.zig");
 const d = @import("draw.zig");
 const r = @import("rules.zig");
@@ -49,7 +50,7 @@ test "HUD scalar boundaries and score width" {
 fn adv(code: u32) f32 {
     return if (code == 32) 0.41 else if (code < 128) 0.695 else 1.073;
 }
-fn textWidth(size: f32, str: []const u8) f32 {
+pub fn textWidth(size: f32, str: []const u8) f32 {
     var i: usize = 0;
     var w: f32 = 0;
     while (i < str.len) w += size * adv(next(str, &i));
@@ -302,16 +303,17 @@ fn welcome(g: *const r.Game, in: d.Input) void {
     }
     switch (a.mode) {
         .menu => {
-            if (in.touch != 0) folio(view.cy, 478, 330) else folio(395, 478, 416);
-            text(view.cx, 254, 33, honey, w.menu);
-            filigree(view.cx, 292, 210);
+            if (in.touch != 0) folio(318, 478, 411) else folio(360, 478, 495);
+            text(view.cx, 170, 33, honey, w.menu);
+            filigree(view.cx, 207, 210);
+            button(in, ui.tutorial, story.menuCaption(g));
             button(in, ui.resumeWalk, w.resumeWalk);
             if (in.touch == 0) button(in, ui.quit, w.quit);
             button(in, ui.account, w.signOut);
         },
         .floor => {
-            if (a.nearby()) |seat| {
-                button(in, ui.interact, seat.prompt(w));
+            if (a.target(g.lesson.step)) |seat| {
+                button(in, ui.interact, if (g.lesson.step == .off) seat.prompt(w) else w.sit);
             }
             if (in.touch != 0) {
                 const pause = ui.pause;
@@ -714,15 +716,27 @@ pub fn draw(g: *const r.Game, in: d.Input) void {
         return controls(g, in);
     }
     if (g.help) return guide(g, in.touch != 0);
+    if (g.lesson.step != .off) {
+        if (g.lesson.onBoard() or g.lesson.step == .bar) {
+            if (g.lesson.step != .choice) controls(g, in);
+            if (g.phase == .aim) {
+                if (g.controls.precision) fineAim(g, in);
+                if (g.drag or g.controls.precision) cancelTarget(g, in);
+            }
+            return story.draw(g, in);
+        }
+        story.draw(g, in);
+    }
+    if (g.phase == .returning) return;
     if (g.training) return practice(g, in);
     switch (g.phase) {
         .opening, .setting, .returning => return,
         .welcome => {
             if (g.inn.mode == .floor and in.touch == 0) {
-                if (g.inn.nearby()) |seat| {
+                if (g.inn.target(g.lesson.step)) |seat| {
                     var buf: [90]u8 = undefined;
                     plaque(view.cx, 624, 320, 62, brass);
-                    fitted(view.cx, 623, 24, 290, honey, format(&buf, "E   {s}", .{seat.prompt(g.words())}) catch unreachable);
+                    fitted(view.cx, 623, 24, 290, honey, format(&buf, "E   {s}", .{if (g.lesson.step == .off) seat.prompt(g.words()) else g.words().sit}) catch unreachable);
                 }
                 return;
             }

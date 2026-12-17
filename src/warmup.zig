@@ -23,7 +23,7 @@ pub const Range = struct {
     board: r.Game = .{},
 
     pub fn start(self: *Range, lobby: *const r.Game) void {
-        const from = if (self.active) viewAt(&self.board, lobby) else null;
+        const from = if (self.active) viewAt(&self.board, lobby) else lobby.camera.fromRange;
         self.active = true;
         self.board = lobby.resetPreserving();
         self.board.training = true;

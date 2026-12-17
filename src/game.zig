@@ -1,5 +1,10 @@
 const d = @import("draw.zig");
 const r = @import("rules.zig");
+const night = @import("first_night.zig");
+const lesson = @import("lesson.zig");
+extern fn lesson_load() c_int;
+extern fn lesson_save(checkpoint: c_int) void;
+var winterTime: f32 = 0;
 const routing = @import("game_input.zig");
 pub var warmup = @import("warmup.zig").Range{};
 const effects = @import("effects.zig");
@@ -30,13 +35,26 @@ export fn game_update(input: *const d.Input, frame: *d.Frame) void {
     const previous = game.language;
     const at_door = door.locked;
     const outside = door.waiting(&game, input.*);
-    if (at_door and !outside) @import("online.zig").resumeSignedIn(&game);
+    if (at_door and !outside) {
+        @import("online.zig").resumeSignedIn(&game);
+        // Resuming a live ranked seat always takes precedence over the story.
+        if (game.phase == .opening and !r.tracing()) game.lesson = lesson.State.restore(lesson_load());
+    }
+    const before = game.lesson;
     if (input.touch != 0 and input.pressed != 0) {
         // A new menu owner may bypass the normal gesture handlers.
         if (game.phase == .welcome) game.inn.gesture = .idle;
         if (game.phase == .wait) warmup.board.controls.orbit = false;
     }
-    const visible = if (outside) &game else warmup.update(&game, input.*);
+    const visible = if (outside or night.update(&game, input.*)) &game else warmup.update(&game, input.*);
+    if (!outside and game.failure == null) {
+        night.after(&game);
+        if (before.step != game.lesson.step and !r.tracing()) {
+            // Rebuilding the last puzzle for the epilogue must not undo a win.
+            const saved = if (game.lesson.resumeAt == .ending) lesson.Step.ending else game.lesson.step;
+            lesson_save(lesson.checkpoint(saved));
+        }
+    }
     frame.failure = game.failure orelse visible.failure;
     if (frame.failure != null) return;
     if (previous != game.language) save_language(@intFromBool(game.locale() == .zh));
@@ -48,6 +66,10 @@ export fn game_update(input: *const d.Input, frame: *d.Frame) void {
     const dt = if (shown) |sample| sample.elapsed else input.dt;
     effects.step(visible, dt, shown);
     @import("camera.zig").update(visible, frame, dt);
+    if (visible.phase == .opening) {
+        winterTime += input.dt;
+        frame.camera.eye[3] = winterTime;
+    }
     @import("world.zig").draw(visible, dt);
     const focus: f32 = switch (visible.phase) {
         .aim => if (visible.drag or visible.controls.precision) 1 else 0.88,
@@ -58,11 +80,7 @@ export fn game_update(input: *const d.Input, frame: *d.Frame) void {
     };
     const open = if (game.phase == .opening) d.ease((game.time - 1.22) / 1.16) else 1;
     @import("listener.zig").sound_listener(&frame.camera, open, focus);
-    if (outside) {
-        // Keep street snow moving while the greeting waits for entry.
-        frame.camera.eye[3] = door.outside_time;
-        return door.draw(&game, input.*);
-    }
+    if (outside) return door.draw(&game, input.*);
     @import("hud.zig").draw(visible, input.*);
     effects.overlay(visible, input.*);
 }
