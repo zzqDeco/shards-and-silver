@@ -172,7 +172,7 @@ const Motion = struct {
     pinch: f32 = 0,
     play: f32 = 0,
 };
-fn localPoint(base: T, p: V) V {
+pub fn localPoint(base: T, p: V) V {
     const a = p - base.p;
     return v(d.dot(a, base.x), d.dot(a, base.y), d.dot(a, base.z));
 }
@@ -447,6 +447,39 @@ pub fn actors(g: *r.Game, dt: f32) void {
 
 const linen = 0xe7c898;
 
+pub const Hand = struct {
+    p: V,
+    yaw: f32 = 0,
+    pitch: f32 = 0,
+    roll: f32 = 0,
+    curl: f32 = 0.3,
+    point: f32 = 0,
+
+    pub fn mix(a: Hand, b: Hand, u: f32) Hand {
+        return .{
+            .p = d.mix(a.p, b.p, u),
+            .yaw = a.yaw + (b.yaw - a.yaw) * u,
+            .pitch = a.pitch + (b.pitch - a.pitch) * u,
+            .roll = a.roll + (b.roll - a.roll) * u,
+            .curl = a.curl + (b.curl - a.curl) * u,
+            .point = a.point + (b.point - a.point) * u,
+        };
+    }
+};
+
+pub const Act = struct {
+    step: f32 = 0,
+    lean: f32 = 0,
+    crouch: f32 = 0,
+    yaw: f32 = 0,
+    pitch: f32 = 0,
+    eyes: f32 = 0,
+    smile: f32 = 0,
+    glare: f32 = 0,
+    voice: f32 = 0,
+    hands: [2]Hand = .{ .{ .p = v(-1, 2.8, 0.72) }, .{ .p = v(1, 2.8, 0.72) } },
+};
+
 // Compress around the lid line, keeping both pupils inside the sclera.
 fn eyes(t: T, height: f32, open: f32, offset: V, page: bool) void {
     if (open < 0.08) {
@@ -459,16 +492,21 @@ fn eyes(t: T, height: f32, open: f32, offset: V, page: bool) void {
     art.draw(frame.move(offset[0], offset[1], 0), if (page) .page_gaze else .keeper_gaze);
 }
 
-fn innkeeperFace(t: T, time: f32, smile: f32, attention: f32) void {
-    const lift = 0.033 * smile;
+fn innkeeperFace(t: T, time: f32, smile: f32, attention: f32, act: ?Act) void {
+    const glare = if (act) |a| a.glare else 0;
+    const voice = if (act) |a| a.voice else 0;
+    const lift = 0.033 * smile - 0.025 * glare;
     // Blend beard and cheeks into the smile. The brow ridge stays fixed.
     art.flex(t, .keeper_head, t.move(0, 0.023 * smile, 0.012 * smile), -d.Y * s(1.92), 0.16);
     art.draw(t.move(0, lift + 0.013 * @sin(time * 1.953), 0), .keeper_brows);
     const visitor = d.norm(localPoint(t, d.scene.eye));
-    const glance = d.mix(v(0.023 * @sin(time * 1.737), -0.004, 0), visitor * v(0.078, 0.037, 0), attention);
-    const open = d.ease((@abs(@mod(time, 4.29) - 1.68) - 0.033) / 0.102);
-    eyes(t, 0.094, open * (1 - 0.11 * smile), glance, false);
-    art.flex(t.move(0, lift, 0), .keeper_smile, t.move(0, lift * 0.14, -0.012 * smile), -d.Y * s(2.8), -0.29);
+    const glance = if (act) |a|
+        v(0.023 * @sin(time * 1.737) + 0.044 * a.eyes, -0.004, 0)
+    else
+        d.mix(v(0.023 * @sin(time * 1.737), -0.004, 0), visitor * v(0.078, 0.037, 0), attention);
+    const blink = if (glare >= 0.5) @as(f32, 1) else d.ease((@abs(@mod(time, 4.29) - 1.68) - 0.033) / 0.102);
+    eyes(t, 0.094, blink * (1 - 0.11 * smile), glance, false);
+    art.flex(t.move(0, lift - 0.018 * voice, 0), .keeper_smile, t.move(0, lift * 0.14 - 0.045 * voice, -0.012 * smile), -d.Y * s(2.8), -0.29);
 }
 
 fn sleeve(base: T, shoulder: V, elbow: V, wrist: V) void {
@@ -487,10 +525,15 @@ fn sleeve(base: T, shoulder: V, elbow: V, wrist: V) void {
 }
 
 fn palmOpen(t: T, side: f32, curl: f32) void {
+    fingers(t, side, curl, 0);
+}
+
+fn fingers(t: T, side: f32, flex: f32, point: f32) void {
     art.draw(t, .porter_palm);
-    art.draw(t.move(-side * 0.198, 0.018, 0.086).yaw(-side * (0.69 - 0.37 * curl)).pitch(0.43 * curl), .porter_thumb);
+    art.draw(t.move(-side * 0.198, 0.018, 0.086).yaw(-side * (0.69 - 0.37 * flex)).pitch(0.43 * flex), .porter_thumb);
     for (0..4) |j| {
         const k = fl(j);
+        const curl = flex * (1 - point) + if (j == 0) 0 else 1.45 * point;
         const f = t.move(side * (k - 1.5) * 0.102, 0, 0.171).yaw(side * (k - 1.5) * (0.12 - 0.064 * curl)).pitch((0.13 + 0.053 * k) * curl);
         art.draw(f, .porter_digit);
         var tip = f.move(0, 0, 0.122).pitch((0.69 + 0.059 * k) * curl);
@@ -502,33 +545,43 @@ fn palmOpen(t: T, side: f32, curl: f32) void {
 
 fn servingTray(g: *const r.Game, tray: T, elapsed: f32) void {
     art.draw(tray, .page_salver);
-    for (0..r.coinValues.len) |j| if (elapsed < staging.land(g, r.coinIndex(j)) - staging.flight) m.coin(staging.trayCoin(tray, j), j);
+    for (0..r.coinValues.len) |j| {
+        const i = r.coinIndex(j);
+        if (i < g.n and g.bodies[i].alive and elapsed < staging.land(g, i) - staging.flight) m.coin(staging.trayCoin(tray, j), j);
+    }
 }
 
-pub fn server(g: *const r.Game, elapsed: f32) void {
-    const pose = staging.service(g, elapsed);
-    const root = staging.inRoom(g, pose.root);
-    const tray = staging.inRoom(g, pose.tray);
+// Place the wrist first so the hands stay attached to the things they
+// carry. Bend the rolled sleeves outwards, away from the work surface.
+fn gesture(root: T, shoulder: V, side: f32, hand: Hand) void {
+    const reach = hand.p - shoulder;
+    const axis = d.norm(reach);
+    const out = v(side, -0.69, -0.46);
+    const bend = d.norm(out - axis * s(d.dot(axis, out)));
+    var elbow = d.mix(shoulder, hand.p, 0.48) + bend * s(@sqrt(@max(0.035, 0.82 - 0.25 * d.dot(reach, reach))));
+    if (hand.p[1] >= 2.5) elbow[1] = @max(elbow[1], @min(hand.p[1] + 0.1, 2.99));
+    sleeve(root, shoulder, elbow, hand.p);
+    const palm = root.move(hand.p[0], hand.p[1], hand.p[2]).yaw(hand.yaw).pitch(hand.pitch).roll(hand.roll);
+    fingers(palm, side, hand.curl, hand.point);
+}
+
+fn pageBody(root: T, step: f32, lean: f32, crouch: f32) T {
     d.shadow(root.move(0, 0.01, 0), 0.83, 0.73, 95);
-    const lean = pose.lean;
-    const sweep = pose.sweep;
-    const reach = @sin(sweep * d.pi);
-    const torso = root.move(0, 3.34 + 0.089 * @abs(pose.step), 0.161 * lean).pitch(0.108 * lean).roll(0.036 * pose.step);
+    const torso = root.move(0, 3.34 + 0.089 * @abs(step) - 1.98 * crouch, 0.161 * lean).pitch(0.108 * lean + 1.49 * crouch).roll(0.036 * step);
     for (r.sides) |side| {
-        const stride = side * pose.step;
+        const stride = side * step;
         const foot = v(0.33 * side, 0.1655 + 0.189 * @max(0, stride), stride * 0.496);
-        const knee = v(0.326 * side, 1.35, 0.166 + stride * 0.271);
-        const hip = v(0.31 * side, 2.76, 0);
+        const knee = v(0.326 * side, 1.35 - 0.59 * crouch, 0.166 + stride * 0.271 + 0.92 * crouch);
+        const hip = v(0.31 * side, 2.76 - 1.44 * crouch, -0.24 * crouch);
         tube(link(root, knee, hip), 0.236, 0.328, length(hip - knee), 9, 0x363046, .cloth);
         tube(link(root, foot, knee), 0.194, 0.265, length(knee - foot), 9, umber, .leather);
         art.draw(root.move(foot[0], foot[1], foot[2]), .page_boot);
     }
     art.draw(torso, .page_coat);
-    const head = torso.move(0, 1.481, 0.12).yaw(-0.488 + 0.835 * sweep).pitch(-0.16 + 0.376 * reach).scale(1.08);
-    const look = rig.compose(head, rig.motion(.page_look, elapsed));
-    art.draw(look, .page_head);
-    const open = d.ease((@abs(elapsed - 1.315) - 0.032) / 0.076);
-    eyes(look, 0.033, open, v(0.023 * (2 * sweep - 1), -0.008 * reach, 0), true);
+    return torso;
+}
+
+fn carryTray(g: *const r.Game, root: T, torso: T, tray: T, elapsed: f32) void {
     // The salver underside is at -.083 in tray units. Turn the bare
     // palm upwards and meet it at the raised pad, .097 in room units.
     const support = tray.move(-0.147, -0.083, -0.186).scale(1.0 / staging.trayScale).roll(d.pi).move(0, 0.097, 0);
@@ -536,12 +589,60 @@ pub fn server(g: *const r.Game, elapsed: f32) void {
     sleeve(root, localPoint(root, torso.at(v(-0.56, 0.571, 0.13))), v(-0.968, 2.99, 0.71), wrist);
     palmOpen(support, -1, 0.29);
     servingTray(g, tray, elapsed);
+}
+
+pub fn attendant(g: *const r.Game, root: T, act: Act, tray: ?T) void {
+    const torso = pageBody(root, act.step, act.lean, act.crouch);
+    const head = torso.move(0, 1.481, 0.12).yaw(act.yaw).pitch(act.pitch).scale(1.08);
+    const look = rig.compose(head, rig.motion(.page_look, g.clock));
+    art.draw(look, .page_head);
+    const open = d.ease((@abs(@mod(g.clock, 3.82) - 1.315) - 0.032) / 0.076);
+    eyes(look, 0.033, open, v(0.026 * act.eyes, -0.008 * act.lean, 0), true);
+    if (tray) |prop| {
+        carryTray(g, root, torso, prop, r.setSeconds);
+    } else gesture(root, localPoint(root, torso.at(v(-0.56, 0.571, 0.13))), -1, act.hands[0]);
+    gesture(root, localPoint(root, torso.at(v(0.55, 0.561, 0.13))), 1, act.hands[1]);
+}
+
+pub fn server(g: *const r.Game, elapsed: f32) void {
+    const pose = staging.service(g, elapsed);
+    const root = staging.inRoom(g, pose.root);
+    const torso = pageBody(root, pose.step, pose.lean, 0);
+    const sweep = pose.sweep;
+    const reach = @sin(sweep * d.pi);
+    const head = torso.move(0, 1.481, 0.12).yaw(-0.488 + 0.835 * sweep).pitch(-0.16 + 0.376 * reach).scale(1.08);
+    const look = rig.compose(head, rig.motion(.page_look, elapsed));
+    art.draw(look, .page_head);
+    const open = d.ease((@abs(elapsed - 1.315) - 0.032) / 0.076);
+    eyes(look, 0.033, open, v(0.023 * (2 * sweep - 1), -0.008 * reach, 0), true);
+    carryTray(g, root, torso, staging.inRoom(g, pose.tray), elapsed);
     const hand = v(0.221 + 1.094 * sweep, 3.846 + 0.361 * reach, 1.121 + 0.84 * reach);
     sleeve(root, localPoint(root, torso.at(v(0.55, 0.561, 0.13))), v(1.017 + 0.28 * sweep, 3.382 + 0.32 * reach, 0.74 + 0.34 * reach), hand);
     palmOpen(root.move(hand[0], hand[1], hand[2]).roll(-reach * 0.51), 1, 0.41 * (1 - sweep));
 }
 
-pub fn keeper(base: T, g: *const r.Game) void {
+pub fn host(base: T, time: f32, act: Act) void {
+    const bounce = 0.072 * @abs(act.step);
+    const torso = rig.compose(base.move(0, 1.923 + bounce - 0.89 * act.crouch, -0.226 + 0.12 * act.lean).pitch(0.045 + 0.18 * act.lean + 1.35 * act.crouch), rig.motion(.keeper_breath, time));
+    for (r.sides) |side| {
+        const stride = act.step * side;
+        const lift = 0.146 * @max(0, stride);
+        const knee = v(side * 0.333, 0.985 + lift * 0.5 - 0.46 * act.crouch, -0.205 + 0.215 * stride + 0.77 * act.crouch);
+        if (act.crouch > 0) {
+            const foot = v(side * 0.333, 0.144, -0.205);
+            const hip = v(side * 0.333, 1.86 - 0.89 * act.crouch, -0.205);
+            cyl(link(base, foot, knee), 0.273, length(foot - knee), 8, 0x3e2b32, .cloth);
+            cyl(link(base, knee, hip), 0.295, length(knee - hip), 8, 0x3e2b32, .cloth);
+        } else box(base.move(knee[0], knee[1], knee[2]).pitch(-0.242 * stride), 0.552, 1.786, 0.524, 0x3e2b32, .cloth);
+        art.draw(base.move(side * 0.333, 0.144 + lift, -0.125 + 0.43 * stride), .keeper_boot);
+    }
+    art.draw(torso, .keeper_coat);
+    const chin = torso.move(0, 1.86, 0.015).yaw(act.yaw).pitch(act.pitch);
+    innkeeperFace(rig.compose(chin, rig.motion(.keeper_look, time)), time, act.smile, 1, act);
+    for (r.sides, act.hands) |side, hand| gesture(base, localPoint(base, torso.at(v(side * 0.821, 1.139, 0.033))), side, hand);
+}
+
+pub fn keeper(base: T, g: *const r.Game, greeting: f32) void {
     const time = g.clock;
     const checking_in = g.phase == .welcome and g.inn.mode == .gift;
     const reply = if (checking_in) g.inn.reply else 0;
@@ -565,7 +666,7 @@ pub fn keeper(base: T, g: *const r.Game) void {
     const yaw = -0.116 + attention * (0.116 + 0.75 * facing[0]) + (1 - attention) * work * (0.36 * tidy + 0.24 * @sin(time * 0.61));
     const chin = neck.yaw(yaw).pitch(0.048 + 0.182 * nod - 0.49 * attention * facing[1] + 0.22 * (1 - attention) * task);
     const smile = 0.31 + 0.32 * attention + 0.37 * @sin(reply * d.pi);
-    innkeeperFace(rig.compose(chin, rig.motion(.keeper_look, time)), time, smile, attention);
+    innkeeperFace(rig.compose(chin, rig.motion(.keeper_look, time)), time, smile, attention, if (greeting > 0) .{ .smile = smile, .voice = greeting } else null);
 
     // A single greeting as the door opens, then a nod at check-in.
     const salute = d.ease((time - 3.21) / 0.53) * (1 - d.ease((time - 4.62) / 0.74));
