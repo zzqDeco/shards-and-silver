@@ -798,7 +798,7 @@ fn enterCode(g: *r.Game, in: d.Input) void {
 // physics world and sends no snapshots, gestures or scores to the relay.
 fn enqueue(g: *r.Game, in: d.Input) void {
     r.update(g, in);
-    if (g.phase == .returning) return relay_close();
+    if (g.phase == .returning) return leave(g, null);
     if (g.phase != .wait or (g.inn.ranked and g.net.offer == 0) or !configured() or g.net.queue == .unavailable) return;
     if (g.net.queue == .off) {
         relay_open(@intCast(g.table), if (g.inn.ranked) 'R' else 'S', g.net.offer);

@@ -2,6 +2,14 @@
 const d = @import("draw.zig");
 const l = @import("layout.zig");
 extern fn printf([*:0]const u8, ...) c_int;
+fn targets(name: [*:0]const u8, count: usize, comptime rect: fn (usize) @import("ui.zig").Rect) void {
+    _ = printf("constexpr Point %s[]={", name);
+    for (0..count) |i| {
+        const area = rect(i);
+        _ = printf("{%.0f,%.0f},", @as(f64, area.x), @as(f64, area.y));
+    }
+    _ = printf("};\n");
+}
 fn point(p: d.V) void {
     _ = printf("vec3(%.9g,%.9g,%.9g)", @as(f64, p[0]), @as(f64, p[1]), @as(f64, p[2]));
 }
@@ -53,12 +61,11 @@ pub fn main() void {
         const value = @field(ui, name);
         if (@TypeOf(value) == ui.Rect) _ = printf("constexpr Point %s={%.0f,%.0f};\n", name.ptr, @as(f64, value.x), @as(f64, value.y));
     }
-    _ = printf("constexpr int padThreshold=%d; constexpr Point keys[]={", @as(c_int, ui.padThreshold));
-    for (0..12) |i| {
-        const key = ui.key(i);
-        _ = printf("{%.0f,%.0f},", @as(f64, key.x), @as(f64, key.y));
-    }
-    _ = printf("}; }\n#endif\n");
+    _ = printf("constexpr int padThreshold=%d;\n", @as(c_int, ui.padThreshold));
+    targets("keys", 12, ui.key);
+    targets("tables", 4, ui.found);
+    targets("codeSlots", 9, ui.codeSlot);
+    _ = printf("}\n#endif\n");
     constants();
 }
 

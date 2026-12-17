@@ -51,9 +51,6 @@ pub fn step(g: *r.Game, dt: f32, shown: ?@import("motion.zig").Presentation) voi
     if (shown != null and shown.?.restart) g.effects = .{};
     if (g.help or g.net.paused) return;
     if (g.phase != .rolling) {
-        g.effects.length = 0;
-        for (&g.effects.bursts) |*b| b.age = 1;
-        g.effects.pulse = @splat(0);
         const n: usize = if (g.phase == .aim and (g.drag or g.controls.precision)) @intFromFloat(g.power * 6) else 0;
         if (n > g.effects.notch) r.sound(10, g.power);
         g.effects.notch = n;

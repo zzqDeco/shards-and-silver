@@ -317,6 +317,11 @@ pub const Game = struct {
             g.leftFrom = g.phase;
             g.leftAt = g.time;
         }
+        // A peer can fire on the same tick that the last shot settled.
+        // Only the hands carry through the release of their own shot.
+        g.effects = .{};
+        if (state == .rolling) g.contactCount = 0;
+        if (state != .rolling or g.phase != .aim) g.windup = .{};
         g.camera.enter(g, state);
         g.phase = state;
         g.help = false;

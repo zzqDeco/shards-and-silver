@@ -70,10 +70,11 @@ pub const State = struct {
     gesture: struct { reach: f32 = 0, contact: V = d.zero, tension: f32 = 0 } = .{},
 
     pub fn enter(self: *State, g: *const r.Game, next: r.State) void {
+        self.exchange = 0;
+        if (next != .rolling or g.phase != .aim) self.gesture = .{};
         if (next == .setting) self.setupStart = if (g.phase == .finish) self.previousView else journey.guests(g, r.arriveSeconds);
         if (next == .aim) {
             self.lean = .{};
-            self.gesture = .{};
             if (g.phase == .rolling or (g.phase == .setting and g.player != g.localPlayer())) {
                 self.previousTurn = self.rig;
                 self.exchange = swapTime;
@@ -232,8 +233,6 @@ pub fn update(g: *r.Game, f: *d.Frame, dt: f32) void {
                 g.camera.previousView = journey.setting(g, g.camera.setupStart).blend(seated, ease(1 - (r.setSeconds - g.time) / 0.83));
             } else g.camera.previousView = journey.enter(g);
             g.camera.previousView.show(g, f);
-            g.camera.exchange = 0;
-            g.camera.gesture = .{};
             return;
         },
         .returning => {
