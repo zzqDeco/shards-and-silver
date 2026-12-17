@@ -226,6 +226,82 @@ static void storageTransitions(){
     status=Ready;
 }
 
+// No HTTP, app preferences or real account material. Exercise the same file
+// replacement and account-selection paths as sign-in and cold restoration.
+static void lessonTransitions() {
+    testLoginRoot=[testLoginRoot URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
+    NSString *fixture=[@"_" stringByPaddingToLength:43 withString:@"x" startingAtIndex:0];
+    const auto restore=[] {
+        clearLogin();
+        bool unavailable;
+        NSString *stamp=nil;
+        deviceToken=loadDevice(loginFile(),unavailable,&stamp);
+        require(deviceToken && stamp && !unavailable,"lesson file identity");
+        playerSession=@"fixture";
+        status=Ready;
+        openLesson(nil,stamp,false);
+    };
+    playerSession=@"fixture";
+    deviceToken=fixture;
+    status=SaveCode;
+    openLesson(@"first",nil,true);
+    lesson_save(7);
+    require(!lesson_load(),"lesson waits for acknowledgement");
+    status=rememberLogin();
+    require(status==Ready && lesson_load()==1,"registration starts lesson");
+    privateFile();
+    for(int chapter=2;chapter<=7;chapter++) {
+        lesson_save(chapter);
+        restore();
+        require(lesson_load()==chapter,"lesson resumed");
+    }
+    lesson_save(8);
+    lesson_save(-1);
+    require(lesson_load()==7,"invalid chapters ignored");
+    clearLogin();
+    lesson_save(2);
+    require(!lesson_load(),"signed out lesson hidden");
+    playerSession=@"fixture";
+    openLesson(@"second",nil,false);
+    require(!lesson_load(),"existing account starts without lesson");
+    lesson_save(4);
+    deviceToken=fixture;
+    require(rememberLogin()==Ready,"another account at the same path");
+    restore();
+    require(lesson_load()==4,"second account restored");
+    openLesson(@"FIRST",nil,false);
+    require(lesson_load()==7,"same account after login or recovery");
+    require(saveDevice(fixture),"legacy login without account link");
+    restore();
+    require(!lesson_load(),"legacy login never inherits a replaced file's chapter");
+    lesson_save(3);
+    restore();
+    require(lesson_load()==3,"manual replay on a legacy login");
+    [lessonPreferences() setObject:@42 forKey:lessonKey];
+    restore();
+    require(!lesson_load(),"ignore invalid local chapter");
+    // Guard nil endpoints and preserve checkpoints across the :443 -> :9445 transfer.
+    require(lessonPrefixFor(nil)==nil,"nil endpoint has nil lesson prefix");
+    openLessonFor(nil,nil,@"first",nil,true);
+    require(lessonKey==nil && !lesson_load(),"nil prefix does not crash or leak chapter");
+    NSURL *oldServer=[NSURL URLWithString:@"wss://games.example.org/shards/v1/play"];
+    NSURL *newServer=[NSURL URLWithString:@"wss://games.example.org:9445/shards/v1/play"];
+    NSURL *transferred=previousGameServer(newServer,newServer.absoluteString,oldServer.absoluteString);
+    require([transferred.absoluteString isEqual:oldServer.absoluteString],"previous server matched");
+    NSString *oldPrefix=lessonPrefixFor(oldServer);
+    NSString *newPrefix=lessonPrefixFor(newServer);
+    openLessonFor(oldPrefix,nil,@"migrated",nil,true);
+    lesson_save(5);
+    [lessonPreferences() setObject:@{@"same-inode":lessonKey} forKey:oldPrefix];
+    openLessonFor(newPrefix,oldPrefix,nil,@"same-inode",false);
+    require(lesson_load()==5,"restored device migrates lesson across port transfer");
+    openLessonFor(newPrefix,oldPrefix,@"MIGRATED",nil,false);
+    require(lesson_load()==5,"manual login migrates lesson across port transfer");
+    require(forgetDevice(deviceToken),"clean fixture");
+    clearLogin();
+    puts("PASS offline lesson registration, resume, switched accounts, legacy replays, port migration and bounds");
+}
+
 int main(int argc,char **argv){
     @autoreleasepool {
         require([endpoint().host isEqual:@"127.0.0.1"] && [endpoint().scheme isEqual:@"ws"],"loopback");
@@ -233,6 +309,10 @@ int main(int argc,char **argv){
         require([folder isAbsolutePath],"test-only storage");
         testLoginRoot=[NSURL fileURLWithPath:folder isDirectory:YES];
         if(argc==2){
+            if(!strcmp(argv[1],"lessons")){
+                lessonTransitions();
+                return 0;
+            }
             account_restore();
             if(!strcmp(argv[1],"offline")){
                 expectStatus(RetryRestore);
@@ -274,12 +354,14 @@ int main(int argc,char **argv){
         submitCredentials(@"probe",password,nil);
         submitCredentials(@"probe",password,nil);
         NSString *code=confirmReceipt();
+        require(lesson_load()==1,"registered account tutorial");
+        lesson_save(4);
         privateFile();
         uint64_t day=profile('P',0,10,false);
         profile('G',day,40,true);
         profile('G',day,40,true);
         account_logout();
-        require(!account_signed_in(),"local logout");
+        require(!account_signed_in() && !lesson_load(),"local logout");
         expectStatus(Ready);
         profile('P',0,-1,false);
         // ClearFailed retry after failed offline /logout must still revoke on server once permissions return.
@@ -332,6 +414,7 @@ int main(int argc,char **argv){
         account_page(Login);
         submitCredentials(@"probe",password,nil);
         expectStatus(Ready);
+        require(lesson_load()==4,"login preserves chapter");
         profile('P',0,40,true);
         NSString *old=playerSession;
         NSString *revoked=deviceToken;
@@ -342,6 +425,7 @@ int main(int argc,char **argv){
         expectStatus(InvalidCode);
         submitCredentials(@"probe",replacement,code);
         require(![confirmReceipt() isEqual:code],"code rotation");
+        require(lesson_load()==4,"recovery preserves chapter");
         NSString *replacementDevice=deviceToken;
         clearLogin();
         require(saveDevice(revoked),"stale file fixture");

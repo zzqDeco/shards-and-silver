@@ -240,6 +240,7 @@ pub const Game = struct {
     camera: @import("camera.zig").State = .{},
     effects: @import("effects.zig").State = .{},
     inn: @import("inn.zig").State = .{},
+    lesson: @import("lesson.zig").State = .{},
     training: bool = false,
     practiceSeat: usize = 0,
     windup: @import("knights.zig").Windup = .{},
@@ -315,6 +316,7 @@ pub const Game = struct {
     pub fn enter(g: *Game, state: State) void {
         if (state == .welcome) {
             var hall = g.resetPreserving();
+            if (g.phase == .opening) hall.lesson = g.lesson;
             hall.inn = if (g.phase == .returning) g.inn.standing() else if (g.phase == .opening) .{} else g.inn;
             hall.net = g.net;
             hall.phase = .welcome;
@@ -431,6 +433,46 @@ pub const Game = struct {
         g.enter(.arrive);
         sound(5, 0.42);
     }
+    pub fn puzzle(g: *Game) void {
+        const board = @import("puzzles.zig").layout(g.lesson.step) orelse return;
+        g.training = true;
+        g.role = 0;
+        g.practiceSeat = 0;
+        g.players = 2;
+        g.table = 0;
+        g.variant = null;
+        g.round = 0;
+        g.net = .{};
+        g.totalShots = 0;
+        g.scores = @splat(0);
+        g.effects = .{};
+        // Use the ordinary shapes, masses, friction and restitution. Drop
+        // unused bodies from Jolt as well as hiding them from the renderer.
+        g.prepare();
+        if (g.failure != null) return;
+        for (&g.bodies, board) |*b, placement| {
+            const at = placement orelse {
+                body_drop(b.id);
+                b.alive = false;
+                continue;
+            };
+            body_place(b.id, at.p[0], at.p[1], at.p[2], at.yaw);
+            body_read(b.id, &b.pose);
+            if (b.kind == .cup) g.placed |= @as(u32, 1) << @intCast(b.local);
+        }
+    }
+    pub fn puzzleWon(g: *const Game) bool {
+        if (!g.lesson.onBoard() or g.phase != .settle or g.failure != null or g.n != bodyCount or !g.bodies[0].alive) return false;
+        var margin: i32 = 0;
+        for (coinValues, 0..) |amount, i| {
+            switch (g.nearest(i)) {
+                0 => margin += amount,
+                1 => margin -= amount,
+                else => {},
+            }
+        }
+        return margin > 0;
+    }
     pub fn restart(g: *Game) void {
         if (g.inn.mode != .online) g.table = 1 - g.table;
         if (g.nextTable < 2) g.nextTable = 1 - g.table;
@@ -507,6 +549,12 @@ pub const Game = struct {
         return false;
     }
     pub fn advance(g: *Game) void {
+        if (g.lesson.onBoard()) {
+            // Show the ordinary award markers without recording match points.
+            for (&g.awarded, 0..) |*award, i| award.* = g.nearest(i);
+            g.enter(.settle);
+            return;
+        }
         if (g.training) {
             if (!g.bodies[g.player].alive or !g.anyCoin()) g.layout();
             if (g.failure != null) return;
