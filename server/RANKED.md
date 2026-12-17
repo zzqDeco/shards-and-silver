@@ -34,6 +34,16 @@ Save the single-use recovery code privately. A successful recovery retains the I
 
 ### Remembered devices
 
+When moving the **same account service** from the shared HTTPS port to
+the dedicated game port, build both Apple clients with
+`SHARDS_ONLINE_URL=wss://game.example.org:9445/shards/v1/play` and
+`SHARDS_PREVIOUS_ONLINE_URL=wss://game.example.org/shards/v1/play`.
+Substitute the actual host and verify ownership and TLS before distributing.
+Leave the second setting empty for unrelated services. Only the same host
+on the signed 443 → 9445 route can move an old grant. An existing grant at
+the destination wins. Runtime endpoint overrides cannot select another origin
+for migration. Accounts without a saved grant still need to sign in.
+
 Sign in once on each Mac or iPhone after upgrading the service and client. A successful sign-in creates a random 32-byte device token. Registration and recovery wait for confirmation of the recovery code before saving the device token. The app never saves your password or recovery code.
 
 * **Local storage.** The game uses a private Application Support folder per app and a separate file per server. The folder uses mode `0700` and the file uses `0600`. Both are marked for exclusion from backup. iPhone also requests complete file protection. The file holds a bearer token without application-level encryption. Processes running under the same Mac user may read it. Sign out on shared machines.

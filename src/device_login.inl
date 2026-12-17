@@ -39,6 +39,41 @@ static NSString *legacyName(NSURL *server) {
     return [base64 stringByReplacingOccurrencesOfString:@"/" withString:@"_"];
 }
 
+// A change of port normally means a different server. Allow exactly the
+// signed, same-host move from the shared HTTPS listener to the game gateway.
+// A runtime endpoint override cannot opt a device into the transfer.
+static NSURL *previousGameServer(NSURL *active, NSString *bundled, NSString *previous) {
+    if(!previous.length || ![active.absoluteString isEqual:bundled] ||
+       ![active.scheme isEqual:@"wss"] || ![active.port isEqual:@9445])return nil;
+    NSURLComponents *source=[NSURLComponents componentsWithURL:active resolvingAgainstBaseURL:NO];
+    source.port=nil;
+    if(![source.string isEqual:previous])source.port=@443;
+    return [source.string isEqual:previous] ? source.URL : nil;
+}
+
+static NSString *loadDevice(NSURL *file,bool &unavailable);
+
+static NSURL *loginPath(NSURL *folder,NSURL *server,NSURL *previous) {
+    NSURL *file=[folder URLByAppendingPathComponent:originKey(server)];
+    struct stat st;
+    if(!lstat(file.fileSystemRepresentation,&st) || errno!=ENOENT)return file;
+    // Exact legacy names matter on case-insensitive filesystems. Move the
+    // inode once, retaining protection and backup exclusions. Never copy it.
+    NSArray *names=[NSFileManager.defaultManager contentsOfDirectoryAtPath:folder.path error:nil];
+    NSArray *candidates=previous ? @[legacyName(server),originKey(previous),legacyName(previous)]
+                                 : @[legacyName(server)];
+    for(NSString *name in candidates) {
+        if(![names containsObject:name])continue;
+        NSURL *old=[folder URLByAppendingPathComponent:name];
+        bool unavailable;
+        if(!loadDevice(old,unavailable))return unavailable ? nil : file;
+        if(renamex_np(old.fileSystemRepresentation,file.fileSystemRepresentation,RENAME_EXCL) &&
+           errno!=EEXIST)return nil;
+        break;
+    }
+    return file;
+}
+
 static NSURL *loginFile() {
     NSURL *server=endpoint();
     if(!server)return nil;
@@ -59,18 +94,10 @@ static NSURL *loginFile() {
     if(lstat(folder.fileSystemRepresentation,&st) || !S_ISDIR(st.st_mode) ||
        st.st_uid!=geteuid() || (st.st_mode&077)!=0)return nil;
     if(![folder setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil])return nil;
-    NSURL *file=[folder URLByAppendingPathComponent:originKey(server)];
-    // Upgrade 0.2.6/7 without following links, replacing a newer login or
-    // treating a case-insensitive alias as a token for this server.
-    if(lstat(file.fileSystemRepresentation,&st) && errno==ENOENT) {
-        NSString *name=legacyName(server);
-        NSArray *entries=[NSFileManager.defaultManager contentsOfDirectoryAtPath:folder.path error:nil];
-        if([entries containsObject:name]) {
-            NSURL *old=[folder URLByAppendingPathComponent:name];
-            if(renamex_np(old.fileSystemRepresentation,file.fileSystemRepresentation,RENAME_EXCL) && errno!=EEXIST)return nil;
-        }
-    }
-    return file;
+    NSBundle *app=NSBundle.mainBundle;
+    NSURL *previous=previousGameServer(server,[app objectForInfoDictionaryKey:@"ShardsOnlineURL"],
+                                      [app objectForInfoDictionaryKey:@"ShardsPreviousOnlineURL"]);
+    return loginPath(folder,server,previous);
 }
 
 static NSString *loadDevice(NSURL *file,bool &unavailable) {

@@ -11,6 +11,9 @@ cp macos/Info.plist "$base/"
 if [[ -n ${SHARDS_ONLINE_URL:-} ]]; then
     plutil -insert ShardsOnlineURL -string "$SHARDS_ONLINE_URL" "$base/Info.plist"
 fi
+if [[ -n ${SHARDS_PREVIOUS_ONLINE_URL:-} ]]; then
+    plutil -insert ShardsPreviousOnlineURL -string "$SHARDS_PREVIOUS_ONLINE_URL" "$base/Info.plist"
+fi
 cp macos/Crest.icns "$base/Resources/"
 cp -R ios/{en,zh-Hans}.lproj "$base/Resources/"
 cp build/macosx/Shards "$base/MacOS/"

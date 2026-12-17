@@ -53,6 +53,41 @@ static void privateFile(){
     require([loadDevice(file,unavailable) isEqual:deviceToken] && ![playerSession isEqual:deviceToken],"device token only");
 }
 
+static void gatewayTransition(NSString *fixture) {
+    NSString *current=@"wss://game.example:9445/shards/v1/play";
+    NSString *previous=@"wss://game.example/shards/v1/play";
+    NSURL *target=[NSURL URLWithString:current];
+    NSURL *source=previousGameServer(target,current,previous);
+    require(source && ![originKey(source) isEqual:originKey(target)],"distinct game ports");
+    require(!previousGameServer(target,current,nil),"no implicit transfer");
+    require(!previousGameServer(target,current,@"wss://other.example/shards/v1/play"),"no host change");
+    require(!previousGameServer(target,current,@"wss://game.example:8444/shards/v1/play"),"no other port");
+    require(!previousGameServer(target,previous,previous),"no runtime override");
+    require(!previousGameServer(source,previous,current),"no downgrade");
+    require(!previousGameServer(target,current,@"wss://game.example/other"),"no path change");
+    require(previousGameServer(target,current,@"wss://game.example:443/shards/v1/play")!=nil,"explicit HTTPS port");
+    NSURL *from=[testLoginRoot URLByAppendingPathComponent:originKey(source)];
+    NSURL *to=[testLoginRoot URLByAppendingPathComponent:originKey(target)];
+    NSURL *original=loginFile();
+    require(!rename(original.fileSystemRepresentation,from.fileSystemRepresentation),"stage old grant");
+    struct stat before,after;
+    require(!lstat(from.fileSystemRepresentation,&before),"old file present");
+    require([loginPath(testLoginRoot,target,nil) isEqual:to] &&
+            access(to.fileSystemRepresentation,F_OK)!=0,"no migration without opt-in");
+    require([loginPath(testLoginRoot,target,source) isEqual:to],"transfer path");
+    bool unavailable;
+    require([loadDevice(to,unavailable) isEqual:fixture] &&
+            !lstat(to.fileSystemRepresentation,&after) && before.st_ino==after.st_ino &&
+            access(from.fileSystemRepresentation,F_OK)!=0,"one private grant moved intact");
+    require(!symlink(to.fileSystemRepresentation,from.fileSystemRepresentation),"stage alias");
+    require([loginPath(testLoginRoot,target,source) isEqual:to] &&
+            [loadDevice(to,unavailable) isEqual:fixture],"new login takes priority");
+    require(!rename(to.fileSystemRepresentation,original.fileSystemRepresentation),"restore fixture");
+    loginPath(testLoginRoot,target,source);
+    require(!lstat(from.fileSystemRepresentation,&after) && S_ISLNK(after.st_mode),"refuse linked source");
+    unlink(from.fileSystemRepresentation);
+}
+
 static void storageTransitions(){
     NSURL *dir=testLoginRoot;
     testLoginRoot=nil;
@@ -64,6 +99,7 @@ static void storageTransitions(){
     require(rememberLogin()==SaveFailed,"unavailable storage");
     testLoginRoot=dir;
     require(saveDevice(fixture),"fixture persisted");
+    gatewayTransition(fixture);
     NSURL *file=loginFile();
     require(file.lastPathComponent.length==64 &&
             [originKey([NSURL URLWithString:@"wss://example.org:443/shards/v1/play"]) isEqual:
