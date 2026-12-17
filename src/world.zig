@@ -26,7 +26,7 @@ fn piece(g: *const r.Game, index: usize, a: d.T, landed: bool) void {
         }
     }
     switch (b.kind) {
-        .crest => m.crest(a, index),
+        .crest => m.crest(a, b.local),
         .coin => m.coin(a, b.local),
         .cup => m.mug(a),
         .log => @import("timber.zig").draw(a, r.maps[g.table].timbers[b.local], g.table == 1),
@@ -144,7 +144,7 @@ test "scene grounds guests and preserves the server mid-service on departure" {
     var g = r.Game{ .phase = .arrive, .placed = r.fullMask, .role = 1 };
     for (0..r.maxPlayers) |i| {
         const at = r.spawn(0, i);
-        g.bodies[i] = .{ .id = 0, .kind = .crest, .dim = d.Y, .pose = .{ .x = at[0], .y = at[1], .z = at[2], .qx = 0, .qy = 0, .qz = 0, .qw = 1, .speed = 0 } };
+        g.bodies[i] = .{ .id = 0, .kind = .crest, .local = i, .dim = d.Y, .pose = .{ .x = at[0], .y = at[1], .z = at[2], .qx = 0, .qy = 0, .qz = 0, .qw = 1, .speed = 0 } };
     }
     for (0..r.coinValues.len) |i| {
         const coin = r.coinIndex(i);

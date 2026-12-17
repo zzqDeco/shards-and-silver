@@ -23,8 +23,8 @@ fn timbre(kind: r.Kind) Timbre {
     };
 }
 fn material(g: *const r.Game, a: c_int, b: c_int) r.Kind {
-    const first = if (a == 0) .log else g.bodies[@intCast(a - 1)].kind;
-    const second = if (b == 0) .log else g.bodies[@intCast(b - 1)].kind;
+    const first = if (r.contactIndex(a)) |i| g.bodies[i].kind else .log;
+    const second = if (r.contactIndex(b)) |i| g.bodies[i].kind else .log;
     // A wood block striking silver should ring even if the block made contact first.
     for ([_]r.Kind{ .coin, .shard, .cup, .log }) |k| if (first == k or second == k) return k;
     return .crest;
@@ -86,10 +86,12 @@ pub fn step(g: *r.Game, dt: f32, shown: ?@import("motion.zig").Presentation) voi
         if (contact.speed < 0.54) continue;
         const kind = material(g, contact.a, contact.b);
         const strength = d.clamp(contact.speed / 7.8);
-        for ([_]c_int{ contact.a, contact.b }) |id| if (id >= 1 and id <= g.effects.pulse.len) {
-            const p = &g.effects.pulse[@intCast(id - 1)];
+        for ([_]c_int{ contact.a, contact.b }) |id| {
+            const i = r.contactIndex(id) orelse continue;
+            if (i >= g.effects.pulse.len) continue;
+            const p = &g.effects.pulse[i];
             p.* = @max(p.*, 0.5 + 0.5 * strength);
-        };
+        }
         const idx = @backingInt(kind);
         if (peaks[idx] >= strength) continue;
         peaks[idx] = strength;
@@ -210,7 +212,7 @@ fn landings(g: *const r.Game) void {
         const color = switch (b.kind) {
             .shard => @import("relic.zig").glow(b.local),
             .coin => timbre(.coin).cold,
-            .crest => r.colors[i],
+            .crest => r.colors[b.local],
             .log => timbre(.log).hot,
             .cup => unreachable,
         };
@@ -246,7 +248,7 @@ pub fn world(g: *r.Game, t: d.T) void {
     for (g.bodies[0..g.effects.pulse.len], 0..) |body, i| {
         if (!body.alive or g.effects.pulse[i] == 0) continue;
         const rim = t.move(body.pose.x, 0.036, body.pose.z);
-        const color = if (body.kind == .coin) timbre(.coin).cold else r.colors[i];
+        const color = if (body.kind == .coin) timbre(.coin).cold else r.colors[body.local];
         d.arc(rim, body.dim[0] + 0.145 - g.effects.pulse[i] * 0.09, 0.054 * g.effects.pulse[i], 36, color, .ink, @intFromFloat(g.effects.pulse[i] * 255), 6);
     }
     const pawn = g.bodies[g.player];
@@ -268,16 +270,8 @@ pub fn world(g: *r.Game, t: d.T) void {
     for (g.effects.bursts, 0..) |b, i| burst(t, b, i);
 }
 
-// Project each rigid body onto the two axes across the coin's sight line.
+// Project each solid onto the two axes across the coin's sight line.
 // All three layers of a wood stack contribute to the height of the leader.
-fn halfExtent(b: r.Body, t: d.T, axis: d.V) f32 {
-    const q = @abs(v(d.dot(axis, t.x), d.dot(axis, t.y), d.dot(axis, t.z)));
-    return switch (b.kind) {
-        .log, .shard => d.dot(q, b.dim) * 0.5,
-        .crest, .cup, .coin => b.dim[0] * @sqrt(q[0] * q[0] + q[2] * q[2]) + b.dim[1] * 0.5 * q[1],
-    };
-}
-
 fn obstruction(g: *const r.Game, idx: usize) ?f32 {
     const eye = d.scene.eye;
     const ray = g.bodies[idx].pos() - eye;
@@ -287,17 +281,64 @@ fn obstruction(g: *const r.Game, idx: usize) ?f32 {
     var roof: f32 = d.viewport.height;
     for (g.bodies[0..g.n], 0..) |b, i| {
         if (i == idx or !b.alive) continue;
-        const delta = b.pos() - eye;
-        const depth = d.dot(delta, ray);
-        if (depth <= 0 or depth >= d.dot(ray, ray)) continue;
-        const t = d.rigid(b.pose);
-        if (@abs(d.dot(delta, right)) > halfExtent(b, t, right)) continue;
-        const height = halfExtent(b, t, up);
-        if (path.blocks(b, eye, g.bodies[idx].pos(), 0)) hidden = true;
-        const top = b.pos() + up * s(height);
-        roof = @min(roof, d.project(top).y);
+        var parts = b.solids();
+        while (parts.next()) |part| {
+            const delta = part.frame.p - eye;
+            const depth = d.dot(delta, ray);
+            if (depth <= 0 or depth >= d.dot(ray, ray)) continue;
+            if (@abs(d.dot(delta, right)) > part.extent(right)) continue;
+            if (path.intersect(part, eye, g.bodies[idx].pos(), 0) != null) hidden = true;
+            const top = part.frame.p + up * s(part.extent(up));
+            roof = @min(roof, d.project(top).y);
+        }
     }
     return if (hidden) roof else null;
+}
+
+test "coin sight lines and the camera distinguish protruding handles and guards from clear paths" {
+    const expect = @import("std").testing.expect;
+    const shapes = @import("shapes.zig");
+    const camera = @import("camera.zig");
+    defer d.scene = .{};
+    var g = r.Game{ .phase = .aim, .n = 2 };
+    const pose = d.Pose{ .x = 0, .y = 0, .z = 0, .qx = 0, .qy = 0, .qz = 0, .qw = 1, .speed = 0 };
+    g.bodies[0] = .{ .kind = .crest, .id = 1, .pose = pose, .dim = v(r.radius, 2 * r.crestHalf, r.radius) };
+    for ([_]r.Kind{ .cup, .shard }) |kind| {
+        const cup = kind == .cup;
+        const dim = if (cup) v(shapes.cupRadius, 2 * shapes.cupBase, shapes.cupRadius) else v(shapes.width, shapes.height, shapes.depth);
+        const obstacle = &g.bodies[1];
+        obstacle.* = .{ .kind = kind, .id = 2, .dim = dim, .pose = pose };
+        obstacle.pose.y = dim[1] / 2;
+        // Aim at the outermost handle or guard part, independent of table order.
+        const outside = if (cup) d.X else d.Z;
+        const parts: []const shapes.Part = if (cup) &shapes.cup else &shapes.relic;
+        var at = obstacle.pos();
+        for (parts) |part| {
+            const p = part.at(d.rigid(obstacle.pose)).p;
+            if (d.dot(p, outside) > d.dot(at, outside)) at = p;
+        }
+        const delta = (if (cup) d.Z else d.X) * s(2) + d.Y * s(at[1] - r.coinHalf);
+        for ([_]bool{ true, false }) |hit| {
+            const center = if (hit) at else at + outside * s(0.55);
+            d.scene.eye = center + delta;
+            d.scene.front = d.norm(-delta);
+            const target = center - delta;
+            g.bodies[0].pose.x = target[0];
+            g.bodies[0].pose.y = target[1];
+            g.bodies[0].pose.z = target[2];
+            try expect(camera.obstructs(&g, 1) == hit);
+            try expect((obstruction(&g, 0) != null) == hit);
+        }
+        if (cup) {
+            // Same shot as tests/bounce.cpp. The crest clears the barrel and clips a lug.
+            try expect(path.first(obstacle.*, v(0.78, 0, 2), v(0.78, 0, -2), r.radius) != null);
+            try expect(path.first(obstacle.*, v(1.05, 0, 2), v(1.05, 0, -2), r.radius) == null);
+        } else {
+            // Just outside the base, a crest still passes beneath the high guard.
+            const z = shapes.depth / 2 + r.radius + 0.03;
+            try expect(path.first(obstacle.*, v(2, 0, z), v(-2, 0, z), r.radius) == null);
+        }
+    }
 }
 
 fn ghostCoin(center: d.Point, rx: f32, ry: f32) void {
@@ -352,7 +393,8 @@ fn placePin(g: *const r.Game, pins: []const Pin, preferred: d.Point) ?d.Point {
         const crest = d.project(p);
         const scale = d.scene.focal * d.viewport.cy / @max(0.01, d.dot(d.scene.front, p - d.scene.eye));
         // Ease back towards the leader as the award rises past the crest.
-        const clear = @abs(crest.y - preferred.y) - halfExtent(b, d.rigid(b.pose), d.scene.up) * scale - 22;
+        var parts = b.solids();
+        const clear = @abs(crest.y - preferred.y) - parts.next().?.extent(d.scene.up) * scale - 22;
         const gap = (r.radius * scale + half) * (1 - d.ease(clear / 32));
         if (@abs(x - crest.x) < gap) x = crest.x + if (x < crest.x) -gap else gap;
     }
@@ -407,15 +449,16 @@ fn coins(g: *const r.Game) void {
 
         // Project the current orientation, so a tipped or larger coin keeps
         // its outline and leader at the edge of its actual die.
-        const pose = d.rigid(body.pose);
+        var parts = body.solids();
+        const coin = parts.next().?;
         const scale = d.scene.focal * d.viewport.cy / depth;
-        const ry = halfExtent(body, pose, d.scene.up) * scale;
+        const ry = coin.extent(d.scene.up) * scale;
         const above = center.y - ry > (if (settling) @as(f32, 184) else 128);
         var tip = d.Point{ .x = center.x, .y = if (above) center.y - ry else center.y + ry };
         var x = center.x;
         var y = if (above) tip.y - 26 - lift else tip.y + 26 + lift * 0.55;
         if (obstruction(g, index)) |roof| {
-            const rx = halfExtent(body, pose, d.scene.right) * scale;
+            const rx = coin.extent(d.scene.right) * scale;
             ghostCoin(center, rx, ry);
             tip.y = center.y - ry;
             x += if (i % 2 == 0) @as(f32, -58) else 58;
