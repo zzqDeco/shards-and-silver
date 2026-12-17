@@ -69,6 +69,6 @@ Play three rounds, with up to three flicks each per round. The first player rota
 
 ## Under the hood
 
-Zig runs the game, Jolt handles collisions, SDL handles input and Vulkan draws the room. The fireplace and groups of patrons have their own locations in the stereo mix.
+Zig runs the game, Jolt handles collisions, SDL handles input and Vulkan draws the room. The [Blender library](art/) includes the tavern, pieces and characters. Both platforms build from the same exported models. The fireplace and groups of patrons have their own locations in the stereo mix.
 
 [Development and replays](docs/development.md) · [Server](server/README.md) · [Contributing](CONTRIBUTING.md) · [License](LICENSE) · [Third-party notices](ThirdPartyNotices.txt) · [Distribution guide](docs/licensing.md)
