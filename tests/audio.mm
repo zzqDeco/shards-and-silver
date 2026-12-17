@@ -3,6 +3,7 @@
 #include <cstdlib>
 #include <new>
 extern "C" void sound_listener(const Camera*,float,float);
+extern "C" void sound_story(int,float,float,float,float,float);
 namespace {
 Camera camera={{7.68f,2.75f,13.6f},{1,0,0},{0,1,0},{0,0,-1}};
 
@@ -31,7 +32,22 @@ Camera heading(float x,float z,float yaw) {
     return {{x,2.75f,z},{cosf(yaw),0,sinf(yaw)},{0,1,0},{sinf(yaw),0,-cosf(yaw)}};
 }
 
-struct Reading {double l,r,energy,brightness;};
+struct Reading {double l,r,energy,brightness,peak;};
+Reading stereo(int blocks){
+    double l=0,r=0,high=0;
+    float last=0,peak=0;
+    for(int b=0;b<blocks;b++){
+        float frames[1024];
+        sound_offline(frames,512);
+        for(int i=0;i<1024;i+=2){
+            const float a=frames[i],c=frames[i+1],m=a+c;
+            peak=std::max({peak,std::abs(a),std::abs(c)});
+            l+=a*a;r+=c*c;
+            high+=(m-last)*(m-last);last=m;
+        }
+    }
+    return {l,r,l+r,high/(l+r),peak};
+}
 Reading isolate(int index,float range,float yaw){
     const auto &spot=spots[index];
     const auto cam=heading(spot.x-range,spot.z,yaw);
@@ -41,18 +57,7 @@ Reading isolate(int index,float range,float yaw){
     sound_listener(&cam,1,0);
     for(int j=0;j<5;j++)if(j!=index)room.sources[j].volume=0;
     measure(70);
-    double l=0,r=0,high=0;
-    float last=0;
-    for(int b=0;b<180;b++){
-        float frames[1024];
-        sound_offline(frames,512);
-        for(int i=0;i<1024;i+=2){
-            const float a=frames[i],c=frames[i+1],m=a+c;
-            l+=a*a;r+=c*c;
-            high+=(m-last)*(m-last);last=m;
-        }
-    }
-    return {l,r,l+r,high/(l+r)};
+    return stereo(180);
 }
 bool spatial(){
     for(int j=0;j<5;j++){
@@ -79,6 +84,35 @@ bool spatial(){
     }
     mixer.sampleRate=48000;
     return true;
+}
+// Isolate the counter and the two real laughs, including their reflections.
+// Each replay of a cue should begin at the listener's current bearing.
+bool story(){
+    const auto cam=heading(0,0,0);
+    sound_listener(&cam,1,0);
+    for(auto &s:mixer.room.sources)s.volume=0;
+    measure(80);
+    for(float rate:{44100.f,48000.f,96000.f}){
+        mixer.sampleRate=rate;
+        for(int cue:{1,2,3,4}){
+            for(float x:{3.f,-3.f}){
+                sound_story(cue,x,2.75f,0,1,.60f);
+                const auto s=stereo(int(rate*.48f/512));
+                if(!(s.peak>.009 && s.peak<.10 && (x>0?s.r>4*s.l:s.l>4*s.r)))return false;
+                sound_story(0,0,0,0,0,0);
+                measure(48);
+                if(measure(4).peak>.0001f)return false;
+            }
+        }
+    }
+    mixer.sampleRate=48000;
+    sound_mute(1);
+    sound_story(3,0,2.75f,-2,1,0);
+    if(measure(18).peak!=0)return false;
+    sound_mute(0);
+    if(measure(80).peak<.01f)return false;
+    measure(120);
+    return measure(8).peak<.0001f;
 }
 // Optional stereo recording for headphone review. Walk to the hearth, turn
 // around, then pass the conversing patrons next to the counter.
@@ -138,6 +172,9 @@ int main(int argc,char **argv) {
     sound_mute(0);
     if(measure(100).rms<.001)return 6;
     if(!spatial())return 9;
+    if(!story())return 10;
+    puts("PASS directional pour, tankard and two recorded laughs, cancellation, finite playback and mute");
     puts("PASS positioned hearth and four voice groups, rotation, distance, rear filtering, 44.1/48/96k loop crossfades");
     puts("PASS 15 cues, night/room crossfade, impact and movement levels, offline PCM, mute and resume");
+    return 0;
 }

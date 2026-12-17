@@ -33,6 +33,8 @@ fn casual(g: *r.Game) void {
 }
 
 fn leave(g: *r.Game) void {
+    // A completed hand has already dissolved. Do not redraw it as we rise.
+    if (g.lesson.departure == .rise) g.n = 0;
     g.lesson = .{};
     g.enter(.returning);
     r.sound(0, 0.55);
@@ -66,19 +68,28 @@ fn board(g: *r.Game, in: d.Input) void {
     const story = &g.lesson;
     const press = in.pressed != 0;
     const escape = in.keys & 1 != 0;
-    if (!g.help and ((escape and !controls.cancellable(g, in)) or (story.step != .choice and press and ui.back.hot(in) and !g.drag))) return leave(g);
+    if (story.step == .choice) {
+        g.clock += in.dt;
+        g.time += in.dt;
+        if (story.departure) |route| {
+            if (story.lookingDown() == 1) switch (route) {
+                .drill => practice(g),
+                .casual => casual(g),
+                .rise => leave(g),
+            };
+        } else if (press or escape) {
+            story.departure = if (escape or ui.rise.hot(in)) .rise else if (ui.drill.hot(in)) .drill else if (ui.casual.hot(in)) .casual else null;
+            story.beatTime = 0;
+        }
+        return;
+    }
+    if (!g.help and ((escape and !controls.cancellable(g, in)) or (press and ui.back.hot(in) and !g.drag))) return leave(g);
     if (g.phase == .settle) {
-        if (story.step != .choice and r.toolbar(g, in)) return;
-        if (story.step == .ending or story.step == .choice) {
+        if (r.toolbar(g, in)) return;
+        if (story.step == .ending) {
             g.clock += in.dt;
             g.time += in.dt;
-            if (story.step == .ending) {
-                if (story.time >= lesson.endingSeconds or (press and ui.fast.hot(in))) story.* = .{ .step = .choice };
-            } else if (press) {
-                if (ui.drill.hot(in)) return practice(g);
-                if (ui.casual.hot(in)) return casual(g);
-                if (ui.rise.hot(in)) return leave(g);
-            }
+            if (story.time >= lesson.endingSeconds or (press and ui.fast.hot(in))) story.* = .{ .step = .choice };
         } else finishShot(g, in);
         return;
     }

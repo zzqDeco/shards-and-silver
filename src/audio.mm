@@ -9,7 +9,15 @@
 
 namespace {
 struct Voice {float freq, amp, decay, noise, bend, delay, t;};
-struct Event {int id; float amp;};
+constexpr int storyCount=4;
+struct Event {
+    int id;
+    float amp;
+    int story=-1;
+    float seconds=0;
+    const uint8_t *pcm=nullptr;
+    int frames=0;
+};
 constexpr float tau=6.2831853f;
 
 float random01();
@@ -57,8 +65,90 @@ struct Friction {
         return gain*arc*(wood.tick(drive)+.36f*hinge.tick(drive));
     }
 };
+// Short, non-looping sources. Only the audio thread touches their playheads
+// and filters. Keep their random grains independent of footsteps and wind.
+struct Accent {
+    float age=0, duration=0, end=0, grain=0;
+    const uint8_t *pcm=nullptr;
+    int frames=0;
+    bool pouring=false, landed=false;
+    uint32_t seed=1729;
+    Resonance body{},rim{},edge{};
+    float scatter(){
+        seed=seed*1664525u+1013904223u;
+        return float(seed>>8)/16777216.f;
+    }
+    void start(Event e,float dt){
+        *this={};
+        pcm=e.pcm;
+        frames=e.frames;
+        pouring=e.story==1;
+        duration=e.seconds;
+        end=duration+(pcm?0.f:.12f);
+        if(!pcm){
+            body.tune(pouring?242:142,pouring?106:39,dt);
+            rim.tune(pouring?1950:667,pouring?840:59,dt);
+            if(pouring)grain=.022f;
+            else edge.tune(1583,70,dt);
+        }
+    }
+    float liquid(float dt,float u){
+        // The narrowing air column rises under a noisy stream. Small bubbles
+        // break at irregular intervals, thinning to drips as the jug rights.
+        const float flow=std::clamp(std::min(age*15,(duration-age)*10),0.f,1.f);
+        float pop=0;
+        if((grain-=dt)<=0 && age<duration+.067f){
+            grain=(.002f+.013f*scatter())*(2-flow);
+            body.tune(242+218*u+31*scatter(),110,dt);
+            edge.tune((476+1090*scatter())*(1+.31f*u),37+62*scatter(),dt);
+            pop=(.008f+.022f*scatter())*(.48f+.52f*flow);
+        }
+        const float stream=(scatter()-.5f)*flow*sqrtf(48000*dt);
+        return body.tick(.0037f*stream+.39f*pop)+rim.tick(.009f*stream)+edge.tick(pop);
+    }
+    float slide(float dt,float u){
+        // A foot ring catching wood grain, followed by the base settling.
+        const float speed=4*u*(1-u);
+        float rub=.0012f*(scatter()-.5f)*speed*sqrtf(48000*dt);
+        if((grain-=dt)<=0){
+            grain=(.0008f+.005f*scatter())/(.23f+speed);
+            rub+=(scatter()-.5f)*.035f*speed;
+        }
+        float contact=age==0?.62f:0.f;
+        if(!landed && age>=duration){contact=1;landed=true;}
+        return body.tick(.78f*rub+.054f*contact)+rim.tick(.54f*rub+.029f*contact)
+            +edge.tick(.39f*rub+.015f*contact);
+    }
+    float tick(float dt){
+        const float u=std::min(1.f,age/duration);
+        float x=0;
+        if(pcm){
+            const float pos=16000*age;
+            const int i=int(pos);
+            if(i+1<frames){
+                const float a=sample(pcm,i);
+                const float fade=std::min({1.f,age*10,(duration-age)*4});
+                x=.15f*fade*(a+(sample(pcm,i+1)-a)*(pos-i));
+            }
+        }else x=pouring?liquid(dt,u):slide(dt,u);
+        const float release=std::min(1.f,(end-age)*40);
+        age+=dt;
+        return x*release;
+    }
+};
+struct SpotSound : Spatial {
+    Accent accent;
+    void start(Event e,float dt){
+        accent.start(e,dt);
+        prepare(dt);
+        gain=target.gain;side=target.side;air=target.air;
+        lp[0]=lp[1]=0;
+        std::fill_n(history,128,0.f);
+    }
+};
 struct Mixer {
     Room room;
+    SpotSound story[storyCount];
     Friction friction;
     Event events[64];
     std::atomic_uint writer{0}, reader{0};
@@ -77,7 +167,14 @@ float random01() {
 void note(float hz,float gain,float decay,float noise,float slide=0,float delay=0) {
     mixer.notes[mixer.nextVoice++%32]={hz,gain,decay,noise,slide,delay,0};
 }
-void trigger(Event e){
+void trigger(Event e,float dt){
+    if(e.story>=0){
+        if(e.story==0){
+            for(auto &s:mixer.story)
+                s.accent.end=std::min(s.accent.end,s.accent.age+.025f);
+        }else mixer.story[e.story-1].start(e,dt);
+        return;
+    }
     const float a=e.amp*.102f;
     const float pitch=.89f+.19f*e.amp;
     switch(e.id){
@@ -128,14 +225,20 @@ void trigger(Event e){
     }
 }
 void mix(float *out,int frames,int channels){
+    const float dt=1/mixer.sampleRate.load(), door=mixer.openness.load();
     auto r=mixer.reader.load();
-    while(r!=mixer.writer.load()){trigger(mixer.events[r]);r=(r+1)%64;}
+    while(r!=mixer.writer.load()){trigger(mixer.events[r],dt);r=(r+1)%64;}
     mixer.reader.store(r);
     const bool silent=mixer.muted.load();
-    const float dt=1/mixer.sampleRate.load(), door=mixer.openness.load();
     mixer.room.prepare(dt,frames);
+    for(auto &s:mixer.story)if(s.accent.age<s.accent.end)s.prepare(dt);
     for(int i=0;i<frames;i++){
-        const Stereo bed=mixer.room.tick(door,dt);
+        Stereo near{};
+        for(auto &s:mixer.story)if(s.accent.age<s.accent.end){
+            const Stereo p=s.place(s.accent.tick(dt),dt);
+            near.l+=p.l;near.r+=p.r;
+        }
+        const Stereo bed=mixer.room.tick(door,dt,near);
         float sum=mixer.friction.tick(dt);
         for(auto &n:mixer.notes){
             if(n.amp<.00008f)continue;
@@ -165,10 +268,20 @@ extern "C" void sound_source(int id,const uint8_t *pcm,int frames,float gain,flo
     source.clarity=clarity;
 }
 void sound_mute(int m){mixer.muted=m!=0;}
-void sound(int id,float amp){
+static void enqueue(Event e){
     unsigned i=mixer.writer.load();
     if((i+1)%64==mixer.reader.load())return;
-    mixer.events[i]={id,amp};mixer.writer.store((i+1)%64);
+    mixer.events[i]=e;mixer.writer.store((i+1)%64);
+}
+void sound(int id,float amp){enqueue({id,amp});}
+extern "C" void sound_story_position(int id,float gain,float pan,float clarity){
+    if(id<1 || id>storyCount)return;
+    auto &s=mixer.story[id-1];
+    s.volume=gain;s.pan=pan;s.clarity=clarity;
+}
+extern "C" void sound_story_start(int id,float seconds,const uint8_t *clip,int frames){
+    if(id<0 || id>storyCount || (id && !(seconds>0)))return;
+    enqueue({0,0,id,seconds,clip,frames});
 }
 void sound_init(){
     saudio_desc desc{};desc.sample_rate=48000;desc.buffer_frames=512;desc.num_channels=2;

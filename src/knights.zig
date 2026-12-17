@@ -247,7 +247,7 @@ const Motion = struct {
     lean: f32 = 0,
     tilt: f32 = 0,
 };
-fn localPoint(base: T, p: V) V {
+pub fn localPoint(base: T, p: V) V {
     const a = p - base.p;
     return v(d.dot(a, base.x), d.dot(a, base.y), d.dot(a, base.z));
 }
@@ -448,7 +448,40 @@ const auburn = 0xa44a2b;
 const vest = 0x285054;
 const apron = 0x8f4930;
 
-fn innkeeperFace(t: T, time: f32, smile: f32) void {
+pub const Hand = struct {
+    p: V,
+    yaw: f32 = 0,
+    pitch: f32 = 0,
+    roll: f32 = 0,
+    curl: f32 = 0.3,
+    point: f32 = 0,
+
+    pub fn mix(a: Hand, b: Hand, u: f32) Hand {
+        return .{
+            .p = d.mix(a.p, b.p, u),
+            .yaw = a.yaw + (b.yaw - a.yaw) * u,
+            .pitch = a.pitch + (b.pitch - a.pitch) * u,
+            .roll = a.roll + (b.roll - a.roll) * u,
+            .curl = a.curl + (b.curl - a.curl) * u,
+            .point = a.point + (b.point - a.point) * u,
+        };
+    }
+};
+
+pub const Act = struct {
+    step: f32 = 0,
+    lean: f32 = 0,
+    crouch: f32 = 0,
+    yaw: f32 = 0,
+    pitch: f32 = 0,
+    eyes: f32 = 0,
+    smile: f32 = 0,
+    glare: f32 = 0,
+    voice: f32 = 0,
+    hands: [2]Hand = .{ .{ .p = v(-1, 2.8, 0.72) }, .{ .p = v(1, 2.8, 0.72) } },
+};
+
+fn innkeeperFace(t: T, time: f32, act: Act) void {
     // Ochre skin and a broad chestnut beard under a crooked wool bonnet.
     box(t, 1.023, 0.933, 0.939, face, .flat);
     rect(t, 0, -0.159, 0.075, 1.094, 0.436, 0.869, face, .flat);
@@ -465,12 +498,13 @@ fn innkeeperFace(t: T, time: f32, smile: f32) void {
     rect(t, 0, -0.42, 0.207, 1.018, 0.308, 0.872, hair, .cloth);
     rect(t, 0, -0.6, 0.295, 0.781, 0.203, 0.661, 0x722e21, .cloth);
     rect(t, 0, -0.721, 0.311, 0.45, 0.125, 0.498, hair, .cloth);
-    const blink = @mod(time, 4.29) < 0.123;
-    const lift = 0.035 * smile;
-    const glint = @sin(time * 1.737) * 0.023;
+    const blink = @mod(time, 4.29) < 0.123 and act.glare < 0.5;
+    const smile = act.smile;
+    const lift = 0.035 * smile - 0.035 * act.glare;
+    const glint = @sin(time * 1.737) * 0.023 + 0.044 * act.eyes;
     for (r.sides) |side| {
         const eye = t.move(side * 0.267, 0.093, 0.481);
-        const brow = eye.move(0, 0.152 + 0.019 * @sin(time * 1.953) + lift, 0.047).roll(side * (-0.072 - 0.164 * smile));
+        const brow = eye.move(0, 0.152 + 0.019 * @sin(time * 1.953) + lift, 0.047).roll(side * (-0.072 - 0.164 * smile + 0.46 * act.glare));
         box(brow, 0.327, 0.094, 0.093, hair, .cloth);
         rect(brow, -side * 0.051, 0.053, 0.021, 0.176, 0.035, 0.058, auburn, .cloth);
         if (blink) {
@@ -490,7 +524,7 @@ fn innkeeperFace(t: T, time: f32, smile: f32) void {
             const k = fl(i);
             rect(t, side * (0.49 - 0.09 * k), -0.309 - 0.08 * k, 0.562, 0.083, 0.323, 0.145, if (i == 1) 0x793427 else auburn, .cloth);
         }
-        const moustache = t.move(side * 0.22, -0.19 + lift, 0.653).roll(side * (-0.143 + smile * 0.2));
+        const moustache = t.move(side * 0.22, -0.19 + lift + 0.032 * act.voice, 0.653).roll(side * (-0.143 + smile * 0.2));
         rect(moustache, 0, 0, 0, 0.438, 0.121, 0.145, 0x813322, .cloth);
         rect(moustache, side * 0.097, -0.047, 0.029, 0.314, 0.094, 0.114, auburn, .cloth);
         rect(moustache, side * 0.251, 0.033, 0.028, 0.106, 0.137, 0.103, 0xbe6231, .cloth);
@@ -500,10 +534,10 @@ fn innkeeperFace(t: T, time: f32, smile: f32) void {
     rect(t, 0, 0.006, 0.545, 0.169, 0.292, 0.178, face, .flat);
     rect(t, 0, -0.094, 0.674, 0.277, 0.157, 0.212, 0xe58354, .flat);
     rect(t, -0.018, -0.048, 0.789, 0.143, 0.043, 0.025, 0xffb777, .flat);
-    rect(t, 0, -0.325 + lift, 0.649, 0.417, 0.087 + 0.067 * smile, 0.042, 0x381921, .ink);
+    rect(t, 0, -0.325 + lift - 0.031 * act.voice, 0.649, 0.417, 0.087 + 0.067 * smile + 0.13 * act.voice, 0.042, 0x381921, .ink);
     rect(t, -0.04, -0.289 + lift, 0.679, 0.215, 0.054, 0.022, linen, .flat);
     rect(t, 0.127, -0.281 + lift, 0.679, 0.074, 0.061, 0.024, gold, .brass);
-    rect(t, 0, -0.408 + lift, 0.645, 0.236, 0.057, 0.032, auburn, .cloth);
+    rect(t, 0, -0.408 + lift - 0.09 * act.voice, 0.645, 0.236, 0.057, 0.032, auburn, .cloth);
     d.arc(t.move(-0.616, -0.173, 0.112).pitch(d.pi / 2), 0.107, 0.036, 10, gold, .brass, 255, 0);
 }
 
@@ -524,10 +558,15 @@ fn sleeve(base: T, shoulder: V, elbow: V, wrist: V) void {
     cyl(fore.move(0, -0.295 * reach, 0), 0.186, 0.035, 9, gold, .brass);
 }
 fn palmOpen(t: T, side: f32, curl: f32) void {
+    fingers(t, side, curl, 0);
+}
+
+fn fingers(t: T, side: f32, flex: f32, point: f32) void {
     rect(t, 0, 0, 0.046, 0.412, 0.167, 0.324, face, .flat);
     box(t.move(-side * 0.219, 0.026, 0.086).yaw(-side * 0.654), 0.124, 0.133, 0.26, face, .flat);
     for (0..4) |j| {
         const k = fl(j);
+        const curl = flex * (1 - point) + if (j == 0) 0 else 1.95 * point;
         const f = t.move(side * (k - 1.5) * 0.102, 0, 0.171).yaw(side * (k - 1.5) * (0.12 - 0.064 * curl)).pitch(0.153 * curl);
         rect(f, 0, 0, 0.057, 0.094, 0.122, 0.131, face, .flat);
         const tip = f.move(0, 0, 0.122).pitch(0.731 * curl);
@@ -538,7 +577,7 @@ fn palmOpen(t: T, side: f32, curl: f32) void {
 
 const spruce = 0x20665f;
 
-fn pageHead(head: T, blink: bool) void {
+fn pageHead(head: T, blink: bool, act: Act) void {
     tube(oval(head.move(0, -0.13, 0), 0.91), 0.351, 0.516, 0.56, 12, face, .flat);
     cyl(oval(head.move(0, 0.192, 0), 0.93), 0.515, 0.38, 12, face, .flat);
     cyl(head.move(0, 0.09, -0.18), 0.405, 0.674, 12, hair, .flat);
@@ -546,15 +585,15 @@ fn pageHead(head: T, blink: bool) void {
         const eye = head.move(side * 0.187, 0.014, 0.409).yaw(side * 0.265);
         const h: f32 = if (blink) 0.025 else 0.124;
         box(eye, 0.131, h, 0.065, linen, .flat);
-        box(eye.move(-side * 0.018, 0, 0.027), 0.078, h, 0.049, black, .flat);
-        box(eye.move(0, 0.112, 0.012).roll(side * 0.18), 0.202, 0.052, 0.066, umber, .flat);
+        box(eye.move(-side * 0.018 + 0.026 * act.eyes, 0, 0.027), 0.078, h, 0.049, black, .flat);
+        box(eye.move(0, 0.112 + 0.044 * act.smile * side, 0.012).roll(side * (0.18 - 0.4 * act.smile)), 0.202, 0.052, 0.066, umber, .flat);
         box(eye.move(0.048 * side, -0.143, -0.013), 0.169, 0.068, 0.055, cheek, .flat);
         box(head.move(0.481 * side, 0.01, 0.022), 0.126, 0.209, 0.187, face, .flat);
         box(head.move(0.442 * side, 0.147, 0.222), 0.118, 0.383, 0.176, auburn, .flat);
         box(head.move(0.105 * side, -0.222, 0.358).roll(side * 0.3), 0.111, 0.041, 0.062, umber, .flat);
     }
     rect(head, 0, -0.058, 0.461, 0.135, 0.147, 0.133, 0xdd8052, .flat);
-    rect(head, 0, -0.233, 0.383, 0.125, 0.05, 0.048, umber, .flat);
+    rect(head, 0, -0.233 - 0.032 * act.voice, 0.383, 0.125 + 0.057 * act.smile, 0.05 + 0.099 * act.voice, 0.048, umber, .flat);
     for (0..5) |j| {
         const lock = head.yaw((fl(j) - 2) * 0.418).move(0, 0.31, 0.456).roll(-0.32);
         box(lock, 0.225, 0.177 + 0.132 * d.rand(j), 0.123, if (j % 2 == 0) auburn else hair, .flat);
@@ -587,23 +626,34 @@ fn servingTray(g: *const r.Game, tray: T, elapsed: f32) void {
         for (r.sides) |end| rect(tray, 1.099 * side, 0.122, 0.217 * end, 0.226, 0.071, 0.074, gold, .brass);
         rect(tray, 1.221 * side, 0.12, 0, 0.099, 0.101, 0.484, umber, .leather);
     }
-    for (0..r.coinValues.len) |j| if (elapsed < staging.land(g, r.coinIndex(j)) - staging.flight) m.coin(staging.trayCoin(tray, j), j);
+    for (0..r.coinValues.len) |j| {
+        const i = r.coinIndex(j);
+        if (i < g.n and g.bodies[i].alive and elapsed < staging.land(g, i) - staging.flight) m.coin(staging.trayCoin(tray, j), j);
+    }
 }
 
-pub fn server(g: *const r.Game, elapsed: f32) void {
-    const pose = staging.service(g, elapsed);
-    const root = staging.inRoom(g, pose.root);
-    const tray = staging.inRoom(g, pose.tray);
+// Place the wrist first so the hands stay attached to the things they
+// carry. Bend the rolled sleeves outwards, away from the work surface.
+fn gesture(root: T, shoulder: V, side: f32, hand: Hand) void {
+    const reach = hand.p - shoulder;
+    const axis = d.norm(reach);
+    const out = v(side, -0.69, -0.46);
+    const bend = d.norm(out - axis * s(d.dot(axis, out)));
+    var elbow = d.mix(shoulder, hand.p, 0.48) + bend * s(@sqrt(@max(0.035, 0.82 - 0.25 * d.dot(reach, reach))));
+    if (hand.p[1] >= 2.5) elbow[1] = @max(elbow[1], @min(hand.p[1] + 0.1, 2.99));
+    sleeve(root, shoulder, elbow, hand.p);
+    const palm = root.move(hand.p[0], hand.p[1], hand.p[2]).yaw(hand.yaw).pitch(hand.pitch).roll(hand.roll);
+    fingers(palm, side, hand.curl, hand.point);
+}
+
+fn pageBody(root: T, step: f32, lean: f32, crouch: f32) T {
     d.shadow(root.move(0, 0.01, 0), 0.83, 0.73, 95);
-    const lean = pose.lean;
-    const sweep = pose.sweep;
-    const reach = @sin(sweep * d.pi);
-    const torso = root.move(0, 3.34 + 0.089 * @abs(pose.step), 0.161 * lean).pitch(0.108 * lean).roll(0.036 * pose.step);
+    const torso = root.move(0, 3.34 + 0.089 * @abs(step) - 1.98 * crouch, 0.161 * lean).pitch(0.108 * lean + 1.49 * crouch).roll(0.036 * step);
     for (r.sides) |side| {
-        const stride = side * pose.step;
+        const stride = side * step;
         const foot = v(0.33 * side, 0.1655 + 0.189 * @max(0, stride), stride * 0.496);
-        const knee = v(0.326 * side, 1.35, 0.166 + stride * 0.271);
-        const hip = v(0.31 * side, 2.76, 0);
+        const knee = v(0.326 * side, 1.35 - 0.59 * crouch, 0.166 + stride * 0.271 + 0.92 * crouch);
+        const hip = v(0.31 * side, 2.76 - 1.44 * crouch, -0.24 * crouch);
         tube(link(root, knee, hip), 0.236, 0.328, length(hip - knee), 9, 0x363046, .cloth);
         tube(link(root, foot, knee), 0.194, 0.265, length(knee - foot), 9, umber, .leather);
         box(root.move(foot[0], foot[1], foot[2] + 0.138), 0.464, 0.331, 0.73, umber, .leather);
@@ -627,24 +677,64 @@ pub fn server(g: *const r.Game, elapsed: f32) void {
     cyl(torso.move(0, 0.976, 0), 0.274, 0.52, 10, face, .flat);
     tube(torso.move(0, 0.902, 0), 0.506, 0.362, 0.254, 12, 0xbd473a, .cloth);
     box(torso.move(0.224, 0.703, 0.552).roll(0.43), 0.206, 0.519, 0.159, 0xb53932, .cloth);
-    const head = torso.move(0, 1.481, 0.12).yaw(-0.488 + 0.835 * sweep).pitch(-0.16 + 0.376 * reach).scale(1.08);
-    pageHead(head, elapsed > 1.27 and elapsed < 1.36);
+    return torso;
+}
+
+fn carryTray(g: *const r.Game, root: T, torso: T, tray: T, elapsed: f32) void {
     const wrist = localPoint(root, tray.at(v(-0.147, -0.203, -0.186)));
     sleeve(root, localPoint(root, torso.at(v(-0.56, 0.571, 0.13))), v(-0.968, 2.99, 0.71), wrist);
     palmOpen(tray.move(-0.147, -0.203, -0.186).scale(1.0 / staging.trayScale), -1, 0.16);
     servingTray(g, tray, elapsed);
+}
+
+pub fn attendant(g: *const r.Game, root: T, act: Act, tray: ?T) void {
+    const torso = pageBody(root, act.step, act.lean, act.crouch);
+    const head = torso.move(0, 1.481, 0.12).yaw(act.yaw).pitch(act.pitch).scale(1.08);
+    pageHead(head, @mod(g.clock, 3.82) < 0.105, act);
+    if (tray) |prop| {
+        carryTray(g, root, torso, prop, r.setSeconds);
+    } else gesture(root, localPoint(root, torso.at(v(-0.56, 0.571, 0.13))), -1, act.hands[0]);
+    gesture(root, localPoint(root, torso.at(v(0.55, 0.561, 0.13))), 1, act.hands[1]);
+}
+
+pub fn server(g: *const r.Game, elapsed: f32) void {
+    const pose = staging.service(g, elapsed);
+    const root = staging.inRoom(g, pose.root);
+    const torso = pageBody(root, pose.step, pose.lean, 0);
+    const sweep = pose.sweep;
+    const reach = @sin(sweep * d.pi);
+    const head = torso.move(0, 1.481, 0.12).yaw(-0.488 + 0.835 * sweep).pitch(-0.16 + 0.376 * reach).scale(1.08);
+    pageHead(head, elapsed > 1.27 and elapsed < 1.36, .{});
+    carryTray(g, root, torso, staging.inRoom(g, pose.tray), elapsed);
     const hand = v(0.221 + 1.094 * sweep, 3.846 + 0.361 * reach, 1.121 + 0.84 * reach);
     sleeve(root, localPoint(root, torso.at(v(0.55, 0.561, 0.13))), v(1.017 + 0.28 * sweep, 3.382 + 0.32 * reach, 0.74 + 0.34 * reach), hand);
     palmOpen(root.move(hand[0], hand[1], hand[2]).roll(-reach * 0.51), 1, 0.41 * (1 - sweep));
 }
 
-pub fn keeper(base: T, time: f32, atTable: bool, reply: f32) void {
+pub fn keeper(base: T, time: f32, atTable: bool, reply: f32, greeting: f32) void {
+    drawKeeper(base, time, atTable, reply, null, greeting);
+}
+
+pub fn host(base: T, time: f32, act: Act) void {
+    drawKeeper(base, time, true, 0, act, 0);
+}
+
+fn drawKeeper(base: T, time: f32, atTable: bool, reply: f32, action: ?Act, greeting: f32) void {
     const nod = @sin(reply * d.pi) * @sin(reply * d.tau);
-    const bounce = 0.025 * @sin(time * 2.184);
-    const torso = base.move(0, 1.923 + bounce, -0.226).pitch(0.045);
+    const act = action orelse Act{ .yaw = -0.116 + 0.06 * @sin(time * 1.19), .pitch = 0.048 + 0.182 * nod, .smile = if (atTable) 1 else 0.448, .voice = greeting };
+    const bounce = 0.025 * @sin(time * 2.184) + 0.072 * @abs(act.step);
+    const torso = base.move(0, 1.923 + bounce - 0.89 * act.crouch, -0.226 + 0.12 * act.lean).pitch(0.045 + 0.18 * act.lean + 1.35 * act.crouch);
     for (r.sides) |side| {
-        box(base.move(side * 0.333, 0.985, -0.205), 0.552, 1.786, 0.524, 0x3e2b32, .cloth);
-        box(base.move(side * 0.333, 0.144, -0.125), 0.569, 0.281, 0.815, umber, .leather);
+        const stride = act.step * side;
+        const lift = 0.146 * @max(0, stride);
+        const knee = v(side * 0.333, 0.985 + lift * 0.5 - 0.46 * act.crouch, -0.205 + 0.215 * stride + 0.77 * act.crouch);
+        if (act.crouch > 0) {
+            const foot = v(side * 0.333, 0.144, -0.205);
+            const hip = v(side * 0.333, 1.86 - 0.89 * act.crouch, -0.205);
+            cyl(link(base, foot, knee), 0.273, length(foot - knee), 8, 0x3e2b32, .cloth);
+            cyl(link(base, knee, hip), 0.295, length(knee - hip), 8, 0x3e2b32, .cloth);
+        } else box(base.move(knee[0], knee[1], knee[2]).pitch(-0.242 * stride), 0.552, 1.786, 0.524, 0x3e2b32, .cloth);
+        box(base.move(side * 0.333, 0.144 + lift, -0.125 + 0.43 * stride), 0.569, 0.281, 0.815, umber, .leather);
     }
     tube(oval(torso.move(0, 0.521, 0), 0.72), 0.899, 0.778, 1.324, 12, vest, .cloth);
     tube(oval(torso.move(0, 1.22, 0), 0.728), 0.826, 0.466, 0.296, 10, linen, .cloth);
@@ -660,8 +750,12 @@ pub fn keeper(base: T, time: f32, atTable: bool, reply: f32) void {
         for (0..4) |j| rect(strap, 0, 0.104 * fl(j) - 0.092, 0.036, 0.022, 0.048, 0.021, linen, .cloth);
     }
     cyl(torso.move(0, 1.403, 0), 0.317, 0.449, 10, face, .flat);
-    const chin = torso.move(0, 1.86, 0.015).yaw(-0.116 + 0.06 * @sin(time * 1.19)).pitch(0.048 + 0.182 * nod);
-    innkeeperFace(chin, time, if (atTable) 1 else 0.448);
+    const chin = torso.move(0, 1.86, 0.015).yaw(act.yaw).pitch(act.pitch);
+    innkeeperFace(chin, time, act);
+    if (action != null) {
+        for (r.sides, act.hands) |side, hand| gesture(base, localPoint(base, torso.at(v(side * 0.821, 1.139, 0.033))), side, hand);
+        return;
+    }
 
     // A single greeting as the door opens, then a nod at check-in.
     const salute = d.ease((time - 3.21) / 0.53) * (1 - d.ease((time - 4.62) / 0.74));

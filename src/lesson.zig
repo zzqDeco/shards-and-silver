@@ -7,8 +7,15 @@ pub const State = struct {
     beat: Beat = .play,
     beatTime: f32 = 0,
     attempts: usize = 0,
+    departure: ?enum { drill, casual, rise } = null,
+
     // A saved table checkpoint still starts with a walk to the table.
     resumeAt: Step = .silver,
+
+    // Lower the gaze to the oak before changing who is standing at the table.
+    pub fn lookingDown(self: State) f32 {
+        return if (self.departure == null) 0 else @min(1, self.beatTime / 0.38);
+    }
 
     pub fn onBoard(self: *const State) bool {
         return switch (self.step) {

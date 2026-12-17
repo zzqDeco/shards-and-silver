@@ -175,6 +175,7 @@ pub fn draw(g: *const r.Game, in: d.Input) void {
             l.quietButton(in, ui.fast, l.say("Continue", "继续"));
         },
         .choice => {
+            if (g.lesson.departure != null) return;
             h.cut(view.cx, 515, 846, 100, wine, 223);
             h.fitted(view.cx, 496, 23, 785, amber, l.say("Four players. Three rounds. Up to three shots each round.", "在线四人开局，共三轮。每人每轮最多三弹。"));
             h.fitted(view.cx, 535, 21, 798, cream, l.say("Highest total wins. Casual is free. Ranked costs tokens.", "三轮总分最高者胜。娱乐免费，排位消耗代币。"));

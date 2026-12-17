@@ -98,6 +98,14 @@ pub const State = struct {
     ranked: bool = false,
     profile: @import("rank.zig").Profile = .{},
 
+    // End the doorway move on the person greeting the new arrival. Use
+    // the same heading when movement becomes live, without a camera cut.
+    pub fn arrival(step: @import("lesson.zig").Step) State {
+        if (step != .entrance) return .{};
+        const delta = layout.barSeat.p - entrance;
+        return .{ .yaw = math.atan2(delta[0], -delta[2]), .pitch = 0.27 };
+    }
+
     pub fn standing(self: *const State) State {
         return .{ .pos = self.pos, .yaw = self.yaw, .pitch = self.pitch };
     }

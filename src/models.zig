@@ -165,10 +165,17 @@ fn fizz(t: T) void {
     }
 }
 pub fn mug(t: T) void {
-    fizz(t);
+    tankard(t, 1);
+}
+
+// Keep the stave, handle and brasswork fixed while the ale and head rise.
+pub fn tankard(t: T, level: f32) void {
+    const ale = t.move(0, -0.771 * (1 - level), 0);
+    if (level > 0.68) fizz(ale);
     const stave = [4]u32{ 0xa75a2b, 0x854324, 0x934822, 0xb26433 };
     // Outside and inside walls are separate so the lip reads even at eye level.
-    cyl(t.move(0, -0.105, 0), 0.351, 0.76, 16, 0x361c1c, .wood);
+    const base = 0.09 + level * 0.67;
+    cyl(t.move(0, -shapes.cupBase + base * 0.5, 0), 0.351, base, 16, 0x361c1c, .wood);
     for (0..16) |i| {
         const a = t.yaw(d.tau * fl(i) / 16);
         rect(a, 0.347, -0.014, 0, 0.045, 0.9, 0.134, stave[i % 4], .beam);
@@ -194,25 +201,7 @@ pub fn mug(t: T) void {
         d.quad(bottom + a * d.s(shapes.cupRadius), top + a * d.s(0.374), top + b * d.s(0.374), bottom + b * d.s(shapes.cupRadius), 0xbd8240, .brass);
         d.quad(bottom + b * d.s(0.311), top + b * d.s(0.325), top + a * d.s(0.325), bottom + a * d.s(0.311), 0x925023, .brass);
     }
-    cyl(t.move(0, 0.346, 0), 0.33, 0.112, 16, 0x793315, .flat);
-    cyl(t.move(0, 0.415, 0), 0.318, 0.032, 16, 0xcb641c, .wax);
-    // Uneven clusters leave the amber surface visible between the bubbles.
-    for (0..28) |i| {
-        const a = t.yaw(d.tau * (fl(i) + d.rand(i + 61)) / 28);
-        const size = 0.034 + 0.078 * d.rand(i);
-        const height = 0.018 + 0.053 * d.rand(i + 7);
-        const bubble = a.move(0.319 - size - 0.057 * d.rand(i + 23), 0.417 + height * 0.5, 0);
-        cyl(bubble, size, height, 7, if (i % 4 == 0) 0xffcd7b else 0xffe5a5, .foam);
-        if (i % 3 == 0) rect(bubble, 0, height * 0.5, 0.015, 0.034, 0.009, 0.029, 0xfff0be, .foam);
-    }
-    for (0..9) |i| {
-        const a = t.yaw(d.tau * d.rand(i + 37));
-        rect(a, d.rand(i + 11) * 0.145, 0.431, 0, 0.026 + 0.055 * d.rand(i + 31), 0.048, 0.045, 0xffdd81, .foam);
-    }
-    const froth = t.yaw(-1.985);
-    rect(froth, 0.347, 0.477, 0, 0.119, 0.039, 0.076, 0xffe3a4, .foam);
-    rect(froth, 0.39, 0.41, 0, 0.034, 0.131, 0.046, 0xffd699, .foam);
-    rect(froth, 0.387, 0.443, 0.047, 0.036, 0.064, 0.038, 0xffebb2, .foam);
+    if (level > 0) head(ale, level);
     // Stamped brewery seal visible on either side of the tankard.
     for (r.sides) |side| {
         const seal = t.move(0, 0, side * 0.367).pitch(side * d.pi / 2);
@@ -229,6 +218,29 @@ pub fn mug(t: T) void {
         if (i == 0) bevel(a, size[0], size[1], size[2], 0.017, 0x5c3023, .leather) else box(a, size[0], size[1], size[2], if (i % 2 == 1) 0xb6743c else brass, .brass);
     }
     for ([_]f32{ -0.15, 0.15 }) |y| rect(t, shapes.grip, y, 0, 0.096, 0.044, 0.101, 0xc58642, .brass);
+}
+
+fn head(ale: T, level: f32) void {
+    cyl(ale.move(0, 0.346, 0), 0.33, 0.112, 16, 0x793315, .flat);
+    cyl(ale.move(0, 0.415, 0), 0.318, 0.032, 16, 0xcb641c, .wax);
+    // Uneven clusters leave the amber surface visible between the bubbles.
+    for (0..28) |i| {
+        const a = ale.yaw(d.tau * (fl(i) + d.rand(i + 61)) / 28);
+        const size = 0.034 + 0.078 * d.rand(i);
+        const height = 0.018 + 0.053 * d.rand(i + 7);
+        const bubble = a.move(0.319 - size - 0.057 * d.rand(i + 23), 0.417 + height * 0.5, 0);
+        cyl(bubble, size, height, 7, if (i % 4 == 0) 0xffcd7b else 0xffe5a5, .foam);
+        if (i % 3 == 0) rect(bubble, 0, height * 0.5, 0.015, 0.034, 0.009, 0.029, 0xfff0be, .foam);
+    }
+    for (0..9) |i| {
+        const a = ale.yaw(d.tau * d.rand(i + 37));
+        rect(a, d.rand(i + 11) * 0.145, 0.431, 0, 0.026 + 0.055 * d.rand(i + 31), 0.048, 0.045, 0xffdd81, .foam);
+    }
+    if (level < 0.96) return;
+    const froth = ale.yaw(-1.985);
+    rect(froth, 0.347, 0.477, 0, 0.119, 0.039, 0.076, 0xffe3a4, .foam);
+    rect(froth, 0.39, 0.41, 0, 0.034, 0.131, 0.046, 0xffd699, .foam);
+    rect(froth, 0.387, 0.443, 0.047, 0.036, 0.064, 0.038, 0xffebb2, .foam);
 }
 
 pub const shard = @import("relic.zig").draw;
