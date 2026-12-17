@@ -11,14 +11,6 @@ export fn game_at_door() c_int {
 extern fn language_chinese() c_int;
 extern fn save_language(chinese: c_int) void;
 
-export fn game_can_walk() c_int {
-    return @intFromBool(routing.walking(&game, door.locked));
-}
-
-export fn game_menu_press(x: f32, y: f32) c_int {
-    return @intFromBool(routing.menu(&game, &warmup.board, door.locked, x, y));
-}
-
 export fn game_background(dt: f32) ?[*:0]const u8 {
     return routing.background(&game, &warmup, door.locked, dt);
 }
@@ -43,6 +35,7 @@ export fn game_update(input: *const d.Input, frame: *d.Frame) void {
     const walking = routing.walking(visible, outside) and frame.quit == 0;
     frame.mouseLook = @intFromBool(input.touch == 0 and walking);
     frame.walkTouch = @intFromBool(input.touch != 0 and walking);
+    frame.menuMask = routing.menuMask(&game, &warmup.board, door.locked);
     const shown = visible.net.motion.present(visible, input.dt);
     defer if (shown) |sample| sample.restore(visible);
     const dt = if (shown) |sample| sample.elapsed else input.dt;

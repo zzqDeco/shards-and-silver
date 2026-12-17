@@ -1,10 +1,27 @@
 #pragma once
 #include "bridge.h"
-#include <vector>
+#include "touch_menu.h"
+#include <array>
+
+inline bool menuPress(uint32_t mask,PointerSample p){
+    if(mask==touch_menu::anywhere)return true;
+    for(const auto &r:touch_menu::targets)
+        if((mask&r.bit) && p.x>=r.left && p.x<r.right && p.y>=r.top && p.y<r.bottom)return true;
+    return false;
+}
+
+// Stop polling on a full batch. The next frame begins with the last point
+// of this one, preserving every segment even across a fast swipe and return.
+struct PointerBatch {
+    std::array<PointerSample,256> points;
+    size_t count=0;
+    void clear(){count=0;}
+    bool full() const {return count==points.size();}
+};
 
 // The samples belong to exactly one drag. A menu takeover can start
 // another press in the same event pump, without a preceding release.
-inline void point(Input& in,std::vector<PointerSample>& samples,PointerSample p,int state){
+inline void point(Input& in,PointerBatch& samples,PointerSample p,int state){
     const PointerSample previous{in.x,in.y};
     in.x=p.x;in.y=p.y;
     if(state==1){
@@ -12,8 +29,8 @@ inline void point(Input& in,std::vector<PointerSample>& samples,PointerSample p,
         in.down=in.pressed=1;
         in.pressX=in.x;in.pressY=in.y;
     }else if(in.down){
-        if(samples.empty())samples.push_back(previous);
-        samples.push_back({in.x,in.y});
+        if(!samples.count)samples.points[samples.count++]=previous;
+        samples.points.at(samples.count++)=p;
     }
     if(state==2){in.down=0;in.released=1;}
 }

@@ -53,7 +53,7 @@ pub fn main() void {
     parts("relic", &shapes.relic);
     _ = printf("// abi.h\n");
     inline for (.{ "Vertex", "Camera", "Frame", "PointerSample", "Input", "Pose", "Hit" }) |name| verify(@field(d, name), name);
-    _ = printf("#ifdef SHARDS_TEST\n");
+    _ = printf("// probe_abi.h\n#ifdef SHARDS_TEST\n");
     verify(@import("observation.zig").Probe, "Probe");
     _ = printf("namespace ui { struct Point {float x,y;};\n");
     const ui = @import("ui.zig");
@@ -67,6 +67,19 @@ pub fn main() void {
     targets("codeSlots", 9, ui.codeSlot);
     _ = printf("}\n#endif\n");
     constants();
+}
+
+fn touchMenu() void {
+    const routing = @import("game_input.zig");
+    const ui = @import("ui.zig");
+    _ = printf("// touch_menu.h\nnamespace touch_menu {\nconstexpr uint32_t anywhere=%uu;\n", routing.anywhere);
+    _ = printf("struct Target {uint32_t bit; float left,top,right,bottom;};\nconstexpr Target targets[]={\n");
+    inline for (@typeInfo(routing.Button).@"enum".field_names) |name| {
+        const button = @field(routing.Button, name);
+        const b = @field(ui, name).bounds(true);
+        _ = printf("    {%uu,%.9ef,%.9ef,%.9ef,%.9ef},\n", routing.bit(button), @as(f64, b[0]), @as(f64, b[1]), @as(f64, b[2]), @as(f64, b[3]));
+    }
+    _ = printf("}; }\n");
 }
 
 const shapes = @import("shapes.zig");
@@ -138,6 +151,7 @@ fn editorEnums() void {
 }
 
 fn constants() void {
+    touchMenu();
     _ = printf("// game_constants.h\n#pragma once\n#include <stdint.h>\nnamespace view_size {\n");
     inline for (.{ "width", "height", "fullWidth", "fullHeight", "cx", "cy" }) |name|
         _ = printf("constexpr int " ++ name ++ "=%d;\n", @as(c_int, @field(view, name)));

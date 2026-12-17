@@ -27,8 +27,40 @@ static void viewport() {
         assert(b.x>a.x && b.y>a.y);
     }
 }
+static void touchTargets(){
+    assert(menuPress(touch_menu::anywhere,{400,380}));
+    for(const auto &r:touch_menu::targets){
+        assert(!menuPress(0,{r.left,r.top}));
+        assert(menuPress(r.bit,{r.left,r.top}));
+        assert(!menuPress(r.bit,{r.right,r.top}));
+        assert(!menuPress(r.bit,{r.left,r.bottom}));
+    }
+}
+static void longSwipe(){
+    PointerBatch samples;
+    Input in{};
+    point(in,samples,{0,50},1);
+    const size_t last=2*samples.points.size()+7;
+    size_t next=1,segments=0;
+    while(next<=last){
+        samples.clear();
+        while(!samples.full() && next<=last){
+            point(in,samples,{float(next),50},next==last?2:0);
+            ++next;
+        }
+        assert(samples.points[0].x==float(segments));
+        for(size_t i=1;i<samples.count;++i){
+            ++segments;
+            assert(samples.points[i].x==float(segments));
+        }
+        assert(in.released==(next>last));
+    }
+    assert(segments==last && !in.down);
+}
 int main(){
     viewport();
+    touchTargets();
+    longSwipe();
     for(bool moveFirst : {true,false})for(bool liftMoveFirst : {true,false}){
         Fingers f;
         Input in{};
@@ -65,18 +97,18 @@ int main(){
     }
     Fingers fingers;
     Input input{};
-    std::vector<PointerSample> samples;
+    PointerBatch samples;
     assert(fingers.route(input,1,true,false,false,343,595));
     point(input,samples,{343,595},1);
     point(input,samples,{382,610},0);
-    assert(samples.size()==2);
+    assert(samples.count==2);
     assert(fingers.route(input,2,true,false,false,1024,608,true));
     point(input,samples,{1024,608},1);
-    assert(samples.empty() && input.pressX==1024 && input.pressY==608);
+    assert(!samples.count && input.pressX==1024 && input.pressY==608);
     assert(!fingers.route(input,1,false,true,false,343,595));
     assert(fingers.pointer==2 && fingers.route(input,2,false,true,false,1024,608));
     point(input,samples,{1024,608},2);
-    assert(samples.size()==2 && samples.front().x==1024 && samples.back().x==1024);
+    assert(samples.count==2 && samples.points[0].x==1024 && samples.points[1].x==1024);
     // The replacement is restricted to button presses. A second finger
     // cannot take control of a held shot or cause it to fire.
     assert(fingers.route(input,3,true,false,false,680,305));
@@ -85,4 +117,5 @@ int main(){
     assert(fingers.route(input,3,false,true,false,680,305));
     puts("PASS drawable crop, phone touch coordinates and menu ownership");
     puts("PASS two-finger routing, both press and lift orders, crossing, cancellation and menu");
+    puts("PASS generated touch edges and continuous swipe across three input batches");
 }

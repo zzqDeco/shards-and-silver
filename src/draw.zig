@@ -19,6 +19,7 @@ pub const Frame = extern struct {
     quit: c_int,
     mouseLook: c_int = 0,
     walkTouch: c_int = 0,
+    menuMask: u32 = 0,
     failure: ?[*:0]const u8 = null,
 };
 pub const Input = extern struct {

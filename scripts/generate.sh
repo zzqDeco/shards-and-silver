@@ -11,9 +11,12 @@ root=Path(sys.argv[1])
 glsl,limits=(root/'generated.txt').read_text().split('// limits.h\n')
 limits,geometry=limits.split('// geometry.h\n')
 geometry,abi=geometry.split('// abi.h\n')
-abi,constants=abi.split('// game_constants.h\n')
+abi,probe=abi.split('// probe_abi.h\n')
+probe,menu=probe.split('// touch_menu.h\n')
+menu,constants=menu.split('// game_constants.h\n')
 constants,wire=constants.split('// wire.go\n')
 for name,code in [('layout.glsl',glsl),('scene_limits.h',limits),('abi.h',abi),
+                  ('probe_abi.h',probe),('touch_menu.h',menu),
                   ('geometry.h',geometry),('game_constants.h',constants),('wire.go',wire)]:
     path=root/name
     if not path.exists() or path.read_text()!=code:
