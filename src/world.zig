@@ -38,7 +38,7 @@ fn room(g: *const r.Game) void {
     hall.room(g);
     knights.keeper(layout.keeper, g.clock, g.phase != .opening and g.phase != .welcome and g.phase != .returning, if (g.phase == .welcome) g.inn.reply else 0);
     hall.overhead(g.clock);
-    if (g.phase != .opening or d.scene.eye[2] < 19) {
+    if (g.phase != .opening or d.scene.eye[2] < layout.south + 1) {
         for (0..@import("inn.zig").desks.len) |i| @import("table.zig").lobby(i);
     }
 }
@@ -97,6 +97,50 @@ pub fn draw(g: *r.Game, dt: f32) void {
         piece(g, i, d.rigid(g.bodies[i].pose), true);
     }
     for (d.scene.out.vertices[first..d.scene.out.count]) |*vertex| vertex.rgba = (vertex.rgba & 0xffffff) | (36 << 24);
+}
+
+test "scene glass edges, oak planks and camera lights follow the shared room layout" {
+    const close = std.testing.expectApproxEqAbs;
+    const vertices = try std.testing.allocator.alloc(d.Vertex, d.vertexLimit);
+    defer std.testing.allocator.free(vertices);
+    defer d.scene = .{};
+    var frame = d.Frame{ .vertices = vertices.ptr, .count = 0, .split = 0, .camera = undefined, .quit = 0 };
+    var g = r.Game{ .phase = .welcome };
+    @import("journey.zig").enter(&g).show(&g, &frame);
+    try std.testing.expectEqualSlices(f32, &@as([3]f32, layout.key), frame.camera.key[0..3]);
+    hall.room(&g);
+    for (layout.panes) |window| {
+        var lower: f32 = 100;
+        var upper: f32 = -100;
+        var width: f32 = 0;
+        for (vertices[0..frame.count]) |vertex| {
+            if (vertex.kind != d.fl(@backingInt(d.Mat.pane))) continue;
+            const p = @as(d.V, vertex.p) - window.p;
+            const along = @abs(d.dot(p, window.x));
+            if (@abs(d.dot(p, window.z)) > 0.5 or along > layout.window.radius + 0.1) continue;
+            lower = @min(lower, p[1]);
+            upper = @max(upper, p[1]);
+            width = @max(width, along);
+        }
+        try close(@as(f32, layout.window.sill), lower, 1e-5);
+        try close(@as(f32, layout.window.spring + layout.window.radius), upper, 1e-5);
+        try close(@as(f32, layout.window.radius), width, 1e-5);
+    }
+    for (@import("inn.zig").desks, 0..) |desk, i| {
+        g.inn.mode = desk.mode;
+        g.phase = .wait;
+        @import("journey.zig").enter(&g).show(&g, &frame);
+        const light: [3]f32 = layout.tables[i].p + layout.tableKey;
+        try std.testing.expectEqualSlices(f32, &light, frame.camera.key[0..3]);
+        @import("table.zig").lobby(i);
+        var extent = d.zero;
+        for (vertices[0..frame.count]) |vertex| {
+            if (vertex.kind == d.fl(@backingInt(d.Mat.oak))) extent = @max(extent, @abs(@as(d.V, vertex.p) - layout.tables[i].p));
+        }
+        try close(@as(f32, layout.halfW * layout.tableScale), extent[0], 1e-5);
+        try close(@as(f32, (layout.halfL - 0.006) * layout.tableScale), extent[2], 1e-5);
+    }
+    try std.testing.expect(frame.failure == null);
 }
 
 test "scene keeps all four seats level and rotates the serving wave with the viewer" {

@@ -24,13 +24,15 @@ pub fn main() void {
     vector("shadowCenter", l.shadowCenter);
     vector("shadowExtent", l.shadowExtent);
     vector("firePoint", l.firePoint);
-    vector("wheelPoint", l.wheel.move(0, 0.537, 0).p);
-    vector("barBounce", l.bar.move(0, 0.48, 0).p);
+    vector("wheelPoint", l.wheelPoint);
+    vector("barBounce", l.barBounce);
+    vector("barFacing", l.bar.z);
     lights("porch", &l.porch, 0);
     lights("backLights", &l.backLights, 0);
     lights("barLights", &l.barLights, 0);
-    lights("panes", &(l.westWindows ++ l.eastWindows ++ l.northWindows ++ l.southWindows), 1.876);
-    _ = printf("const float southWall=%.4f,nearPlane=%.5f;\n", @as(f64, l.south), @as(f64, l.near));
+    lights("panes", &l.panes, l.window.light);
+    _ = printf("const float paneRadius=%.9g,paneSpring=%.9g,paneSill=%.9g;\n", @as(f64, l.window.radius), @as(f64, l.window.spring - l.window.light), @as(f64, l.window.sill - l.window.light));
+    _ = printf("const float roomFloor=%.9g,southWall=%.9g,nearPlane=%.9g;\n", @as(f64, l.floor), @as(f64, l.south), @as(f64, l.near));
     const materials = @typeInfo(d.Mat).@"enum";
     inline for (materials.field_names, materials.field_values) |name, value| {
         _ = printf("const float ");

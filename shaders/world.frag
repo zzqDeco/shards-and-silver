@@ -160,9 +160,9 @@ void main(){
         // Diffuse light bounced up from the waxed bar reaches under the
         // keeper's brim, even where it cuts off the overhead lanterns.
         vec3 bounce=barBounce-pos;
-        light+=vec3(.79,.52,.29)*max(-n.x,0.)/(1.+.63*dot(bounce,bounce));
+        light+=vec3(.79,.52,.29)*max(dot(n,barFacing),0.)/(1.+.63*dot(bounce,bounce));
         vec3 night=vec3(.104,.195,.338)+vec3(.14,.26,.41)*(.45*sky+.65*rim);
-        night+=vec3(1.28,.60,.19)*(lantern(porch[0]-pos)+lantern(porch[1]-pos));
+        for(int i=0;i<porch.length();i++)night+=vec3(1.28,.60,.19)*lantern(porch[i]-pos);
         light=mix(light,night,outside);
         light*=1.-vec3(.58,.50,.35)*rafters;
         light=mix(light,floor(light*8.+.5)/8.,.52);
@@ -186,8 +186,8 @@ void main(){
     float aura=0.;
     for(int i=0;i<backLights.length();i++)aura+=haze(backLights[i],view,dist,1.28);
     for(int i=0;i<barLights.length();i++)aura+=haze(barLights[i],view,dist,1.29);
-    if(c.eye.z>17.) {
-        for(int i=0;i<2;i++)aura+=.76*haze(porch[i],view,dist,.86);
+    if(c.eye.z>southWall-1.) {
+        for(int i=0;i<porch.length();i++)aura+=.76*haze(porch[i],view,dist,.86);
     }
     aura+=1.43*haze(firePoint,view,dist,2.45);
     rgb+=vec3(.57,.214,.026)*aura*(1.-rgb);
