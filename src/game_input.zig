@@ -15,7 +15,8 @@ pub fn menu(game: *const r.Game, board: *const r.Game, locked: bool, x: f32, y: 
     switch (game.phase) {
         .choose, .finish, .settle => return true,
         .welcome => return game.inn.mode != .floor or toolbar or ui.language.contains(x, y, true) or
-            ui.pause.contains(x, y, true) or (ui.interact.contains(x, y, true) and game.inn.nearby() != null),
+            ui.pause.contains(x, y, true) or (game.lesson.step != .off and ui.skipStory.contains(x, y, true)) or
+            (ui.interact.contains(x, y, true) and game.inn.target(game.lesson.step) != null),
         .wait => {
             if (board.drag or board.controls.precision or (board.controls.orbit and board.controls.pulled)) return false;
             return toolbar or ui.back.contains(x, y, true) or

@@ -102,9 +102,15 @@ pub const State = struct {
         return .{ .pos = self.pos, .yaw = self.yaw, .pitch = self.pitch };
     }
     pub fn nearby(self: *const State) ?Seat {
+        return self.target(.off);
+    }
+    // Offer the exact same seat for a prompt, a touch and the E key.
+    pub fn target(self: *const State, step: @import("lesson.zig").Step) ?Seat {
         var best: f32 = math.inf(f32);
         var nearest: ?Seat = null;
         for (freeSeats) |seat| {
+            if (step == .entrance and seat.mode != .gift) continue;
+            if (step == .table and seat.mode != .online) continue;
             const gap = distance2(self.pos, seat.pos);
             if (gap < seat.reach * seat.reach and gap < best) {
                 nearest = seat;
@@ -221,7 +227,7 @@ pub fn tick(g: *r.Game, in: d.Input) void {
                 return;
             }
             if (use or (press and in.touch != 0 and ui.interact.hot(in))) {
-                if (self.nearby()) |seat| return self.interact(seat);
+                if (self.target(g.lesson.step)) |seat| return self.interact(seat);
             }
             walk(self, in);
         },

@@ -549,7 +549,7 @@ fn aimCue(g: *const r.Game, input: d.Input) void {
 }
 
 pub fn overlay(g: *const r.Game, input: d.Input) void {
-    if (g.help or g.controls.cancelled or g.awaitingBoard()) return;
+    if (g.help or g.controls.cancelled or g.awaitingBoard() or g.lesson.step == .ending or g.lesson.step == .choice) return;
     if (g.phase == .settle and g.time < 1.5) {
         coins(g);
         return;
