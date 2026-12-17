@@ -36,6 +36,9 @@ const Rig = struct {
     fn target(self: Rig) V {
         return self.pivot + facing(self.yaw) * s(self.ahead);
     }
+    fn view(self: Rig) journey.View {
+        return .{ .eye = self.eye(), .yaw = self.yaw, .pitch = std.math.atan2(self.rise, self.back + self.ahead), .zoom = self.zoom };
+    }
     // Translate the lens in its image plane. The point of contact keeps
     // exactly the same screen coordinates while the eye turns and descends.
     fn pin(self: *Rig, hit: V, pixel: d.Point) void {
@@ -66,20 +69,52 @@ pub const State = struct {
     setupStart: journey.View = undefined,
     fromRange: ?journey.View = null,
     previousTurn: Rig = initial,
+    puzzleSeat: Rig = initial,
+    lastLine: ?struct { view: journey.View, time: f32 } = null,
     exchange: f32 = 0,
     lean: struct { active: bool = false, start: Rig = initial, elapsed: f32 = 0, duration: f32 = 0, spin: f32 = 0 } = .{},
     gesture: struct { reach: f32 = 0, contact: V = d.zero, tension: f32 = 0 } = .{},
 
     pub fn enter(self: *State, g: *const r.Game, next: r.State) void {
-        if (next == .setting) self.setupStart = if (g.phase == .finish) self.previousView else journey.guests(g, r.arriveSeconds);
+        if (next == .setting) self.setupStart = switch (g.phase) {
+            .finish, .settle => self.previousView,
+            .aim, .rolling => self.rig.view(),
+            .welcome => journey.tableStart(g),
+            else => journey.guests(g, r.arriveSeconds),
+        };
+        if (next == .settle and g.lesson.onBoard()) {
+            self.previousTurn = self.rig;
+            self.setupStart = self.rig.view();
+            self.gesture = .{};
+        }
         if (next == .aim) {
             self.lean = .{};
             self.gesture = .{};
+            if (g.lesson.onBoard()) {
+                // A miss may send the pawn off the far edge. Return to the
+                // initial lie, including the duel's shorter starting lane.
+                if (g.phase == .setting) self.puzzleSeat = self.rig;
+                if (g.phase == .settle and g.time < 1.04) self.lean = .{ .start = self.rig, .duration = 0.46 };
+            }
             if (g.phase == .rolling or (g.phase == .setting and g.player != g.localPlayer())) {
                 self.previousTurn = self.rig;
                 self.exchange = swapTime;
             }
         }
+    }
+
+    // Skipping a line should end the performance immediately but still let
+    // the player's gaze settle on the calendar or the final choices.
+    fn conversation(self: *State, g: *const r.Game, view: journey.View) journey.View {
+        switch (g.lesson.step) {
+            .bar, .ending => self.lastLine = .{ .view = view, .time = g.lesson.time },
+            .table, .choice => if (self.lastLine) |from| {
+                if (g.lesson.time < 0.42) return from.view.blend(view, ease(g.lesson.time / 0.42));
+                self.lastLine = null;
+            },
+            else => self.lastLine = null,
+        }
+        return view;
     }
 };
 
@@ -237,9 +272,8 @@ pub fn update(g: *r.Game, f: *d.Frame, dt: f32) void {
         .opening, .welcome, .choose, .walk, .wait, .arrive, .setting => {
             if (g.phase == .setting) {
                 g.camera.rig = seat(g, g.localPlayer());
-                const seated = journey.View.toward(g.camera.rig.eye(), g.camera.rig.target(), g.camera.rig.zoom);
-                g.camera.previousView = journey.setting(g, g.camera.setupStart).blend(seated, ease(1 - (r.setSeconds - g.time) / 0.83));
-            } else g.camera.previousView = journey.enter(g);
+                g.camera.previousView = journey.setting(g, g.camera.setupStart).blend(g.camera.rig.view(), ease(1 - (r.setSeconds - g.time) / 0.83));
+            } else g.camera.previousView = g.camera.conversation(g, journey.enter(g));
             g.camera.previousView.show(g, f);
             g.camera.exchange = 0;
             g.camera.gesture = .{};
@@ -266,11 +300,21 @@ pub fn update(g: *r.Game, f: *d.Frame, dt: f32) void {
             if (g.time > 0) g.camera.rig = tracking(g, dt);
         },
         .settle, .finish => {
-            g.camera.rig = g.camera.rig.blend(seat(g, g.localPlayer()), 1 - @exp(-dt * 3));
+            if (g.lesson.step == .ending or g.lesson.step == .choice) {
+                const view = journey.farewell(g, g.camera.setupStart);
+                g.camera.previousView = g.camera.conversation(g, view);
+                g.camera.previousView.show(g, f);
+                return;
+            }
+            if (g.lesson.onBoard()) {
+                const back = ease((g.lesson.beatTime - 0.06) / 0.98);
+                g.camera.rig = g.camera.previousTurn.blend(g.camera.puzzleSeat, back);
+                g.camera.rig.rise += 1.44 * @sin(back * d.pi);
+                g.camera.setupStart = g.camera.rig.view();
+            } else g.camera.rig = g.camera.rig.blend(seat(g, g.localPlayer()), 1 - @exp(-dt * 3));
         },
     }
-    const shot = g.camera.rig;
-    g.camera.previousView = .{ .eye = shot.eye(), .yaw = shot.yaw, .pitch = std.math.atan2(shot.rise, shot.back + shot.ahead), .zoom = shot.zoom };
+    g.camera.previousView = g.camera.rig.view();
     g.camera.previousView.show(g, f);
 }
 
@@ -310,5 +354,130 @@ test "scene preserves framing around all four seats and both spectator sides" {
             const watching = aimed(&g, 3);
             try close(0.90 * lateral, turn(home.yaw, watching.yaw), 0.00001);
         }
+    }
+}
+
+fn sameView(a: journey.View, b: journey.View) !void {
+    const close = std.testing.expectApproxEqAbs;
+    try std.testing.expect(d.dot(a.eye - b.eye, a.eye - b.eye) < 0.000001);
+    try close(@as(f32, 0), turn(a.yaw, b.yaw), 0.00001);
+    try close(a.pitch, b.pitch, 0.00001);
+    try close(a.zoom, b.zoom, 0.00001);
+}
+
+test "scene opening leaves the keeper and the first bar stool in view without turning the player away" {
+    var g = r.Game{ .time = r.openSeconds, .lesson = .{ .step = .entrance } };
+    const before = journey.enter(&g);
+    g.enter(.welcome);
+    try sameView(before, journey.enter(&g));
+    const mark = @import("layout.zig").keeper.p - g.inn.pos;
+    try std.testing.expect(@abs(turn(g.inn.yaw, std.math.atan2(mark[0], -mark[2]))) < 0.55);
+    const stool = r.barSeat.p - g.inn.pos;
+    try std.testing.expect(@abs(turn(g.inn.yaw, std.math.atan2(stool[0], -stool[2]))) < 0.05);
+}
+
+test "scene looks from the pour to each speaker and fast forward preserves the displayed frame" {
+    const expect = std.testing.expect;
+    var g = r.Game{ .phase = .welcome, .inn = .{ .sit = 1, .mode = .gift }, .lesson = .{ .step = .entrance, .time = 45 } };
+    var frame: d.Frame = undefined;
+    defer d.scene = .{};
+    update(&g, &frame, 0);
+    const seated = g.camera.previousView;
+    g.lesson = .{ .step = .bar };
+    update(&g, &frame, 0);
+    try sameView(seated, g.camera.previousView);
+    for ([_]f32{ 1.67, 3.35, 5.32, 6.85 }, [_]V{
+        v(0.49, 0.765, 0.43), v(0, 1.34, -1.40), v(-2.30, 2.28, -1.72), v(0, 1.34, -1.40),
+    }) |time, mark| {
+        g.lesson.time = time;
+        update(&g, &frame, 0);
+        const p = d.project(r.bar.at(mark));
+        try expect(p.x > 390 and p.x < 890 and p.y > 120 and p.y < 552);
+    }
+    const before = g.camera.previousView;
+    g.lesson = .{ .step = .table };
+    update(&g, &frame, 0);
+    try sameView(before, g.camera.previousView);
+    g.lesson.time = 0.5;
+    update(&g, &frame, 0);
+    try sameView(journey.enter(&g), g.camera.previousView);
+}
+
+test "scene lesson preserves the selected chair, the retry, the next layout and the farewell" {
+    const inn = @import("inn.zig");
+    const expect = std.testing.expect;
+    var frame: d.Frame = undefined;
+    defer d.scene = .{};
+    for (inn.desks[0].chairs()) |chair| {
+        var g = r.Game{
+            .phase = .welcome,
+            .inn = .{ .sit = 1, .mode = .online, .seat = chair },
+            .training = true,
+            .lesson = .{ .step = .table },
+        };
+        update(&g, &frame, 0);
+        const hallEye = d.scene.eye;
+        const hallLook = d.scene.front;
+        for ([_]@import("lesson.zig").Step{ .silver, .duel, .shards }) |step| {
+            const start = @import("puzzles.zig").layout(step).?[0].?.p;
+            g.bodies[0] = .{ .id = 1, .kind = .crest, .dim = d.Y, .pose = .{ .x = start[0], .y = start[1], .z = start[2], .qx = 0, .qy = 0, .qz = 0, .qw = 1, .speed = 0 } };
+            const from = g.camera.previousView;
+            g.lesson = .{ .step = step };
+            g.enter(.setting);
+            update(&g, &frame, 0);
+            if (step == .silver) {
+                const delta = r.stage(&g).at(d.scene.eye) - hallEye;
+                try expect(d.dot(delta, delta) < 0.000001 and d.dot(d.norm(r.stage(&g).dir(d.scene.front)), hallLook) > 0.9999);
+            } else try sameView(from, g.camera.previousView);
+            g.time = r.setSeconds;
+            update(&g, &frame, 0);
+            const ready = g.camera.previousView;
+            g.enter(.aim);
+            update(&g, &frame, 0);
+            try sameView(ready, g.camera.previousView);
+            try expect(d.visible(start));
+            g.enter(.rolling);
+            g.time = 1;
+            g.bodies[0].pose.z = -7;
+            update(&g, &frame, 0.5);
+            const shot = g.camera.previousView;
+            g.camera.gesture.reach = 1;
+            g.enter(.settle);
+            g.lesson.beat = .miss;
+            update(&g, &frame, 0);
+            try sameView(shot, g.camera.previousView);
+            try expect(g.camera.gesture.reach == 0);
+            g.lesson.beatTime = 0.27;
+            update(&g, &frame, 0);
+            const retry = g.camera.previousView;
+            g.bodies[0].pose.z = start[2];
+            g.enter(.aim);
+            update(&g, &frame, 0);
+            try sameView(retry, g.camera.previousView);
+            update(&g, &frame, 0.5);
+            try sameView(ready, g.camera.previousView);
+            g.enter(.settle);
+            g.lesson.beat = .win;
+            g.lesson.beatTime = 1.24;
+            update(&g, &frame, 0);
+        }
+        const result = g.camera.previousView;
+        g.lesson = .{ .step = .ending };
+        update(&g, &frame, 0);
+        try sameView(result, g.camera.previousView);
+        for ([_]f32{ 1.83, 3.7, 5.31 }, [_]V{ v(1.44, 1.36, -3.60), v(-3.79, 2.28, -2.20), v(1.44, 1.36, -3.60) }) |time, mark| {
+            g.lesson.time = time;
+            update(&g, &frame, 0);
+            const p = d.project(mark / s(inn.tableScale));
+            try expect(p.x > 328 and p.x < 952 and p.y > 90 and p.y < 445);
+        }
+        const glare = g.camera.previousView;
+        g.lesson = .{ .step = .choice };
+        update(&g, &frame, 0);
+        try sameView(glare, g.camera.previousView);
+        g.lesson = .{};
+        g.enter(.setting);
+        update(&g, &frame, 0);
+        try sameView(glare, g.camera.previousView);
     }
 }

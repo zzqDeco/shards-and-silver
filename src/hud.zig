@@ -436,7 +436,7 @@ fn cancelTarget(g: *const r.Game, in: d.Input) void {
 
     // A fingertip can cover the middle of the target after the pull locks.
     const lift = locked and in.touch != 0;
-    const x = if (lift) p.x else if (locked) p.x - 61 else p.x - 37;
+    const x = if (lift) p.x else p.x - 58;
     const step: f32 = if (lift) 6 else 4;
     for (0..7) |i| {
         const t = fl(i) - 3;

@@ -278,7 +278,7 @@ pub const Game = struct {
         if (state == .welcome) {
             var hall = g.resetPreserving();
             if (g.phase == .opening) hall.lesson = g.lesson;
-            hall.inn = if (g.phase == .returning) g.inn.standing() else if (g.phase == .opening) .{} else g.inn;
+            hall.inn = if (g.phase == .returning) g.inn.standing() else if (g.phase == .opening) innScene.State.arrival(g.lesson.step) else g.inn;
             hall.net = g.net;
             hall.phase = .welcome;
             hall.nextTable = g.nextTable;

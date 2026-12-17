@@ -16,6 +16,8 @@ const iron = 0x344156;
 const brass = 0xbc7637;
 const gold = 0xedb35d;
 const timber = 0x492321;
+const powder = 0xe6f2ff;
+const ice = 0x92b3d5;
 const stone = [_]u32{ 0x685a62, 0x64525a, 0x685258, 0x756468, 0x786368, 0x605366 };
 
 fn hinge(t: T, length: f32) void {
@@ -94,6 +96,10 @@ fn window(t: T) void {
     }
     for (r.sides) |s| {
         rect(t, 0, 1.314 * s, 0.147, 3.221, 0.214, 0.559, stone[3], .stone);
+        for (0..7) |i| {
+            const h = 0.047 + 0.067 * d.rand(i + 24);
+            rect(t, (fl(i) - 3) * 0.45, 1.314 * s + 0.104 + h / 2, 0.361, 0.45, h, 0.172, powder, .flat);
+        }
         const shutter = t.move(s * 1.357, 0, 0.216).yaw(-s * 0.621);
         for (0..3) |i| rect(shutter, (fl(i) + 0.5) * 0.275 * s, 0, 0, 0.262, 2.433, 0.124, 0x34484f, .beam);
         for (r.sides) |side| rect(shutter, s * 0.413, side * 0.774, 0.071, 0.834, 0.142, 0.087, iron, .metal);
@@ -113,9 +119,42 @@ fn innSign(t: T, time: f32) void {
     m.badge(disc.move(0, 0.166, 0), 0, 0.124, 0xffdf92);
 }
 
-fn street(g: *const r.Game) void {
+// The wind carries snow in from beyond the eaves. Keep the flakes in
+// world space so the player walks past them on the way to the sheltered door.
+fn snowfall(time: f32) void {
+    for (0..288) |i| {
+        const n = 5 * i;
+        const phase = d.tau * d.rand(n);
+        const weight = d.rand(n + 2);
+        const fall = @mod(9.1 * d.rand(n + 1) + time * (0.73 + 0.44 * weight), 9.1);
+        const sway = @sin(time * 1.49 + phase);
+        const x = 12 * (d.rand(n + 3) - 0.5) + 0.18 * (fall - 4.55) + 0.17 * sway;
+        const z = 3.37 + 4.88 * d.rand(n + 4) - 0.216 * fall + 0.07 * @sin(time * 0.78 + phase);
+        const p = layout.facade.move(x, 6.69 - fall, z).p;
+        if (!d.visible(p)) continue;
+        const depth = d.dot(p - d.scene.eye, d.scene.front);
+        if (depth <= 0.9) continue;
+        // Small square crystals, with a stepped outline on the larger ones.
+        // Taper the nearest flakes before they can fill the lens.
+        const size = (0.008 + 0.011 * weight) * d.ease((depth - 0.9) / 1.32);
+        const a = d.scene.right * d.s(size);
+        const b = d.scene.up * d.s(size);
+        if (i % 7 == 0) {
+            const arm = d.s(1.5);
+            const core = d.s(0.5);
+            crystal(p, a * arm, b * core, powder);
+            crystal(p, a * core, b * arm, powder);
+        } else crystal(p, a, b, if (i % 3 == 0) 0x97a9b3 else 0xc0d5de);
+    }
+}
+
+fn crystal(p: d.V, a: d.V, b: d.V, color: u32) void {
+    d.quad(p - a - b, p + a - b, p + a + b, p - a + b, color, .lit);
+}
+
+fn street(time: f32) void {
     const wall = layout.facade;
-    // Rain-dark cobbles, broken rows and slivers of reflected window light.
+    // Foot traffic has worn through to wet stone down the middle of the lane.
     rect(wall, 0, -2.587, 4.4, 22, 0.217, 9.81, black, .stone);
     for (0..14) |row| for (0..18) |i| {
         const n = row * 18 + i;
@@ -123,9 +162,22 @@ fn street(g: *const r.Game) void {
         const z = fl(row) * 0.621 + 0.192;
         const p = wall.move(x, -2.501 + d.rand(n) * 0.026, z);
         box(p, 1.07, 0.113, 0.592, stone[(i * 7 + row) % stone.len], .stone);
-        if (d.rand(n * 3) > 0.64) {
-            const warm = @abs(x + 2.8) < 0.82 or @abs(x - 2.56) < 0.72;
-            rect(p, 0, 0.061, 0.137, 0.236 + d.rand(n * 5) * 0.552, 0.006, 0.017 + d.rand(n) * 0.084, if (warm) 0xc77a36 else 0x405d71, .lit);
+        const edge = 0.84 + 0.39 * d.rand(n * 3) + 0.09 * @sin(z * 1.62);
+        const width = @min(1.11, @abs(x) + 0.555 - edge);
+        if (width > 0.03) {
+            const h = 0.046 + 0.116 * d.clamp((@abs(x) - 1) * 0.47) + 0.031 * d.rand(n * 7);
+            const bank = (1.11 - width) / 2;
+            rect(p, if (x < 0) -bank else bank, 0.052 + h / 2, 0, width, h, 0.621, if (width < 1.11) ice else powder, .foam);
+            // Alternate heel and toe prints in the packed edge of the trail.
+            const side = r.sides[row % 2];
+            const offset = -1.57 + 0.09 * side + 0.039 * @sin(z) - x;
+            if (@abs(offset) < 0.45 and row > 0) {
+                const boot = p.move(offset, 0.054 + h, 0).yaw(-0.12 * side);
+                rect(boot, 0, 0, -0.076, 0.153, 0.006, 0.184, 0x728eae, .foam);
+                rect(boot, 0, 0, 0.117, 0.129, 0.006, 0.106, 0x7187a4, .foam);
+            }
+        } else if (d.rand(n * 3) > 0.64) {
+            rect(p, 0, 0.061, 0.137, 0.236 + d.rand(n * 5) * 0.552, 0.006, 0.017 + d.rand(n) * 0.084, if (x > 0) 0xa66b39 else 0x405d71, .lit);
         }
     };
     for (r.sides) |s| {
@@ -143,7 +195,7 @@ fn street(g: *const r.Game) void {
         }
         const lamp = layout.porch[@intFromBool(s > 0)];
         const scale: f32 = if (s < 0) 0.711 else 0.845;
-        m.lamp(lamp.scale(scale), g.clock);
+        m.lamp(lamp.scale(scale), time);
         rect(lamp, 0, 2.814 * scale, -0.291, 0.118, 0.115, 1.33, iron, .metal);
         for (0..9) |i| {
             const p = wall.move(1.886 * s, fl(i) * 0.659 - 2.141, 0.016);
@@ -162,11 +214,17 @@ fn street(g: *const r.Game) void {
         rect(wall, x, 4.739, 0.976, 0.176, 0.434, 1.11, 0x362434, .beam);
         rect(wall, x, 5.66, 0.778, 0.142, 1.711, 0.187, timber, .beam);
     }
-    box(wall.move(0, 5.369, 1.317).pitch(0.382), 22, 0.256, 3.05, 0x363448, .wood);
-    innSign(wall.move(-3.888, 1.394, 1.127).scale(0.693), g.clock);
-    for ([_]d.V{ d.v(-4.364, -2.435, 1.94), d.v(-5.466, -2.433, 1.14), d.v(4.046, -2.443, 1.294) }) |p| m.barrel(wall.move(p[0], p[1], p[2]));
+    const roof = wall.move(0, 5.369, 1.317).pitch(0.382);
+    box(roof, 22, 0.256, 3.05, 0x363448, .wood);
+    rect(roof, 0, 0.197, 0, 22, 0.15, 3.14, powder, .flat);
+    innSign(wall.move(-3.888, 1.394, 1.127).scale(0.693), time);
+    for ([_]d.V{ d.v(-4.364, -2.435, 1.94), d.v(-5.466, -2.433, 1.14), d.v(4.046, -2.443, 1.294) }) |p| {
+        const barrel = wall.move(p[0], p[1], p[2]);
+        m.barrel(barrel);
+        d.tube(barrel.move(0, 1.757, 0), 0.581, 0.516, 0.081, 12, powder, .flat);
+    }
     // The alley turns on each side. A roof and two returns fill the outer
-    // corners of the wide phone frame and stop the rain at the eaves.
+    // corners of the wide phone frame.
     for (r.sides) |s| {
         const side = wall.move(6.88 * s, 0, 5.783).yaw(-s * 1.35);
         box(side, 6.91, 12.8, 0.413, 0x373145, .stone);
@@ -175,13 +233,7 @@ fn street(g: *const r.Game) void {
         rect(side, 0, 0.822, 0.401, 6.98, 0.24, 0.423, timber, .wood);
     }
     rect(wall, 0, 7.145, 0, 25, 2.679, 0.743, 0x1c2234, .stone);
-    for (0..112) |i| {
-        const k = d.rand(17 * i);
-        const y = @mod(7.09 * d.rand(5 * i) + g.clock * (6.66 + 1.93 * k), 7.09);
-        const rain = wall.move((d.rand(i * 7) - 0.5) * 12.73 - y * 0.167, 4.67 - y, 2.363 + d.rand(11 * i) * 3.916);
-        if (d.dot(rain.p - d.scene.eye, d.scene.front) > 1.1)
-            box(rain.roll(-0.166), 0.013, 0.142 + k * 0.172, 0.011, 0x4e6781, .lit);
-    }
+    if (d.scene.eye[2] > wall.p[2]) snowfall(time);
 }
 
 pub fn door(g: *const r.Game) void {
@@ -195,5 +247,5 @@ pub fn door(g: *const r.Game) void {
         for ([_]f32{ -1.94, 0.19, 2.324 }) |y| rect(frame, 1.89 * s, y, -0.057, 0.465, 0.182, 0.705, iron, .metal);
     }
     leaf(journey.door(g));
-    if (g.phase == .opening and d.scene.eye[2] > 17.58) street(g);
+    if (g.phase == .opening and d.scene.eye[2] > layout.south - 0.42) street(d.scene.out.camera.eye[3]);
 }

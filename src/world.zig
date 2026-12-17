@@ -4,23 +4,55 @@ const d = @import("draw.zig");
 const r = @import("rules.zig");
 const m = @import("models.zig");
 const knights = @import("knights.zig");
+const story = @import("story_actors.zig");
 const camera = @import("camera.zig");
 const staging = @import("staging.zig");
 const hall = @import("hall.zig");
 const player = @import("player.zig");
 
-fn piece(g: *const r.Game, index: usize, a: d.T, landed: bool) void {
+fn clearing(g: *const r.Game) f32 {
+    const act = g.lesson;
+    if (g.phase != .settle or !act.onBoard()) return 0;
+    if (act.departure != null) return act.lookingDown();
+    return switch (act.beat) {
+        .miss => d.clamp((act.beatTime - 0.85) / 0.25),
+        .win => if (act.step == .silver or act.step == .duel) d.clamp((act.beatTime - 0.88) / 0.36) else 0,
+        .play => 0,
+    };
+}
+
+// One transform per piece, including the second pass for translucent
+// blockers. Keep the settled physics poses intact for scoring and retries.
+fn piece(g: *const r.Game, index: usize, pose: d.T, landed: bool) void {
+    const u = clearing(g);
+    if (u >= 1) return;
+    const scale = 1 - d.ease((u - 0.08) / 0.73);
+    var a = pose;
+    if (u > 0) {
+        a = a.scale(scale);
+        a.p[1] += 0.43 * d.ease(u);
+        const spark = d.clamp((u - 0.31) / 0.69);
+        if (spark > 0) {
+            const size = 0.091 * @sin(d.pi * spark);
+            for (0..3) |i| {
+                const ray = (d.T{ .p = a.p }).yaw(d.tau * (d.fl(i) / 3 + d.rand(index)));
+                const mote = ray.move(0, spark * (0.09 + d.fl(i) * 0.119), 0.24 * spark);
+                d.box(mote.roll(0.78), size, size, size, if (i == 1) 0xffef9e else 0xffb637, .lit);
+            }
+        }
+        if (scale < 0.01) return;
+    }
     const b = g.bodies[index];
     const foot = d.tr(a.p[0], 0.012, a.p[2]);
     if (@abs(a.p[0]) < r.halfW - 0.25 and @abs(a.p[2]) < r.halfL - 0.25 and a.p[1] >= 0) {
         switch (b.kind) {
             .crest, .coin, .cup => {
-                const shade = d.clamp(1 - (a.p[1] - b.dim[1] * 0.5) * 0.72);
+                const shade = scale * d.clamp(1 - (a.p[1] - b.dim[1] * 0.5) * 0.72);
                 if (shade > 0) d.shadow(foot, b.dim[0] + 0.048, b.dim[0] + 0.048, @intFromFloat(shade * 109));
             },
             .log => if (b.pose.y < 0.34) {
                 const print = foot.yaw(std.math.atan2(-a.x[2], a.x[0]));
-                d.shadow(print, b.dim[0] * 0.53, b.dim[2] * 0.61, 73);
+                d.shadow(print, b.dim[0] * 0.53, b.dim[2] * 0.61, @intFromFloat(scale * 73));
             },
             .shard => {},
         }
@@ -36,7 +68,7 @@ fn piece(g: *const r.Game, index: usize, a: d.T, landed: bool) void {
 
 fn room(g: *const r.Game) void {
     hall.room(g);
-    knights.keeper(layout.keeper, g.clock, g.phase != .opening and g.phase != .welcome and g.phase != .returning, if (g.phase == .welcome) g.inn.reply else 0);
+    story.draw(g);
     hall.overhead(g.clock);
     if (g.phase != .opening or d.scene.eye[2] < 19) {
         for (0..@import("inn.zig").desks.len) |i| @import("table.zig").lobby(i);
@@ -70,7 +102,7 @@ pub fn draw(g: *r.Game, dt: f32) void {
     player.draw(g);
     var blockers: u32 = 0;
     for (g.bodies[0..g.n], 0..) |b, i| {
-        if (!b.alive) continue;
+        if (!b.alive or (i == 1 and story.collected(g))) continue;
         if (b.kind == .cup) {
             const id = b.local;
             if (!g.seated(id)) continue;
@@ -186,4 +218,58 @@ test "scene grounds guests and preserves the server mid-service on departure" {
     }
     try std.testing.expect(shadow);
     for (soles) |grounded| try std.testing.expect(grounded);
+}
+
+test "scene tutorial serves only live coins and waits for a hand before taking the crest" {
+    const expect = std.testing.expect;
+    const vertices = try std.testing.allocator.alloc(d.Vertex, d.vertexLimit);
+    defer std.testing.allocator.free(vertices);
+    defer d.scene = .{};
+    var frame = d.Frame{ .vertices = vertices.ptr, .count = 0, .split = 0, .camera = undefined, .quit = 0 };
+    d.cameraRoll(&frame, d.Z, d.zero, 1, 0, 0, 0, d.zero, d.X);
+    var g = r.Game{ .phase = .setting, .training = true, .lesson = .{ .step = .silver }, .n = r.bodyCount };
+    for (0..r.coinValues.len) |i| {
+        g.bodies[r.coinIndex(i)] = .{ .id = 0, .kind = .coin, .local = i, .dim = d.Y, .pose = std.mem.zeroes(d.Pose), .alive = false };
+    }
+    knights.server(&g, 0.71);
+    const empty = frame.count;
+    frame.count = 0;
+    g.bodies[r.coinIndex(0)].alive = true;
+    knights.server(&g, 0.71);
+    const one = frame.count;
+    frame.count = 0;
+    const tray = staging.inRoom(&g, staging.service(&g, 0.71).tray);
+    m.coin(staging.trayCoin(tray, 0), 0);
+    try expect(one == empty + frame.count);
+    const placement = (@import("puzzles.zig").layout(.shards) orelse unreachable)[1].?.p;
+    g.bodies[1] = .{ .id = 1, .kind = .crest, .local = 1, .dim = d.Y, .pose = .{ .x = placement[0], .y = placement[1], .z = placement[2], .qx = 0, .qy = 0, .qz = 0, .qw = 1, .speed = 0 } };
+    g.phase = .settle;
+    for (@import("inn.zig").desks[0].chairs()) |chair| {
+        g.inn.seat = chair;
+        g.lesson = .{ .step = .ending, .time = 0.61 };
+        try expect(!story.collected(&g));
+        g.lesson.time = 1.25;
+        try expect(story.collected(&g));
+        g.lesson = .{ .step = .choice };
+        try expect(story.collected(&g));
+    }
+    g.bodies[1].alive = false;
+    try expect(!story.collected(&g));
+    g.bodies[1].alive = true;
+    g.bodies[1].pose.z = 0;
+    try expect(!story.collected(&g));
+    try expect(frame.failure == null);
+}
+
+test "scene tutorial clears only spent attempts and preserves the final shot" {
+    var g = r.Game{ .phase = .settle, .lesson = .{ .step = .silver, .beat = .win, .beatTime = 0.88 } };
+    try std.testing.expect(clearing(&g) == 0);
+    g.lesson.beatTime = 1.07;
+    try std.testing.expect(clearing(&g) > 0 and clearing(&g) < 1);
+    g.lesson.step = .shards;
+    try std.testing.expect(clearing(&g) == 0);
+    g.lesson.beat = .miss;
+    try std.testing.expect(clearing(&g) > 0 and clearing(&g) < 1);
+    g.lesson.step = .off;
+    try std.testing.expect(clearing(&g) == 0);
 }

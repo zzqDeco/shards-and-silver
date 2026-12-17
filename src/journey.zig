@@ -1,5 +1,7 @@
 const layout = @import("layout.zig");
 const inn = @import("inn.zig");
+const bar = @import("bar.zig");
+const lesson = @import("lesson.zig");
 const table = @import("table.zig");
 // Shared world-space marks for the travellers, door and first-person lens.
 const std = @import("std");
@@ -62,6 +64,26 @@ fn stool(clock: f32) View {
     return atBar(r.barSeat.p + v(0, 4.48, 0) + breath, r.bar.at(v(-2.45, 1.20, -1.24)), 1.58);
 }
 
+fn atCounter(g: *const r.Game) View {
+    const calendar = stool(g.clock);
+    // Start turning towards the empty tankard while sitting down. The
+    // entrance clock can be minutes old by the time we reach the bar.
+    const t = switch (g.lesson.step) {
+        .entrance => @as(f32, 0),
+        .bar => g.lesson.time,
+        else => return calendar,
+    };
+    const pour = span(t, 0.08, bar.pourStart) - span(t, bar.slideEnd - 0.16, 2.79);
+    const aside = span(t, 4.47, 5.03) - span(t, 5.96, 6.55);
+    const eye = calendar.eye + r.bar.dir(v(-0.09 * aside, -0.07 * pour, -0.16 * pour));
+    const mug = bar.drink(t).move(0, 0.23, 0).p;
+    const keeper = r.bar.at(v(-0.22, 1.08, -1.19));
+    const server = r.bar.at(v(-2.04, 1.84, -1.56));
+    const mark = d.mix(d.mix(keeper, mug, pour), server, aside);
+    const view = atBar(eye, mark, 1.69 + 0.07 * pour - 0.11 * aside);
+    return view.blend(calendar, span(t, 7.02, lesson.barSeconds));
+}
+
 fn standing(a: @import("inn.zig").State) View {
     const head = a.pos + v(0.028 * @cos(a.gait) * a.stride, 0.044 * @sin(2 * a.gait) * a.stride, 0);
     return View{ .eye = head, .yaw = a.yaw, .pitch = a.pitch, .bar = 1, .zoom = 1.28 };
@@ -73,7 +95,7 @@ fn roam(g: *const r.Game) View {
         const seated = View{ .eye = seat.pos + v(0, inn.seatedEye, 0), .yaw = seat.yaw, .pitch = 0.46, .zoom = 1.35, .bar = 1 };
         return walk.blend(seated, ease(a.sit));
     }
-    return walk.blend(stool(g.clock), ease(a.sit));
+    return walk.blend(atCounter(g), ease(a.sit));
 }
 
 fn opening(g: *const r.Game) View {
@@ -94,7 +116,7 @@ fn opening(g: *const r.Game) View {
     view.eye[2] += 1.28 * (1 - approach);
     view.zoom -= 0.15 * (1 - approach);
     view.yaw += 0.42 * (1 - approach);
-    return view.blend(roam(g), turn);
+    return view.blend(standing(inn.State.arrival(g.lesson.step)), turn);
 }
 
 fn board(g: *const r.Game, hall: View) View {
@@ -102,6 +124,12 @@ fn board(g: *const r.Game, hall: View) View {
     a.eye = r.boardPoint(g, hall.eye);
     a.yaw += r.stageYaw(g);
     return a;
+}
+
+// A lesson skips the mug-carrying walk. Preserve the actual stool and
+// heading as the coordinate system changes from the hall to the board.
+pub fn tableStart(g: *const r.Game) View {
+    return board(g, roam(g));
 }
 
 fn tray(g: *const r.Game) View {
@@ -113,7 +141,7 @@ fn tray(g: *const r.Game) View {
 
 fn walkIn(g: *const r.Game, t: f32) View {
     const reach = span(t, 0, r.placeTime);
-    var view = board(g, roam(g)).blend(tray(g), reach);
+    var view = tableStart(g).blend(tray(g), reach);
     view.pitch += 0.08 * @sin(reach * d.pi);
     return view;
 }
@@ -145,6 +173,30 @@ pub fn setting(g: *const r.Game, initial: View) View {
     return initial.blend(View.toward(eye, look, 1.24 + 0.56 * close), span(g.time, 0, 0.60));
 }
 
+// Back in the player's chair, glance between the two speakers. Their marks
+// are room-sized offsets from the table centre, rotated with the chosen seat.
+pub fn farewell(g: *const r.Game, initial: View) View {
+    const t = if (g.lesson.step == .choice) lesson.endingSeconds + g.lesson.time else g.lesson.time;
+    const aside = span(t, 2.51, 3.17) - span(t, 4.63, 5.18);
+    const glare = span(t, 4.76, 5.21) - span(t, 5.44, 6.26);
+    const scale = s(1.0 / inn.tableScale);
+    const lean = v(-0.10 * aside, 0.018 * @sin(g.clock * 0.97), -0.18 - 0.09 * glare);
+    const eye = r.seats[0] + (v(0, inn.seatedEye, 0) + lean) * scale;
+    const keeper = v(1.44, 1.01, -3.60);
+    const server = v(-3.79, 1.78, -2.20);
+    const mark = d.mix(keeper, server, 0.21 + 0.56 * aside - 0.09 * glare);
+    const view = View.toward(eye, mark * scale, 1.91 + 0.24 * glare - 0.17 * span(t, 5.56, 6.30));
+    const back = span(t, 0, 1.06);
+    var shot = initial.blend(view, back);
+    // Lift clear of the stack when the last shot ends across the table.
+    const travel = eye - initial.eye;
+    const arc = 4 * back * (1 - back) * ease(d.dot(travel, travel) / 80);
+    shot.eye[1] += 1.74 * arc;
+    shot.pitch += 0.13 * arc;
+    const edge = v(0, 0, r.seats[0][2] - 4.65);
+    return shot.blend(View.toward(shot.eye, edge, 1.82), ease(g.lesson.lookingDown()));
+}
+
 pub fn enter(g: *const r.Game) View {
     return switch (g.phase) {
         .opening => opening(g),
@@ -159,7 +211,7 @@ pub fn enter(g: *const r.Game) View {
 
 pub fn leave(g: *const r.Game, from: View) View {
     const t = span(g.time, 0, r.returnSeconds);
-    const seat = board(g, roam(g));
+    const seat = tableStart(g);
     const aisle = board(g, standing(g.inn.standing()));
     return from.blend(seat, span(t, 0, 0.62)).blend(aisle, span(t, 0.31, 1));
 }
