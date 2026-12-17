@@ -80,6 +80,7 @@ export fn game_update(input: *const d.Input, frame: *d.Frame) void {
     };
     const open = if (game.phase == .opening) d.ease((game.time - 1.22) / 1.16) else 1;
     @import("listener.zig").sound_listener(&frame.camera, open, focus);
+    @import("story_sound.zig").cues(&game, before);
     if (outside) return door.draw(&game, input.*);
     @import("hud.zig").draw(visible, input.*);
     effects.overlay(visible, input.*);
