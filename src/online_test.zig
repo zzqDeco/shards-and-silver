@@ -413,3 +413,53 @@ test "scene reset handoff" {
         try expect(@abs(zoom - d.scene.focal) < 0.00001);
     };
 }
+
+test "a restored guest waits for the first snapshot to place cups" {
+    var g = start();
+    try expect(g.awaitingBoard() and g.placed == 0);
+    f.status = 5;
+    step(&g, 0.016, 0);
+    step(&g, 0.016, 0);
+    try expect(g.net.rejoin == .awaiting_snapshot and g.placed == 0);
+
+    // The seat may resume in a later round with a moved or missing cup.
+    sendBoard(&g, .aim);
+    f.board.?.gesture.round = 1;
+    f.board.?.poses[r.cupIndex(0)].x = 1.25;
+    f.board.?.alive &= ~(@as(u32, 1) << @intCast(r.cupIndex(1)));
+    step(&g, 0.016, 0);
+    try expect(g.round == 1 and g.placed == r.fullMask and !g.awaitingBoard());
+    try expect(g.bodies[r.cupIndex(0)].pose.x == 1.25 and !g.bodies[r.cupIndex(1)].alive);
+}
+
+test "a cancelled pull sends a neutral preview without losing the local strike" {
+    for ([_]bool{ false, true }) |guest| {
+        var g = host(false);
+        g.net.live = true;
+        if (guest) {
+            g.role = 2;
+            g.player = 1;
+            g.net.mode = .guest;
+        }
+        g.drag = true;
+        g.aim = d.X;
+        g.power = 0.5;
+        g.strike = d.X * d.s(r.radius);
+        const pad = @import("controls.zig").cancelZone(&g);
+        online.update(&g, .{ .dt = 0.016, .x = pad.x, .y = pad.y, .keys = 0, .down = 1, .pressed = 0, .released = 0, .cancel = 0 });
+        try expect(g.drag and g.controls.cancelled and g.strike[0] == r.radius);
+        const preview = if (guest) f.outgoing.? else online.snapshot(&g, null).gesture;
+        try expect(preview.power == 0 and preview.release == 0 and preview.dx == 0 and preview.dz == 0 and preview.ox == 0 and preview.oz == 0);
+        if (!guest) {
+            // The authority also carries other players' previews and the
+            // release contact when the shot changes phase.
+            g.drag = false;
+            g.controls.cancelled = false;
+            g.player = 1;
+            g.power = 0.6;
+            try expect(online.snapshot(&g, null).gesture.ox == r.radius);
+            g.enter(.rolling);
+            try expect(online.snapshot(&g, null).gesture.ox == r.radius);
+        }
+    }
+}

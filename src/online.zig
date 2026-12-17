@@ -151,9 +151,11 @@ pub const Move = extern struct {
             .serial = @intCast(g.totalShots),
             .round = @intCast(g.round),
         };
-        // A cancelled pull may still own a finger. Clear the host's preview
-        // immediately, without discarding the guest's local contact.
-        if ((g.role != 1 or g.net.mode == .guest) and (g.phase != .aim or g.player != g.localPlayer() or g.power == 0)) return m;
+        // Guests send their own turns. The host also relays other players'
+        // previews and carries the launch contact into the rolling phase.
+        if (g.net.mode == .guest and (g.phase != .aim or g.player != g.localPlayer())) return m;
+        // Zero power clears either side's preview, even while a finger is down.
+        if (g.phase == .aim and g.power == 0) return m;
         m.dx = g.aim[0];
         m.dz = g.aim[2];
         m.ox = g.strike[0];
@@ -310,7 +312,8 @@ fn sync(g: *r.Game, p: *const Snapshot, state: r.State) void {
     const m = p.gesture;
     if (g.round != m.round) {
         g.round = m.round;
-        g.layout();
+        // The snapshot below owns the cup mask, poses and empty seats.
+        g.prepare();
     }
     const changed = g.phase != state or g.totalShots != m.serial;
     if (changed) {
@@ -416,7 +419,7 @@ pub fn restoreSeat(g: *r.Game, id: u64, table: usize, role: u8) void {
     g.nextTable = 1 - table;
     g.role = role;
     g.net = .{ .matchID = id, .mode = .guest, .links = r.fullMask, .waiting = r.fullMask, .locked = true, .paused = true, .rejoin = .backoff };
-    g.layout();
+    g.prepare();
     g.enter(.aim);
 }
 
