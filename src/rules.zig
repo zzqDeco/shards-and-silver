@@ -49,6 +49,31 @@ pub const Body = struct {
     pub fn pos(b: Body) V {
         return b.pose.pos();
     }
+    // Every camera ray, marker and aim guide sees these same table-space solids.
+    pub fn solids(b: Body) Solids {
+        return .{ .frame = d.rigid(b.pose), .kind = b.kind, .dim = b.dim };
+    }
+    const Solids = struct {
+        frame: d.T,
+        kind: Kind,
+        dim: V,
+        index: usize = 0,
+
+        pub fn next(it: *Solids) ?shapes.Part {
+            const i = it.index;
+            it.index += 1;
+            const parts: []const shapes.Part = switch (it.kind) {
+                .crest, .coin => return if (i == 0) .{ .frame = it.frame, .half = it.dim * v(1, 0.5, 1), .cylinder = true } else null,
+                .log => return if (i == 0) .{ .frame = it.frame, .half = it.dim * s(0.5) } else null,
+                .cup => &shapes.cup,
+                .shard => &shapes.relic,
+            };
+            if (i >= parts.len) return null;
+            var part = parts[i];
+            part.frame = part.at(it.frame);
+            return part;
+        }
+    };
 };
 pub const sides = [_]f32{ -1, 1 };
 pub const colors = [_]u32{ 0x29d5bc, 0xff694e, 0x8e92ff, 0xffbf44 };
@@ -115,6 +140,11 @@ const cupStart = tokenCount;
 pub const shardStart = cupStart + maxPlayers;
 pub const logStart = shardStart + maxPlayers;
 pub const bodyCount = logStart + maps[0].timbers.len;
+// Native and wire contacts reserve ID zero for the tabletop.
+pub fn contactIndex(id: c_int) ?usize {
+    if (id <= 0 or id > bodyCount) return null;
+    return @intCast(id - 1);
+}
 pub fn groupStart(kind: Kind) usize {
     return switch (kind) {
         .crest => 0,

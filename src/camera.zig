@@ -1,4 +1,3 @@
-const shapes = @import("shapes.zig");
 // Angles are measured clockwise from the far end of the table. Keeping the
 // point of interest and the eye radius separate lets us turn *around* a crest.
 const std = @import("std");
@@ -215,21 +214,13 @@ fn crosses(eye: V, ray: V, body: d.T, extent: V) bool {
 
 pub fn obstructs(g: *const r.Game, index: usize) bool {
     if ((g.phase != .aim and g.phase != .rolling) or index == g.player) return false;
-    const b = g.bodies[index];
-    const body = d.rigid(b.pose);
     const eye = d.scene.eye;
     const ray = g.bodies[g.player].pos() - eye;
     // Match the projecting handle and crossguard separately. A single wide
     // box would make the whole piece fade when aiming past the base.
-    return switch (b.kind) {
-        .crest, .coin => crosses(eye, ray, body, b.dim * v(1, 0.5, 1)),
-        .log => crosses(eye, ray, body, b.dim * s(0.5)),
-        .cup, .shard => {
-            const parts: []const shapes.Part = if (b.kind == .cup) &shapes.cup else &shapes.relic;
-            for (parts) |part| if (crosses(eye, ray, part.at(body), part.half)) return true;
-            return false;
-        },
-    };
+    var parts = g.bodies[index].solids();
+    while (parts.next()) |part| if (crosses(eye, ray, part.frame, part.half)) return true;
+    return false;
 }
 
 pub fn update(g: *r.Game, f: *d.Frame, dt: f32) void {

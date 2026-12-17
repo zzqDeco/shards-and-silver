@@ -11,6 +11,12 @@ pub const Part = struct {
         const p = part.frame;
         return .{ .p = body.at(p.p), .x = body.dir(p.x), .y = body.dir(p.y), .z = body.dir(p.z) };
     }
+    pub fn extent(part: Part, axis: d.V) f32 {
+        const t = part.frame;
+        const q = @abs(v(d.dot(axis, t.x), d.dot(axis, t.y), d.dot(axis, t.z)));
+        if (!part.cylinder) return d.dot(q, part.half);
+        return part.half[0] * @sqrt(q[0] * q[0] + q[2] * q[2]) + part.half[1] * q[1];
+    }
 };
 fn box(frame: T, half: d.V) Part {
     return .{ .frame = frame, .half = half };
@@ -34,12 +40,13 @@ pub const width: f32 = 1.52;
 pub const height: f32 = 0.19;
 pub const depth: f32 = 0.32;
 pub const socket = 0.829;
+pub const breachX = -width * 0.325;
 const stretch: f32 = 0.85;
 pub fn base(t: T) T {
     return t.yaw(d.pi).move(0, -height / 2, 0);
 }
 fn tilt(foot: T) T {
-    return foot.move(-width * 0.325, 0, 0).roll(0.697).pitch(0.966);
+    return foot.move(breachX, 0, 0).roll(0.697).pitch(0.966);
 }
 pub fn ornament(foot: T) T {
     var axis = tilt(foot);

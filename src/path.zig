@@ -3,19 +3,26 @@
 const d = @import("draw.zig");
 const r = @import("rules.zig");
 
-pub fn blocks(b: r.Body, from: d.V, to: d.V, radius: f32) bool {
-    return first(b, from, to, radius) != null;
+pub fn first(b: r.Body, from: d.V, to: d.V, radius: f32) ?f32 {
+    var parts = b.solids();
+    var closest: ?f32 = null;
+    while (parts.next()) |part| {
+        const hit = intersect(part, from, to, radius) orelse continue;
+        if (closest == null or hit < closest.?) closest = hit;
+    }
+    return closest;
 }
 
-pub fn first(b: r.Body, from: d.V, to: d.V, radius: f32) ?f32 {
-    const t = d.rigid(b.pose);
-    const round = b.kind == .coin or b.kind == .crest or b.kind == .cup;
-    const start = if (radius == 0) from else d.v(from[0], 0.1, from[2]);
-    const end = if (radius == 0) to else d.v(to[0], 0.1, to[2]);
+pub fn intersect(part: @import("shapes.zig").Part, from: d.V, to: d.V, radius: f32) ?f32 {
+    const t = part.frame;
+    // A raised guard may obscure the view while leaving the shot clear underneath.
+    if (radius > 0 and @abs(t.p[1] - r.crestHalf) > r.crestHalf + part.extent(d.Y)) return null;
+    const start = if (radius == 0) from else d.v(from[0], r.crestHalf, from[2]);
+    const end = if (radius == 0) to else d.v(to[0], r.crestHalf, to[2]);
     const travel = end - start;
-    const half = if (round) d.v(0, b.dim[1] / 2, 0) else b.dim * d.s(0.5);
-    const reach = if (round) b.dim[0] + radius else radius;
-    const height = if (radius == 0) 0 else 0.1 * @abs(t.y[1]) + radius * @sqrt(t.y[0] * t.y[0] + t.y[2] * t.y[2]);
+    const half = if (part.cylinder) d.v(0, part.half[1], 0) else part.half;
+    const reach = if (part.cylinder) part.half[0] + radius else radius;
+    const height = if (radius == 0) 0 else r.crestHalf * @abs(t.y[1]) + radius * @sqrt(t.y[0] * t.y[0] + t.y[2] * t.y[2]);
     const bounds: [3]f32 = half + d.v(reach, height, reach);
 
     // Each beam has its own local axes. A gap under a lintel stays open

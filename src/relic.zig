@@ -61,7 +61,7 @@ fn fragment(t: T, size: V, color: u32, edge: u32, mat: d.Mat) void {
 }
 
 fn breach(t: T, style: Style) void {
-    const root = t.move(-shapes.width * 0.325, 0.006, 0);
+    const root = t.move(shapes.breachX, 0.006, 0);
     d.shadow(root.move(0, -0.002, 0), 0.226, 0.205, 124);
     for ([_]f32{ -2.91, -1.69, -0.89, 0.42, 1.93, 2.53 }, 0..) |angle, i| {
         const scar = root.yaw(angle);
