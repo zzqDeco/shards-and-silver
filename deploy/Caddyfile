@@ -1,0 +1,69 @@
+{
+	admin off
+	auto_https off
+	persist_config off
+	servers {
+		protocols h1 h2
+	}
+	log {
+		level ERROR
+	}
+}
+
+(game_proxy) {
+	reverse_proxy {args[0]}:17861 {
+		header_up -Cookie
+		header_up -Proxy-Authorization
+		stream_close_delay 5m
+	}
+}
+
+https://:9445 {
+	tls /run/tls/{$CERT_NAME}.crt /run/tls/{$CERT_NAME}.key
+
+	@account {
+		method POST
+		path /shards/v1/account/register /shards/v1/account/login /shards/v1/account/recover /shards/v1/account/logout
+	}
+	handle @account {
+		import game_proxy ranked
+	}
+
+	@ranked {
+		method GET
+		path /shards/v1/ranked
+		header_regexp Upgrade (?i)^websocket$
+	}
+	handle @ranked {
+		import game_proxy ranked
+	}
+
+	@casual {
+		method GET
+		path /shards/v1/play
+		header_regexp Upgrade (?i)^websocket$
+	}
+	handle @casual {
+		request_header -Authorization
+		import game_proxy relay
+	}
+
+	handle {
+		respond 404
+	}
+}
+
+http://:8080 {
+	bind 127.0.0.1
+	handle /relay {
+		rewrite * /healthz
+		reverse_proxy relay:17861
+	}
+	handle /ranked {
+		rewrite * /healthz
+		reverse_proxy ranked:17861
+	}
+	handle {
+		respond 404
+	}
+}
