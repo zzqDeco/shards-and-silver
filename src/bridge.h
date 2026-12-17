@@ -8,6 +8,7 @@ struct Frame {
     uint32_t count, split;
     Camera camera;
     int quit,mouseLook,walkTouch;
+    uint32_t menuMask;
     const char *failure;
 };
 struct PointerSample { float x,y; };
@@ -26,9 +27,9 @@ struct Input {
 };
 struct Pose { float x,y,z,qx,qy,qz,qw,speed,vx,vy,vz; };
 struct Hit { float x,y,z,speed; int a,b; float nx,ny,nz; };
+#include "abi.h"
 extern "C" {
 void game_update(const Input*,Frame*);
-int game_menu_press(float x,float y);
 #ifdef SHARDS_PROBES
 int game_test();
 #endif

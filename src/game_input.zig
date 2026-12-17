@@ -6,24 +6,43 @@ pub fn walking(game: *const r.Game, locked: bool) bool {
     return !locked and game.phase == .welcome and game.inn.mode == .floor and !game.help;
 }
 
-// A resting thumb must not lock the next button. While queuing, only
-// the practice board knows which controls and help overlay are visible.
-pub fn menu(game: *const r.Game, board: *const r.Game, locked: bool, x: f32, y: f32) bool {
+// Publish the visible buttons with their frame. generate.zig emits their
+// padded edges from ui.zig so a second finger needs no call into the game.
+pub const Button = enum(u5) { help, mute, language, pause, interact, back, reset, duo };
+pub const anywhere = ~@as(u32, 0);
+pub fn bit(button: Button) u32 {
+    return @as(u32, 1) << @backingInt(button);
+}
+pub fn menuMask(game: *const r.Game, board: *const r.Game, locked: bool) u32 {
     const visible = if (game.phase == .wait) board else game;
-    if (locked or visible.help) return true;
-    const toolbar = ui.help.contains(x, y, true) or ui.mute.contains(x, y, true);
+    if (locked or visible.help) return anywhere;
+    const toolbar = bit(.help) | bit(.mute);
     switch (game.phase) {
-        .choose, .finish, .settle => return true,
-        .welcome => return game.inn.mode != .floor or toolbar or ui.language.contains(x, y, true) or
-            ui.pause.contains(x, y, true) or (ui.interact.contains(x, y, true) and game.inn.nearby() != null),
-        .wait => {
-            if (board.drag or board.controls.precision or (board.controls.orbit and board.controls.pulled)) return false;
-            return toolbar or ui.back.contains(x, y, true) or
-                (board.phase != .setting and ui.reset.contains(x, y, true)) or
-                (board.net.canStartShort and ui.duo.contains(x, y, true));
+        .choose, .finish, .settle => return anywhere,
+        .welcome => {
+            if (game.inn.mode != .floor) return anywhere;
+            var mask = toolbar | bit(.language) | bit(.pause);
+            if (game.inn.nearby() != null) mask |= bit(.interact);
+            return mask;
         },
-        else => return false,
+        .wait => {
+            if (board.drag or board.controls.precision or (board.controls.orbit and board.controls.pulled)) return 0;
+            var mask = toolbar | bit(.back);
+            if (board.phase != .setting) mask |= bit(.reset);
+            if (board.net.canStartShort) mask |= bit(.duo);
+            return mask;
+        },
+        else => return 0,
     }
+}
+
+fn menu(game: *const r.Game, board: *const r.Game, locked: bool, x: f32, y: f32) bool {
+    const mask = menuMask(game, board, locked);
+    if (mask == anywhere) return true;
+    inline for (@typeInfo(Button).@"enum".field_names) |name| {
+        if (mask & bit(@field(Button, name)) != 0 and @field(ui, name).contains(x, y, true)) return true;
+    }
+    return false;
 }
 
 fn needsNetwork(game: *const r.Game) bool {
@@ -56,6 +75,20 @@ test "current floor owns the stick and all visible touch buttons" {
     game.help = false;
     game.inn.mode = .menu;
     try expect(!walking(&game, false));
+}
+
+test "the door and overlays accept takeover before the first walk or shot" {
+    var game = r.Game{ .phase = .aim };
+    const board = r.Game{};
+    try expect(menuMask(&game, &board, true) == anywhere);
+    try expect(menuMask(&game, &board, false) == 0);
+    game.help = true;
+    try expect(menuMask(&game, &board, false) == anywhere);
+    game.help = false;
+    for ([_]r.State{ .choose, .finish, .settle }) |phase| {
+        game.phase = phase;
+        try expect(menuMask(&game, &board, false) == anywhere);
+    }
 }
 
 test "practice toolbar uses the visible board and preserves drags" {

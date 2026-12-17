@@ -16,10 +16,14 @@ pub const Rect = struct {
         r.padY = dy;
         return r;
     }
-    pub fn contains(self: Rect, x: f32, y: f32, touch: bool) bool {
+    pub fn bounds(self: Rect, touch: bool) [4]f32 {
         const dx = self.w / 2 + (if (touch) self.padX else 0);
         const dy = self.h / 2 + (if (touch) self.padY else 0);
-        return x >= self.x - dx and x < self.x + dx and y >= self.y - dy and y < self.y + dy;
+        return .{ self.x - dx, self.y - dy, self.x + dx, self.y + dy };
+    }
+    pub fn contains(self: Rect, x: f32, y: f32, touch: bool) bool {
+        const b = self.bounds(touch);
+        return x >= b[0] and y >= b[1] and x < b[2] and y < b[3];
     }
     pub fn hot(self: Rect, in: d.Input) bool {
         return if (in.pressed != 0) self.contains(in.pressX, in.pressY, in.touch != 0) else self.contains(in.x, in.y, in.touch != 0);

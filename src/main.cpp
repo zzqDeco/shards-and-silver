@@ -1,10 +1,9 @@
 #include "vk.h"
 #include "fingers.h"
-#include <vector>
 #ifdef SHARDS_TEST
 #include "../tests/probe.h"
+#include "probe_abi.h"
 #endif
-#include "abi.h"
 #include "sokol_time.h"
 #include <SDL.h>
 #include <SDL_vulkan.h>
@@ -28,7 +27,6 @@ bool attachGameWindow(SDL_Window *);
 extern "C" void account_window(void *);
 extern "C" void account_bounds(float,float,float,float);
 extern "C" int game_at_door();
-extern "C" int game_can_walk();
 extern "C" const char *game_background(float dt);
 void platform_frame(const std::function<void()> &step);
 extern "C" void net_close();
@@ -150,7 +148,7 @@ int main(int argc,char **argv) try {
     runtime.physics=true;
     stm_setup();
     Input input{};
-    std::vector<PointerSample> samples;
+    PointerBatch samples;
 #ifdef SHARDS_TEST
     ObservedFrame frame{};
 #else
@@ -202,7 +200,7 @@ int main(int argc,char **argv) try {
 #endif
         const bool entry=game_at_door()!=0;
         bool snap=false;
-        while(deferredPress||SDL_PollEvent(&e)){
+        while(!samples.full() && (deferredPress||SDL_PollEvent(&e))){
             // Finish the current release with its own press coordinates first.
             deferredPress=input.released&&(e.type==SDL_FINGERDOWN||
                 (e.type==SDL_MOUSEBUTTONDOWN&&e.button.button==SDL_BUTTON_LEFT));
@@ -262,8 +260,8 @@ int main(int argc,char **argv) try {
                     const auto &f=e.tfinger;
                     const auto p=vk_presentation().logical(f.x,f.y);
                     const bool begin=e.type==SDL_FINGERDOWN,end=e.type==SDL_FINGERUP;
-                    const bool menu=begin && fingers.pointer!=-1 && game_menu_press(p.x,p.y);
-                    const bool walking=begin && input.touch && game_can_walk();
+                    const bool menu=begin && fingers.pointer!=-1 && (entry||menuPress(frame.menuMask,p));
+                    const bool walking=begin && input.touch && frame.walkTouch;
                     if(fingers.route(input,f.fingerId,begin,end,walking,p.x,p.y,menu))
                         point(input,samples,p,begin?1:end?2:0);
                     break;
@@ -295,8 +293,8 @@ int main(int argc,char **argv) try {
         const auto &viewport=vk_presentation();
         input.viewWidth=viewport.cropW;
         input.viewHeight=viewport.cropH;
-        input.samples=samples.data();
-        input.sampleCount=samples.size();
+        input.samples=samples.points.data();
+        input.sampleCount=samples.count;
         if(entry){
             const auto start=viewport.logical(0,0), end=viewport.logical(1,1);
             account_bounds(start.x,start.y,end.x,end.y);
