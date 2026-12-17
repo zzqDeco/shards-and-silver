@@ -11,6 +11,8 @@ A normal Mac or iPhone build needs no Blender installation.
 | [furniture](furniture.blend) | Oak tables, stools, the L-shaped counter, taps, bottles and cup rack |
 | [house](house.blend) | Entrance, winter cart, roof trusses, windows, hearth and hanging lights |
 | [dressings](dressings.blend) | Casks, candles, carved posts and banners |
+| [people](people.blend) | Innkeeper, page, four knight houses, travelers and serving tray |
+| [hands](hands.blend) | First-person gauntlet, fingers and sleeve |
 
 ## Change a model
 
@@ -33,3 +35,16 @@ Mesh names become Zig identifiers. Keep them unique and use lower-case letters, 
 The 256 × 256 atlas uses sixteen 64-pixel tiles. Color supplies the base paint and the atlas adds grain, thread or wear. A material name matches a surface in [draw.zig](../src/draw.zig). The `@` prefix lets the game tint that material for a house or a light. The zero UV pair is reserved for untextured geometry. Each Blender file packs its own copy of the atlas. After changing the PNG, replace the packed image in each source, save it and re-export every pack.
 
 [pack_art.py](../scripts/pack_art.py) accepts the uncompressed glTF 2.0 subset produced by [export.py](export.py). It validates the shared image and writes platform-local mesh data, a Zig index and one texture for Vulkan. Jolt uses separate [gameplay shapes](../src/shapes.zig). Changing the art cannot resize a collider.
+
+## Pose a character
+
+The two armatures use rigid parts. For the hand, keep parts parented to their bones and edit the named poses at 24 fps.
+
+| Frame | Pose | Contact |
+| --- | --- | --- |
+| 1 | Rest | Natural curl |
+| 9 | Flat | Palm against the door |
+| 17 | Point | Index pad on the crest rim |
+| 25 | Grip | Fingers around the tankard handle |
+
+The people file uses a six-second loop from frame 0 to 144. Match the first and last frames. The exporter samples breathing and glances every third frame. [The motion reader](../scripts/poses.py) resolves the hand bind offsets, and [the game](../src/rig.zig) interpolates the resulting local transforms. Arm reach, seating, the tray and cloth motion still respond to the game state. Inspect hand contact in the entry, the first drink and a pull before submitting a new pose.
