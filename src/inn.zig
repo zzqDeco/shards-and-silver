@@ -6,9 +6,9 @@ const math = @import("std").math;
 const v = d.v;
 
 pub const Mode = enum { floor, sitting, stool, gift, rising, online, lan, entry, menu };
-pub const entrance = v(7.68, 2.75, 13.60);
 const layout = @import("layout.zig");
-pub const tableScale = 0.345;
+pub const entrance = layout.entrance;
+pub const tableScale = layout.tableScale;
 pub const tableRadius = layout.halfW * tableScale;
 pub const stoolGap = 1.0;
 pub const stoolOffset = tableRadius + stoolGap;
@@ -34,11 +34,6 @@ const Desk = struct {
     mode: Mode,
     stage: d.T,
 
-    fn init(mode: Mode, x: f32, z: f32) Desk {
-        // Only the playing surface and the pieces use board units. The
-        // trestles, stools and guests stand on the inn floor below it.
-        return .{ .mode = mode, .stage = d.tr(x, 0, z).scale(tableScale) };
-    }
     pub fn chairs(self: Desk) [4]Seat {
         const center = v(self.stage.p[0], layout.floor, self.stage.p[2]);
         return .{
@@ -49,8 +44,10 @@ const Desk = struct {
         };
     }
 };
-const row = 4.10;
-pub const desks = [_]Desk{ .init(.online, 2.22, row), .init(.lan, -9.05, row) };
+pub const desks = [_]Desk{
+    .{ .mode = .online, .stage = layout.tables[0] },
+    .{ .mode = .lan, .stage = layout.tables[1] },
+};
 
 // Occupied seats keep their solid footprints but cannot be selected.
 pub const freeSeats = blk: {
@@ -135,7 +132,7 @@ pub const State = struct {
 pub fn clear(p: d.V) bool {
     const x = p[0];
     const z = p[2];
-    if (x < -14.85 or x > 9.11 or z < -9.23 or z > 15.93) return false;
+    if (x < layout.west + 3.35 or x > layout.bar.p[0] - 3.49 or z < layout.north + 5.77 or z > layout.south - 2.07) return false;
     if (x < -4.02 and z > 10.70) return false; // gallery and casks
     for (0..layout.stools.len) |i| if (distance2(p, layout.highStool(i).p) < 1.14 * 1.14) return false;
     if (distance2(p, layout.barSeat.p) < 1.14 * 1.14) return false;

@@ -314,24 +314,26 @@ float snowFlakes(vec2 p,float depth) {
 // Snow collects only along the sill. Frost follows the actual arched
 // opening, independent of camera motion and the street beyond it.
 vec3 sill(vec3 col,vec2 uv) {
-    float x=2.;
-    for(int i=0;i<panes.length();++i) {
-        vec2 v=pos.xz-panes[i].xz;
-        if(dot(v,v)<2.51) x=abs(dot(v,vec2(n.z,-n.x)));
+    vec3 local=pos-panes[0];
+    for(int i=1;i<panes.length();++i) {
+        vec3 delta=pos-panes[i];
+        if(dot(delta.xz,delta.xz)<dot(local.xz,local.xz)) local=delta;
     }
-    float edge=1.44-length(vec2(x,max(0.,pos.y-2.514)));
+    float x=abs(dot(local.xz,vec2(n.z,-n.x)));
+    float edge=paneRadius-length(vec2(x,max(0.,local.y-paneSpring)));
     float crystals=hash(floor(uv*46.));
     float rim=1.-smoothstep(.0,.157,edge+.05*crystals);
     col=mix(col,powder,rim*(.31+.46*crystals));
-    float bank=1.54+.046*sin(uv.x*8.)+.022*crystals+.128*pow(min(1.,x*.699),5.);
-    if(uv.y<bank) col=mix(ice,powder,smoothstep(1.42,bank,uv.y));
+    float bank=.116+.046*sin(uv.x*8.)+.022*crystals+.128*pow(min(1.,x/paneRadius),5.);
+    float height=local.y-paneSill;
+    if(height<bank) col=mix(ice,powder,smoothstep(-.004,bank,height));
     return col;
 }
 
 vec3 village(vec3 view) {
     vec3 across=cross(vec3(0.,1.,0.),n);
     float side=3.*n.x+7.*n.z;
-    vec2 uv=vec2(dot(pos,across)+side*3.62,pos.y+2.46);
+    vec2 uv=vec2(dot(pos,across)+side*3.62,pos.y-roomFloor);
     vec2 ray=vec2(dot(-view,across),-view.y)/max(.066,dot(view,n));
     float ground=uv.y/max(.001,-ray.y);
     vec3 col=ground<35. ? lane(vec2(uv.x+ray.x*ground,ground),side)*.89

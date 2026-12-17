@@ -84,8 +84,9 @@ fn opening(g: *const r.Game) View {
     const lean = 0.71 * (span(p, 1.14, 1.94) - span(p, 1.95, 3.10));
     // Once clear of the swinging leaf, step to the aisle side of the stools.
     const aisle = span(p, 3.35, 4.59);
-    const head = v(lerp(10.03 + 0.15 * approach, g.inn.pos[0], aisle), 2.35 - 0.17 * approach + 0.57 * through, lerp(24.2 - 4.03 * approach, g.inn.pos[2], through) - lean);
-    const latch = v(10.56, 0.94, 17.86);
+    const outside = layout.door.move(-0.07 + 0.15 * approach, 2.35 - 0.17 * approach + 0.57 * through, 6.2 - 4.03 * approach).p;
+    const head = v(lerp(outside[0], g.inn.pos[0], aisle), outside[1], lerp(outside[2], g.inn.pos[2], through) - lean);
+    const latch = layout.door.move(0.46, 0.94, -0.14).p;
     const focus = d.mix(d.mix(layout.door.move(0, 0.39, 0).p, latch, approach), r.bar.at(v(-0.27, 0.34, -0.24)), span(p, 1.48, 3.12));
     const bounce = 0.029 * @sin(p * d.tau / 0.46) * (@sin(approach * d.pi) + @sin(through * d.pi));
     var view = atBar(head + d.Y * s(bounce), focus, 1.58 - 0.23 * through);

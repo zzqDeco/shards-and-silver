@@ -48,13 +48,15 @@ fn oakPost(t: T) void {
 
 // Floorboards extend beyond the western sill for the overhead cutaway.
 fn boards() void {
-    box(tr(midX, floor - 0.194, midZ), 45, 0.14, hallDepth + 1, dark, .wood);
+    box(tr(midX, floor - 0.194, midZ), hallWidth + 8.3, 0.14, hallDepth + 1, dark, .wood);
     const oak = [_]u32{ 0x734333, 0x784032, 0x854f38, 0x684035, 0x643a31, 0x774436 };
-    for (0..49) |j| {
-        const z = north + fl(j) * 0.694;
+    const spacing: f32 = 0.694;
+    const rows: usize = @intFromFloat(@ceil(hallDepth / spacing) + 1);
+    for (0..rows) |j| {
+        const z = north + fl(j) * spacing;
         const offset = 3.4 * d.rand(j * 35);
         for (0..6) |i| {
-            const x = fl(i) * 8.86 - 19.817 + offset;
+            const x = fl(i) * 8.86 + (west - 1.617) + offset;
             const c = oak[(i * 11 + j * 19 + i * j) % oak.len];
             box(tr(x, floor - 0.077, z), 8.83, 0.154, 0.677, c, .wood);
             if (z > 4) rect(tr(x, floor, z), -4.285, 0, 0.17, 0.066, 0.008, 0.063, dark, .flat);
@@ -94,10 +96,11 @@ fn trusses() void {
 // One uninterrupted view through each opening. A thin central mullion
 // carries the weight of the arch without overlaying multiple lattices.
 fn lancet(t: T) void {
-    const spring = 2.39;
-    const radius = 1.44;
+    const spring = layout.window.spring;
+    const radius = layout.window.radius;
+    const sill = layout.window.sill;
     const glass = t.move(0, spring, 0.224);
-    const base = -1.16 - spring;
+    const base = sill - spring;
     d.quad(glass.move(-radius, base, 0).p, glass.move(radius, base, 0).p, glass.move(radius, 0, 0).p, glass.move(-radius, 0, 0).p, 0x638cb6, .pane);
     for (0..12) |i| {
         const a = fl(i) * pi / 12;
@@ -105,18 +108,18 @@ fn lancet(t: T) void {
         const p = glass.move(radius * @cos(a), radius * @sin(a), 0).p;
         const q = glass.move(radius * @cos(b), radius * @sin(b), 0).p;
         d.quad(glass.p, p, q, q, 0x638cb6, .pane);
-        const arch = t.move(0, spring, 0.03).roll((a + b) * 0.5).move(1.566, 0, 0);
-        box(arch, 0.304, 0.416, 0.687, slate[i % slate.len], .stone);
+        const arch = t.move(0, spring, 0.03).roll((a + b) * 0.5).move(radius + 0.126, 0, 0);
+        box(arch, 0.304, (radius + 0.126) * 0.266, 0.687, slate[i % slate.len], .stone);
     }
     for (sides) |s| {
-        rect(t, 1.56 * s, 0.626, 0.058, 0.294, 3.61, 0.621, beam, .beam);
-        rect(t, 1.56 * s, spring, 0.081, 0.411, 0.191, 0.738, grain, .wood);
+        rect(t, (radius + 0.12) * s, (spring + sill) * 0.5 + 0.011, 0.058, 0.294, spring - sill + 0.06, 0.621, beam, .beam);
+        rect(t, (radius + 0.12) * s, spring, 0.081, 0.411, 0.191, 0.738, grain, .wood);
         box(t.move(0.495 * s, spring + 0.478, 0.273).roll(-s * 0.78), 0.048, 1.37, 0.055, dark, .beam);
     }
-    rect(t, 0, 1.337, 0.268, 0.084, 4.98, 0.103, dark, .beam);
-    rect(t, 0, spring, 0.268, 2.872, 0.089, 0.104, dark, .beam);
+    rect(t, 0, (spring + radius + sill) * 0.5 + 0.002, 0.268, 0.084, spring + radius - sill - 0.01, 0.103, dark, .beam);
+    rect(t, 0, spring, 0.268, 2 * radius - 0.008, 0.089, 0.104, dark, .beam);
     box(t.move(0, spring, 0.345).roll(pi / 4), 0.158, 0.158, 0.055, brass, .brass);
-    rect(t, 0, -1.268, 0.204, 3.71, 0.234, 0.844, grain, .wood);
+    rect(t, 0, sill - 0.108, 0.204, 2 * radius + 0.83, 0.234, 0.844, grain, .wood);
 }
 
 fn pennant(t: T, id: usize) void {
@@ -645,11 +648,13 @@ fn gallery(time: f32) void {
 }
 
 fn farWall(g: *const r.Game) void {
-    wall(tr((west + 8.12) * 0.5, 0, south).yaw(pi), 8.12 - west, 5);
-    wall(tr(15.29, 0, south).yaw(pi), 6.42, 1);
+    const left = layout.door.p[0] - 1.98;
+    const right = layout.door.p[0] + 1.98;
+    wall(tr((west + left) * 0.5, 0, south).yaw(pi), left - west, 5);
+    wall(tr((right + east) * 0.5, 0, south).yaw(pi), east - right, 1);
     for (layout.southWindows) |p| lancet(p);
     for ([_]f32{ -5.57, 14.79 }, 0..) |x, i|
-        pennant(tr(x, 1.74, 17.109).yaw(pi), i);
+        pennant(tr(x, 1.74, south - 0.891).yaw(pi), i);
     @import("entry.zig").door(g);
 }
 
