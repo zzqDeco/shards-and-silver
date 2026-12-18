@@ -18,7 +18,7 @@ scripts/zig.sh test src/game_input.zig -lc --test-filter game_input
 scripts/zig.sh test src/online_test.zig -lc --test-filter online_test build/macosx/libeast.a
 scripts/zig.sh test src/ui.zig -lc
 scripts/zig.sh test src/draw.zig -lc
-scripts/zig.sh test src/motion_mixer_test.zig -lc
+scripts/zig.sh test -lc --dep collection -Mroot=src/motion_mixer_test.zig -Mcollection=build/macosx/collection.zig
 scripts/zig.sh test -lc --dep collection -Mroot=src/world.zig -Mcollection=build/macosx/collection.zig --test-filter scene
 # test-logic runs checks.zig, including routes_test.zig against the real Jolt world.
 scripts/zig.sh build-obj src/check_main.zig -target aarch64-macos.14.0 -O ReleaseFast -lc -femit-bin=build/logic.o

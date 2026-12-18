@@ -1,6 +1,7 @@
 // The inn keeps its oak board. A fitted, brass-bound playing mat sits above
 // the old number plate. All distances below are in the same local board space.
 const d = @import("draw.zig");
+const art = @import("art.zig");
 const r = @import("rules.zig");
 const game = @import("riichi.zig");
 const tiles = @import("riichi_tiles.zig");
@@ -11,17 +12,12 @@ const panel = tiles.panel;
 const brass = 0xc68c49;
 const gold = 0xffda87;
 const lacquer = 0x252032;
-const felt_y = 0.09;
-const mat = d.tr(0, felt_y, 0);
-
-fn seat(id: usize) T {
-    return mat.yaw(fl(id) * d.pi / 2);
-}
-
+const mat = tiles.mat;
+const seat = tiles.seat;
 pub fn view(g: *const r.Game) View {
-    // The near edge tucks behind the interactive rack at the bottom.
+    // Leave the full near rail in frame for direct tile picking.
     const home = seat(g.localPlayer());
-    return View.toward(home.move(0, 13 - felt_y, 13).p, home.move(0, 0, 2).p, 2.18);
+    return View.toward(home.move(0, 9.6 - mat.p[1], 11.2).p, home.move(0, 0, 1.42).p, 1.936);
 }
 
 const Court = struct { field: u32, border: u32, inlay: u32, back: u32, thread: u32 };
@@ -134,7 +130,7 @@ fn river(t: T, m: *const game.State, id: usize, back: u32) void {
 }
 
 fn rack(t: T, m: *const game.State, id: usize, own: bool, back: u32) void {
-    var right: f32 = 5.572;
+    var right: f32 = if (own) tiles.halfTray(m, id) else 4.785;
     for (m.melds[id]) |meld| {
         if (meld.kind == 0) break;
         const closed = meld.kind == 'a';
@@ -142,20 +138,32 @@ fn rack(t: T, m: *const game.State, id: usize, own: bool, back: u32) void {
         // The public meld carries its source seat and the low tile of a chi.
         const source = (meld.from + 4 - id) % 4;
         const sideways = if (source == 3) 0 else if (source == 2) 1 else n - 1;
-        right -= fl(n) * tiles.step + (if (closed) 0 else tiles.length - tiles.width);
+        right -= tiles.meldWidth(meld);
         var x = right;
         for (0..n) |i| {
             const turn = !closed and i == sideways;
             const w = if (turn) tiles.length else tiles.width;
-            const p = t.move(x + w / 2, 0.008, 6.284).yaw(if (turn) d.pi / 2 else 0);
+            const p = t.move(x + w / 2, if (own) 0.104 else 0.008, if (own) 6.62 else 6.284).yaw(if (turn) d.pi / 2 else 0);
             const tile = if (meld.kind == 'c') meld.tile + @as(u8, @intCast(i)) else meld.tile;
             tiles.draw(p, if (closed and (i == 0 or i == 3)) null else tile, back);
             x += w + tiles.step - tiles.width;
         }
-        right -= 0.112;
+        right -= 0.17;
     }
-    if (own) return;
     const n = m.counts[id];
+    if (own) {
+        // Dark oak, inset felt and a low brass lip, all inside the table.
+        d.rect(t, 0, 0.047, 6.67, 13.96, 0.087, 0.87, 0x452725, .oak);
+        panel(t.move(0, 0.096, 6.64), 13.77, 0.776, 0x252132, .cloth);
+        d.rect(t, 0, 0.112, 7.087, 13.88, 0.044, 0.049, brass, .brass);
+        for (m.tiles[0..n], 0..) |tile, i| {
+            const raised = m.selected == i;
+            const p = tiles.standing(m, id, i, raised);
+            if (raised) panel(p.move(0, tiles.depth - 0.042, 0), tiles.width + 0.029, tiles.length + 0.026, gold, .lit);
+            tiles.draw(p, tile, back);
+        }
+        return;
+    }
     const left = @min(-fl(n) * tiles.step / 2, right - fl(n) * tiles.step - 0.17);
     for (0..n) |i| {
         const split: f32 = if (i + 1 == n and n % 3 == 2) 0.116 else 0;
@@ -193,6 +201,7 @@ test "scene riichi public faces stay clear of the HUD from all four seats" {
     // Fill all public slots, even combinations that exceed a physical deck.
     const m = &g.mahjong;
     m.* = .{ .phase = 'r', .offer = 'd', .remaining = 70, .counts = @splat(1), .dora = .{ 0, 9, 18, 27, 33 }, .ready_at = .{ 31, 0, 10, 17 } };
+    m.tiles[0] = 2;
     for (0..4) |i| {
         for (&m.rivers[i], 0..) |*tile, j| tile.* = @intCast((i * 9 + j) % 34);
         m.called[i][1] = true;
@@ -207,8 +216,26 @@ test "scene riichi public faces stay clear of the HUD from all four seats" {
         const facing = d.norm((home.p - eye) * d.v(1, 0, 1));
         try expect(d.dot(facing, home.z) > 0.999);
         view(&g).show(&g, &frame);
+        art.begin();
         draw(&g);
+        art.finish(&frame);
+        try expect(frame.instanceCount > 250 and frame.instanceCount < d.instanceLimit);
         try expect(frame.failure == null and frame.count < 60000);
+        // The inlays now use the indexed asset bank. Check their actual
+        // projected corners in addition to the immediate wind markings.
+        const shell = @import("collection").catalog[@backingInt(art.Id.riichi_bone)];
+        for (frame.batches.?[0..frame.batchCount]) |batch| {
+            if (batch.firstIndex == shell.start) continue;
+            const first = batch.firstInstance;
+            for (frame.instances.?[first..][0..batch.instanceCount]) |item| {
+                const pose = T{ .p = item.p, .x = item.x, .y = item.y, .z = item.z };
+                for (r.sides) |sx| for (r.sides) |sz| {
+                    const q = d.project(pose.move(sx * 0.21, tiles.depth, sz * 0.29).p);
+                    try expect(q.y > 81 and q.y < 699 and q.x > 0 and q.x < 1280);
+                    if (q.y < 545) try expect(q.x > 216 and q.x < 1059);
+                };
+            }
+        }
         for (buffer[0..frame.count]) |vertex| {
             if (vertex.kind != fl(@backingInt(d.Mat.ink)) and vertex.kind != fl(@backingInt(d.Mat.lit))) continue;
             const p = d.project(vertex.p);
@@ -219,16 +246,18 @@ test "scene riichi public faces stay clear of the HUD from all four seats" {
 
 test "scene riichi concealed racks expose no faces or hand glyphs" {
     const std = @import("std");
-    var buffer: [3000]d.Vertex = undefined;
+    var buffer: [12000]d.Vertex = undefined;
     var frame = d.Frame{ .vertices = &buffer, .count = 0, .split = 0, .camera = undefined, .quit = 0 };
     d.scene = .{ .out = &frame, .eye = d.v(0, 13, 13) };
     defer d.scene = .{};
     const m = game.State{ .counts = @splat(14) };
-    rack(seat(0), &m, 0, true, 0x128874);
-    try std.testing.expect(frame.count == 0);
+    var g = r.Game{ .role = 1 };
+    view(&g).show(&g, &frame);
+    art.begin();
     rack(seat(1), &m, 1, false, 0x128874);
-    try std.testing.expect(frame.count > 0);
-    for (buffer[0..frame.count]) |v| {
-        try std.testing.expect(v.kind != fl(@backingInt(d.Mat.ink)) and v.kind != fl(@backingInt(d.Mat.lit)));
-    }
+    art.finish(&frame);
+    // All fourteen are shell instances. No private face mesh enters a batch.
+    try std.testing.expect(frame.instanceCount == 14);
+    const shell = @import("collection").catalog[@backingInt(art.Id.riichi_bone)];
+    for (frame.batches.?[0..frame.batchCount]) |batch| try std.testing.expectEqual(shell.start, batch.firstIndex);
 }

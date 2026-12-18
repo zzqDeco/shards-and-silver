@@ -75,7 +75,7 @@ export fn east_click(x: *f32, y: *f32) c_int {
             for (0..n) |j| {
                 const idx = n - 1 - j;
                 for (m.choices) |legal| if (legal.kind == 'd' and legal.tile == m.tiles[idx]) {
-                    const rect = gui.slot(m, n, idx);
+                    const rect = @import("riichi_tiles.zig").face(m, g.localPlayer(), idx).centre;
                     x.* = rect.x;
                     y.* = rect.y;
                     return 1;

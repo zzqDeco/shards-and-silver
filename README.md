@@ -46,7 +46,7 @@ Use the same protocol 11 build on a trusted private IPv4 subnet with access to T
 
 ![A player's view of the tile rack, discards and calls on Jade Court](docs/riichi.webp)
 
-Choose **Riichi East** and either **Jade Court** or **Ember Court** on Table I for a casual match or Table II to host on LAN. For LAN, all four players need 0.3.1 or later. The two courts use the same rules. Your hand is at the bottom. The center shows the four winds. Only you can see your concealed tiles.
+Choose **Riichi East** and either **Jade Court** or **Ember Court** on Table I for a casual match or Table II to host on LAN. For LAN, all four players need 0.3.1 or later. The two courts use the same rules. Tap your concealed tiles directly on the near edge of the table. The center shows the four winds. Only you can see your concealed tiles.
 
 1. On your turn, select a tile. Tap it again or choose **Discard**. To declare riichi, choose **Riichi** first, then select a legal discard.
 2. When another player discards, the right side shows your legal calls. Choose a sequence, a set, a winning claim or **Pass**. You have ten seconds to respond.

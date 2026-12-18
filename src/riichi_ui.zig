@@ -118,12 +118,16 @@ fn discard(m: *const game.State, i: usize) ?game.Action {
     return available(m, if (m.declaring) 'r' else 'd', m.tiles[i]);
 }
 
-pub fn slot(m: *const game.State, n: usize, i: usize) ui.Rect {
-    const gap: f32 = if (m.draw < 34) 18 else 0;
-    const x = 640 + (fl(i) * 2 + 1 - fl(n)) * 41 + (if (i + 1 == n) gap else -gap) / 2;
-    // Keep the first tap in bounds after lifting the selected tile.
-    const lift: f32 = if (m.selected == i) 20 else 0;
-    return ui.area(x, 632 - lift / 2, 76, 110 + lift).padded(3, 9);
+pub fn pick(g: *const r.Game, in: d.Input) ?usize {
+    const m = &g.mahjong;
+    const id = g.localPlayer();
+    const point = if (in.pressed != 0) d.Point{ .x = in.pressX, .y = in.pressY } else d.Point{ .x = in.x, .y = in.y };
+    // Test the lifted copy first and keep its old footprint for the second tap.
+    if (m.selected) |i| if (faces.face(m, id, i).contains(point, in.touch != 0)) return i;
+    for (0..m.counts[id]) |i| {
+        if (faces.face(m, id, i).contains(point, in.touch != 0)) return i;
+    }
+    return null;
 }
 
 // D and R are local controls only. All returned actions are exact choices.
@@ -153,7 +157,7 @@ pub const Menu = struct {
 
     pub fn area(menu: *const Menu, i: usize) ui.Rect {
         const step = @min(84, 448 / fl(menu.count));
-        return ui.area(1124, 547 - (fl(menu.count - i) - 0.5) * step, 224, step - 10).padded(8, 4);
+        return ui.area(1160, 547 - (fl(menu.count - i) - 0.5) * step, 202, step - 10).padded(8, 4);
     }
 };
 
@@ -166,7 +170,6 @@ pub fn input(g: *r.Game, in: d.Input) ?game.Action {
         return null;
     }
     if (in.pressed == 0) return null;
-    const n = m.counts[g.localPlayer()];
     const menu = Menu.make(m);
     for (menu.rows[0..menu.count], 0..) |a, i| {
         if (!menu.area(i).hot(in)) continue;
@@ -181,8 +184,7 @@ pub fn input(g: *r.Game, in: d.Input) ?game.Action {
         }
     }
     if (m.phase != 'd' or m.actor != g.localPlayer()) return null;
-    for (0..n) |i| {
-        if (!slot(m, n, i).hot(in)) continue;
+    if (pick(g, in)) |i| {
         const a = discard(m, i) orelse return null;
         if (m.selected == i) return a;
         m.selected = i;
@@ -215,11 +217,11 @@ fn actions(g: *const r.Game, in: d.Input) void {
         const top = menu.area(0);
         const y = top.y - top.h / 2 - 12;
         const accent: u32 = if (m.seconds < 4) red else jade;
-        fill(top.x - 111, y, 222, 6, ink, 242);
-        fill(top.x - 111, y, 222 * d.clamp(m.seconds / m.call_seconds), 6, accent, 255);
+        fill(top.x - top.w / 2, y, top.w, 6, ink, 242);
+        fill(top.x - top.w / 2, y, top.w * d.clamp(m.seconds / m.call_seconds), 6, accent, 255);
         if (y > 128) {
             var buf: [32]u8 = undefined;
-            cut(top.x, y - 19, 222, 34, ink, 230);
+            cut(top.x, y - 19, top.w, 34, ink, 230);
             text(top.x, y - 19, 21, accent, fmt(&buf, "{s}   {d}", .{ say(g, "Call", "鸣牌"), @as(u32, @intFromFloat(@ceil(m.seconds))) }) catch unreachable);
         }
     }
@@ -239,30 +241,32 @@ fn actions(g: *const r.Game, in: d.Input) void {
         for (0..count) |j| {
             const id = a.tile + @as(u8, @intCast(j));
             const mark = a.kind == 'c' and id == m.last;
-            tile(g, x + 119 - (size - fl(j)) * 38, y - (if (mark) @as(f32, 5) else 1), 32, id);
+            tile(g, x + target.w / 2 - 30 - (size - 1 - fl(j)) * 38, y - (if (mark) @as(f32, 5) else 1), 32, id);
         }
     }
 }
 
+// Only hints are screen-space. The rack itself is in the world pass.
 fn hand(g: *const r.Game, in: d.Input) void {
     const m = &g.mahjong;
-    const n = m.counts[g.localPlayer()];
-    const mine = m.phase == 'd' and m.actor == g.localPlayer() and !m.acted;
-    if (n == 0) return;
-    const first = slot(m, n, 0);
-    const last = slot(m, n, n - 1);
-    cut(640, 639, last.x - first.x + 106, 121, ink, 194);
-    fill(first.x - 38, 691, last.x - first.x + 76, 3, brass, 255);
-    for (m.tiles[0..n], 0..) |id, i| {
-        const area = slot(m, n, i);
+    const id = g.localPlayer();
+    const mine = m.phase == 'd' and m.actor == id and !m.acted;
+    const hover = if (mine and in.touch == 0) pick(g, in) else null;
+    for (m.tiles[0..m.counts[id]], 0..) |tile_id, i| {
+        const face = faces.face(m, id, i);
         const ok = mine and discard(m, i) != null;
-        const selected = m.selected == i and ok;
-        const hot = ok and in.touch == 0 and area.hot(in);
-        const y = area.y - area.h / 2 + 55;
-        if (selected or hot) cut(area.x, y + 2, 82, 116, if (selected) gold else jade, 255);
-        tile(g, area.x, y, 76, id);
-        if (mine and !ok) cut(area.x, y, 76, 104, ink, 141);
-        if (selected) hud.diamond(area.x, y - 63, 2.5, gold);
+        const x = face.centre.x;
+        if (ok and (m.selected == i or hover == i)) {
+            hud.diamond(x, face.top - 10, 2.2, if (m.selected == i) gold else jade);
+        }
+        if (mine and !ok) {
+            fill(x - 18, face.bottom + 6, 36, 4, red, 230);
+        } else if (g.locale() == .en) {
+            var buf: [8]u8 = undefined;
+            const code = if (tile_id >= 27) letters[tile_id - 27] else fmt(&buf, "{d}{c}", .{ tile_id % 9 + 1, "mps"[tile_id / 9] }) catch unreachable;
+            cut(x, face.bottom + 18, 40, 24, ink, 224);
+            text(x, face.bottom + 18, 17, paper, code);
+        }
     }
 }
 
@@ -311,34 +315,34 @@ fn sidebar(g: *const r.Game) void {
     const remaining = @max(0, m.seconds);
     const accent: u32 = if (remaining < 4) red else gold;
     var buf: [60]u8 = undefined;
-    hud.plaque(141, 144, 210, 78, brass);
-    fitted(111, 140, 22, 124, paper, title);
-    text(206, 139, 30, accent, fmt(&buf, "{d}", .{@as(u32, @intFromFloat(@ceil(remaining)))}) catch unreachable);
-    fill(52, 168, 178, 4, 0x58443f, 255);
-    fill(52, 168, 178 * d.clamp(remaining / (if (reacting) m.call_seconds else 20)), 4, accent, 255);
+    hud.plaque(117, 144, 196, 78, brass);
+    fitted(91, 140, 22, 124, paper, title);
+    text(180, 139, 30, accent, fmt(&buf, "{d}", .{@as(u32, @intFromFloat(@ceil(remaining)))}) catch unreachable);
+    fill(33, 168, 168, 4, 0x58443f, 255);
+    fill(33, 168, 168 * d.clamp(remaining / (if (reacting) m.call_seconds else 20)), 4, accent, 255);
 
     const n = std.mem.findScalar(u8, &m.dora, 255) orelse m.dora.len;
     if (n != 0) {
-        cut(141, 250, 210, 107, ink, 219);
-        fitted(141, 218, 18, 190, gold, say(g, "Dora indicators", "宝牌指示牌"));
-        for (m.dora[0..n], 0..) |id, i| tile(g, 141 + (2 * fl(i) + 1 - fl(n)) * 19.5, 264, 36, id);
+        cut(117, 250, 196, 107, ink, 219);
+        fitted(117, 218, 18, 178, gold, say(g, "Dora indicators", "宝牌指示牌"));
+        for (m.dora[0..n], 0..) |id, i| tile(g, 117 + (2 * fl(i) + 1 - fl(n)) * 18, 264, 34, id);
     }
     if (reacting and m.last < 34) {
-        cut(141, 397, 210, 162, ink, 219);
+        cut(117, 397, 196, 162, ink, 219);
         const offer = switch (m.offer) {
             'a' => say(g, "Closed kan", "暗杠"),
             'k' => say(g, "Added kan", "加杠"),
             'r' => say(g, "Riichi", "立直"),
             else => say(g, "Discard", "打出"),
         };
-        fitted(141, 339, 20, 180, paper, fmt(&buf, "{s} · {s}", .{ if (m.actor == g.localPlayer()) g.words().you else g.words().names[m.actor], offer }) catch unreachable);
-        tile(g, 141, 411, 76, m.last);
+        fitted(117, 339, 20, 180, paper, fmt(&buf, "{s} · {s}", .{ if (m.actor == g.localPlayer()) g.words().you else g.words().names[m.actor], offer }) catch unreachable);
+        tile(g, 117, 411, 76, m.last);
     }
     const ready = m.ready[g.localPlayer()];
     if (m.furiten or ready) {
-        cut(141, 516, 210, 45, ink, 224);
+        cut(117, 516, 196, 45, ink, 224);
         const state = if (!ready) say(g, "Furiten", "振听") else if (m.furiten) say(g, "Riichi · Furiten", "立直 · 振听") else say(g, "Riichi", "立直");
-        fitted(141, 516, 20, 192, if (m.furiten) red else gold, state);
+        fitted(117, 516, 20, 192, if (m.furiten) red else gold, state);
     }
 }
 
@@ -426,9 +430,17 @@ fn press(area: ui.Rect, touch: bool) d.Input {
     return .{ .pressed = 1, .down = 1, .released = 0, .dt = 0, .cancel = 0, .keys = 0, .touch = @intFromBool(touch), .x = 0, .y = 0, .pressX = area.x, .pressY = area.y };
 }
 
+fn tilePress(g: *const r.Game, i: usize, touch: bool) d.Input {
+    const p = faces.face(&g.mahjong, g.localPlayer(), i).centre;
+    return press(ui.area(p.x, p.y, 0, 0), touch);
+}
+
 test "riichi hand requires a legal choice, selects before discarding and respects draw spacing" {
     const expect = std.testing.expect;
     var g = r.Game{ .phase = .aim, .role = 3 };
+    var frame: d.Frame = undefined;
+    defer d.scene = .{};
+    @import("riichi_world.zig").view(&g).show(&g, &frame);
     const m = &g.mahjong;
     m.phase = 'd';
     m.actor = 2;
@@ -442,16 +454,16 @@ test "riichi hand requires a legal choice, selects before discarding and respect
     const menu = Menu.make(m);
     try expect(menu.count == 2);
     for (0..14) |i| {
-        var action = press(slot(m, 14, i), true);
-        action.pressY += 50;
+        var action = tilePress(&g, i, true);
+        action.pressY = faces.face(m, 2, i).bottom + 7;
         try expect(input(&g, action) == null and m.selected == i);
         const choice = input(&g, action).?;
         try expect(choice.kind == 'd' and choice.tile == i);
-        if (i < 13) try expect(slot(m, 14, i).bounds(true)[2] <= slot(m, 14, i + 1).bounds(true)[0]);
+        if (i < 13) try expect(pick(&g, tilePress(&g, i + 1, true)) == i + 1);
     }
     try expect(input(&g, press(menu.area(0), false)) == null and m.declaring and m.selected == null);
-    try expect(input(&g, press(slot(m, 14, 7), true)) == null and m.selected == null);
-    try expect(input(&g, press(slot(m, 14, 8), false)) == null and m.selected == 8);
+    try expect(input(&g, tilePress(&g, 7, true)) == null and m.selected == null);
+    try expect(input(&g, tilePress(&g, 8, false)) == null and m.selected == 8);
     const declared = input(&g, press(menu.area(1), false)).?;
     try expect(declared.kind == 'r' and declared.tile == 8);
 
@@ -459,8 +471,8 @@ test "riichi hand requires a legal choice, selects before discarding and respect
     m.declaring = false;
     m.selected = null;
     m.tiles[12] = m.draw;
-    try expect(input(&g, press(slot(m, 14, 12), true)) == null and m.selected == null);
-    try expect(input(&g, press(slot(m, 14, 13), true)) == null and m.selected == 13);
+    try expect(input(&g, tilePress(&g, 12, true)) == null and m.selected == null);
+    try expect(input(&g, tilePress(&g, 13, true)) == null and m.selected == 13);
 }
 
 test "riichi reactions distinguish all sequences and pass, blocking stale and duplicate actions" {
@@ -508,4 +520,42 @@ test "riichi scores preserve ties and order forfeits after every finisher" {
     g.net.receipt[3] = 8;
     try std.testing.expect(!better(&g, 1, 2) and !better(&g, 2, 1));
     try std.testing.expect(better(&g, 2, 0) and better(&g, 0, 3));
+}
+
+test "riichi table pick covers the face and lift from every seat, with a draw and up to four melds" {
+    var frame: d.Frame = undefined;
+    defer d.scene = .{};
+    for (0..4) |seat| {
+        var g = r.Game{ .phase = .aim, .role = @intCast(seat + 1), .variant = 2 + seat % 2 };
+        @import("riichi_world.zig").view(&g).show(&g, &frame);
+        for (0..5) |meld_count| {
+            const m = &g.mahjong;
+            const n = 14 - 3 * meld_count;
+            m.* = .{ .phase = 'd', .actor = @intCast(seat), .draw = @intCast(n - 1) };
+            for (0..meld_count) |j| m.melds[seat][j] = .{ .kind = 'k', .tile = @intCast(30 + j), .from = @intCast((seat + 1) % 4) };
+            m.counts[seat] = @intCast(n);
+            for (0..n) |j| {
+                m.tiles[j] = @intCast(j);
+                m.choices[j] = .{ .kind = 'd', .tile = @intCast(j) };
+            }
+            try std.testing.expect(faces.halfTray(m, seat) < 7);
+            for (0..n) |j| {
+                const face = faces.face(m, seat, j);
+                try std.testing.expect(face.top > 549 and face.bottom < 688);
+                for ([_]bool{ false, true }) |touch| {
+                    for ([_]f32{ -0.19, 0.19 }) |x| for ([_]f32{ -0.26, 0.26 }) |z| {
+                        const p = d.project(face.pose.move(x, faces.depth, z).p);
+                        const tap = press(ui.area(p.x, p.y, 0, 0), touch);
+                        try std.testing.expect(pick(&g, tap) == j);
+                        try std.testing.expect(input(&g, tap) == null and m.selected == j);
+                        try std.testing.expect(pick(&g, tilePress(&g, j, touch)) == j);
+                        const action = input(&g, tap) orelse return error.MissedSecondTap;
+                        try std.testing.expect(action.kind == 'd' and action.tile == j);
+                        m.selected = null;
+                    };
+                }
+            }
+            try std.testing.expect(pick(&g, press(ui.area(640, 350, 0, 0), true)) == null);
+        }
+    }
 }
