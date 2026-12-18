@@ -3,6 +3,8 @@
 The game reads the exported [GLBs and paint sheets](../src/art/) at build time. See [the close-ups and performance notes](../docs/art-review.md) for the current review.
 A normal Mac or iPhone build needs no Blender installation.
 
+The [Riichi tile study](studies/README.md) has its own offline Mac preview. Its models stay out of the playable builds.
+
 | Source | Contents |
 | --- | --- |
 | [pieces](pieces.blend) | One- and three-point silver, four reliefs, the die and the tankard |
