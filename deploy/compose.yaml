@@ -1,0 +1,103 @@
+name: shards-silver
+
+x-sandbox: &sandbox
+  pull_policy: never
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: local
+    options: {max-size: "4m", max-file: "3"}
+
+x-service: &service
+  <<: *sandbox
+  entrypoint: ["/shards-relay"]
+  user: "65532:65532"
+  cpus: 0.25
+  mem_limit: 64m
+  memswap_limit: 64m
+  pids_limit: 48
+  networks: [tables]
+  stop_grace_period: 30s
+
+services:
+  relay:
+    <<: *service
+    image: ${RELAY_IMAGE:?supply a local relay image}
+    command: ["-listen", ":17861"]
+
+  ranked:
+    <<: *service
+    image: ${RANKED_IMAGE:?supply a local ranked image}
+    command:
+      - -listen
+      - ":17861"
+      - -players
+      - -season-dir
+      - /data
+      - -referee
+      - /shards-referee
+      - -welcome-tokens
+      - "10"
+      - -daily-tokens
+      - "30"
+      - -ranked-cost
+      - "5"
+      - -reset-hour
+      - "4"
+    mem_limit: 96m
+    memswap_limit: 96m
+    volumes:
+      - type: bind
+        source: ${SEASON_DIR:?supply the existing private season directory}
+        target: /data
+        bind: {create_host_path: false}
+
+  gate:
+    <<: *sandbox
+    image: ${GATE_IMAGE:?supply a local Caddy image}
+    # The pinned Caddy executable has cap_net_bind_service=ep in the image.
+    cap_add: [NET_BIND_SERVICE]
+    entrypoint: ["/bin/sh", "/etc/caddy/edge.sh"]
+    cpus: 0.25
+    mem_limit: 64m
+    memswap_limit: 64m
+    pids_limit: 64
+    environment:
+      CERT_NAME: ${CERT_NAME:?supply the certificate basename}
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${HTTPS_PORT:-9445}:9445/tcp"
+    networks: [edge, tables]
+    depends_on: [ranked, relay]
+    volumes:
+      - type: bind
+        source: ./Caddyfile
+        target: /etc/caddy/Caddyfile
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./edge.sh
+        target: /etc/caddy/edge.sh
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${CERT_DIR:?supply the single site certificate directory}
+        target: /run/tls
+        read_only: true
+        bind: {create_host_path: false}
+    tmpfs:
+      - /data:size=4m,noexec,nosuid,nodev
+      - /config:size=4m,noexec,nosuid,nodev
+      - /tmp:size=4m,noexec,nosuid,nodev
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/relay && wget -q -O /dev/null http://127.0.0.1:8080/ranked"]
+      interval: 20s
+      timeout: 4s
+      retries: 3
+      start_period: 10s
+
+networks:
+  edge: {}
+  tables:
+    internal: true

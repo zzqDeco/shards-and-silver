@@ -66,6 +66,13 @@ handle @shards {
 
 Review the [Caddy WebSocket reload behavior](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy#streaming) for **existing** handlers as well. A reload can disconnect their upgraded sessions. Save the existing configuration, validate the full candidate, and choose a quiet window. After a reload verify the previous routes and a complete match using the real HTTPS origin. To roll back, remove only this handler and matcher, validate and reload, then remove the dedicated relay container and image. Preserve any intervening configuration edits.
 
+## Independent deployment
+
+The [dedicated game gateway](../deploy/README.md) serves the account,
+ranked and casual routes together on TCP 9445. Its Compose project owns
+the public listener and private game network. Changes to a separate web
+application's proxy configuration cannot remove these routes.
+
 ## Casual bounds and failure behavior
 
 - One active table per process, up to three waiting players per layout and twelve public WebSocket handlers including handshakes. A full table declines new admissions. Ranked service connections have separate limits.
