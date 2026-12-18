@@ -287,7 +287,12 @@ void drawPasses(const Frame &f,VkImage image,bool capture) {
 #ifdef SHARDS_TEST
     gpuClock.begin(f);
 #endif
-    passes.shadowPass.run(f);passes.geometry.run(f);passes.composite.run(f);
+    passes.shadowPass.run(f);
+#ifdef SHARDS_TEST
+    gpuClock.shadowEnd();
+#endif
+    passes.geometry.run(f);
+    passes.composite.run(f);
 #ifdef SHARDS_TEST
     gpuClock.end();
 #endif
