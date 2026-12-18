@@ -1,5 +1,5 @@
 // Offline still life. This root is linked only by "scripts/build.sh study".
-// All six views use identical meshes, lighting, players and table poses.
+// All six views share one pose. The optional lamp sweep locks the camera.
 const d = @import("draw.zig");
 const r = @import("rules.zig");
 const art = @import("art.zig");
@@ -151,7 +151,18 @@ const views = [_]View{
     View.toward(v(-1.54, 0.75, 7.08), v(-0.59, 0.175, 5.86), 3.38),
     View.toward(v(-1.96, 1.42, 4.78), v(-1.5, 0.39, 4.27), 2.83),
 };
+// Four seconds at the capture client's 30 fps. Leave the tiles, camera and
+// room clock fixed so changes in the carving come solely from the key light.
+const sweep_frames = 120;
+const marks = v(-0.89, 0.18, 6.0);
+const detail = View.toward(v(-1.19, 0.345, 6.875), marks, 3.75);
+fn keyAt(i: usize) d.V {
+    const angle = -1.27 * @cos(2 * pi * fl(i) / sweep_frames);
+    return marks + v(5.2 * @sin(angle), 1.95, 5.2 * @cos(angle));
+}
+
 var exposure: usize = 0;
+var sweep = false;
 export fn game_at_door() c_int {
     return 0;
 }
@@ -159,11 +170,13 @@ export fn game_background(_: f32) ?[*:0]const u8 {
     return null;
 }
 export fn game_update(_: *const d.Input, frame: *d.Frame) void {
-    views[exposure].show(&game, frame);
+    if (exposure == 0) sweep = @import("std").c.getenv("SHARDS_STUDY_SWEEP") != null;
+    const camera = if (sweep) detail else views[exposure];
+    camera.show(&game, frame);
     art.begin();
     const stage = r.stage(&game);
-    const lamp = stage.at(v(-5.2, 5.5, 10.7));
-    frame.camera.key = .{ lamp[0], lamp[1], lamp[2], 3.15 };
+    const lamp = stage.at(if (sweep) keyAt(exposure) else v(-5.2, 5.5, 10.7));
+    frame.camera.key = .{ lamp[0], lamp[1], lamp[2], if (sweep) 2.3 else 3.15 };
     const bounce = stage.at(v(7, 7, -2));
     frame.camera.fill = .{ bounce[0], bounce[1], bounce[2], 2.15 };
     const before = d.enterRoom(stage);
@@ -179,7 +192,42 @@ export fn game_update(_: *const d.Input, frame: *d.Frame) void {
     art.finish(frame);
     d.ui();
     exposure += 1;
-    frame.quit = @intFromBool(exposure == views.len);
+    frame.quit = @intFromBool(exposure == (if (sweep) @as(usize, sweep_frames) else views.len));
+}
+
+test "study enamel follows sloped cuts with distinct depths and corner normals" {
+    const std = @import("std");
+    const bank = @import("collection");
+    const vertices = std.mem.bytesAsSlice(d.Vertex, &bank.vertices);
+    const indices = std.mem.bytesAsSlice(u32, &bank.indices);
+    var faces: usize = 0;
+    for (@typeInfo(Face).@"enum".field_names, bank.catalog) |name, mesh| {
+        if (!std.mem.startsWith(u8, name, "study_face_")) continue;
+        faces += 1;
+        var lip = false;
+        var floor = false;
+        var curved = false;
+        var i = mesh.start;
+        while (i < mesh.end) : (i += 3) {
+            const a = vertices[indices[i]];
+            if (a.kind != fl(@backingInt(d.Mat.enamel))) continue;
+            const p: d.V = a.p;
+            const q: d.V = vertices[indices[i + 1]].p;
+            const r0: d.V = vertices[indices[i + 2]].p;
+            const outward = d.cross(q - p, r0 - p);
+            for (indices[i..][0..3]) |j| {
+                const b = vertices[j];
+                try std.testing.expect(d.dot(outward, b.n) > 0);
+                const cut = (depth - b.p[1]) / mm;
+                try std.testing.expect(cut > 0 and cut < 0.6);
+                lip = lip or cut < 0.15;
+                floor = floor or cut > 0.4;
+                curved = curved or d.dot(a.n, b.n) < 0.95;
+            }
+        }
+        try std.testing.expect(lip and floor and curved);
+    }
+    try std.testing.expectEqual(14, faces);
 }
 
 test "study standing and flat tiles rest on the oak or on the lower tile" {

@@ -1,4 +1,4 @@
-"""Build indexed, flat-shaded mesh ranges and their local-space bounds."""
+"""Build indexed mesh ranges and their local-space bounds."""
 
 import struct
 
@@ -18,8 +18,9 @@ def bake_meshes(out, triangles, spans, surfaces, record):
         # A zero alpha tags faces which receive the instance's dye.
         color = paint & 0xffffff if paint & 0x80000000 else paint | 0xff000000
         for j, p in enumerate(points):
-            uv = face[12+2*j:14+2*j]
-            vertex = VERTEX.pack(*p, *face[9:12], color, mat, *uv)
+            normal = face[9+3*j:12+3*j]
+            uv = face[18+2*j:20+2*j]
+            vertex = VERTEX.pack(*p, *normal, color, mat, *uv)
             indices.append(vertices.setdefault(vertex, len(vertices)))
 
     for name, (start, end) in spans.items():
