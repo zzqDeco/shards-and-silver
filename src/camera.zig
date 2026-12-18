@@ -59,6 +59,8 @@ const Rig = struct {
 const swapTime: f32 = 1.58;
 const initial = Rig{ .pivot = d.zero, .back = 3.53, .rise = 3.5, .ahead = 3.34, .zoom = 1.53 };
 
+extern fn impact_crest(power: f32) void;
+
 pub const State = struct {
     rig: Rig = initial,
     previousView: journey.View = undefined,
@@ -71,7 +73,15 @@ pub const State = struct {
 
     pub fn enter(self: *State, g: *const r.Game, next: r.State) void {
         self.exchange = 0;
-        if (next != .rolling or g.phase != .aim) self.gesture = .{};
+        if (next != .rolling or g.phase != .aim or g.player != g.localPlayer()) {
+            self.gesture = .{};
+        } else if (g.power > 0) {
+            // Release can include a last pointer sample, even on a short swipe.
+            // Without a fresh sample the already drawn pose carries through.
+            self.gesture = .{ .reach = 1, .contact = strikePoint(g), .tension = g.power };
+        }
+        if (@import("builtin").os.tag == .ios and next == .rolling and self.gesture.tension > 0)
+            impact_crest(self.gesture.tension);
         if (next == .setting) self.setupStart = if (g.phase == .finish) self.previousView else journey.guests(g, r.arriveSeconds);
         if (next == .aim) {
             self.lean = .{};
@@ -82,6 +92,11 @@ pub const State = struct {
         }
     }
 };
+
+fn strikePoint(g: *const r.Game) V {
+    // The centre of the finger pad sits just outside the brass rim.
+    return g.bodies[g.player].pos() + g.strike + d.norm(g.strike) * s(0.024) + d.Y * s(r.crestHalf - 0.04);
+}
 
 fn seat(g: *const r.Game, player: usize) Rig {
     const p = g.bodies[player].pos();
@@ -109,7 +124,7 @@ fn aimFromSeat(g: *r.Game, seated: Rig, dt: f32) Rig {
     // Touching without pulling holds the current view. This also lets a
     // second press stop the return trip without moving under the finger.
     if (g.drag and !c.cancelled and g.power == 0) return g.camera.rig;
-    const active = !c.cancelled and (g.drag or c.precision);
+    const active = !c.cancelled and (g.drag or c.precision or g.net.pending != null);
     if (g.camera.lean.active != active) {
         g.camera.lean = .{
             .active = active,
@@ -241,13 +256,15 @@ pub fn update(g: *r.Game, f: *d.Frame, dt: f32) void {
             return;
         },
         .aim => {
-            const touching = g.player == g.localPlayer() and !g.controls.cancelled and (g.drag or g.controls.precision);
+            const touching = g.player == g.localPlayer() and !g.controls.cancelled and (g.drag or g.controls.precision or g.net.pending != null);
             if (touching) {
-                const hit = g.bodies[g.player].pos() + g.strike + d.Y * s(r.crestHalf);
-                g.camera.gesture.contact = if (g.camera.gesture.reach == 0) hit else mix(g.camera.gesture.contact, hit, 1 - @exp(-dt * 27));
+                g.camera.gesture.contact = strikePoint(g);
                 g.camera.gesture.tension = g.power;
             }
             g.camera.gesture.reach = d.clamp(g.camera.gesture.reach + (if (touching) dt else -dt) / 0.24);
+            // A fast pull can finish before the normal reach. Bring the hand
+            // forward with the drag so it doesn't jump in on the release frame.
+            if (touching and g.drag) g.camera.gesture.reach = @max(g.camera.gesture.reach, g.power);
             g.camera.rig = aimed(g, dt);
         },
         .rolling => {
@@ -262,6 +279,40 @@ pub fn update(g: *r.Game, f: *d.Frame, dt: f32) void {
     const shot = g.camera.rig;
     g.camera.previousView = .{ .eye = shot.eye(), .yaw = shot.yaw, .pitch = std.math.atan2(shot.rise, shot.back + shot.ahead), .zoom = shot.zoom };
     g.camera.previousView.show(g, f);
+}
+
+test "scene holds a pending flick and latches the final press before input resets" {
+    const expect = std.testing.expect;
+    var frame: d.Frame = undefined;
+    defer d.scene = .{};
+    var g = r.Game{ .phase = .aim, .role = 1, .power = 0.2, .drag = true, .aim = -d.Z, .strike = d.Z * s(r.radius) };
+    const at = r.spawn(0, 0);
+    g.bodies[0] = .{ .id = 0, .kind = .crest, .dim = d.Y, .pose = .{ .x = at[0], .y = at[1], .z = at[2], .qx = 0, .qy = 0, .qz = 0, .qw = 1, .speed = 0 } };
+    update(&g, &frame, 0.15);
+    g.drag = false;
+    g.net.pending = .{ .role = 1, .table = 0, .phase = @backingInt(r.State.aim), .round = 0, .serial = 0 };
+    update(&g, &frame, 0.15);
+    try expect(g.camera.gesture.reach == 1 and g.camera.lean.active);
+    g.net.pending = null;
+    @import("controls.zig").cancel(&g);
+    update(&g, &frame, 0.25);
+    try expect(g.phase == .aim and g.camera.gesture.reach == 0);
+
+    g.drag = true;
+    g.power = 0.68;
+    g.aim = -d.Z;
+    g.strike = d.Z * s(r.radius);
+    update(&g, &frame, 1.0 / 60.0);
+    try expect(g.camera.gesture.reach >= g.power);
+    // A last pointer sample changes both power and offset with no draw in between.
+    g.power = 0.93;
+    g.strike = d.X * s(r.radius);
+    const hit = strikePoint(&g);
+    g.enter(.rolling);
+    try expect(g.power == 0 and g.camera.gesture.tension == 0.93);
+    try expect(g.camera.gesture.reach == 1 and @reduce(.And, g.camera.gesture.contact == hit));
+    g.enter(.aim);
+    try expect(g.camera.gesture.reach == 0 and g.camera.gesture.tension == 0);
 }
 
 test "scene preserves framing around all four seats and both spectator sides" {

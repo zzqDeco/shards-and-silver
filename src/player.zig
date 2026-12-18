@@ -4,7 +4,8 @@ const shapes = @import("shapes.zig");
 const std = @import("std");
 const d = @import("draw.zig");
 const r = @import("rules.zig");
-const hand = @import("hands.zig").hand;
+const hands = @import("hands.zig");
+const hand = hands.hand;
 const journey = @import("journey.zig");
 const m = @import("models.zig");
 const T = d.T;
@@ -29,10 +30,14 @@ fn pushDoor(g: *const r.Game) void {
     // Keep the thumb towards the hinge and the fingers pointing up.
     const panel = journey.door(g).move(2.23, 3.31, 0.11);
     const face = (T{ .p = panel.p, .x = panel.x, .y = panel.z, .z = panel.y }).yaw(-0.12);
-    var wrist = face.pitch(0.79 * (1 - reach));
-    const target = face.move(0, 0.077, -0.136).p;
-    wrist.p = mix(near(0.93, -1.47, 1.03), target, reach) + panel.z * s(0.21 * @sin(d.pi * reach));
-    hand(wrist, near(1.13, -1.31, 0.29), 1, .{ .flat = true });
+    const arc = @sin(d.pi * reach);
+    const release = ease((g.time - 1.85) / 0.50);
+    // Roll off the heel of the palm. The fingers stay clear of the door
+    // on approach and the elbow follows the swinging panel on release.
+    var wrist = face.pitch(-0.035 - 0.38 * (1 - reach)).roll(0.18 * arc - 0.21 * release);
+    const target = face.move(0, 0, -0.052).p - wrist.dir(v(0, -0.077, 0.084));
+    wrist.p = mix(near(0.93, -1.47, 1.03), target, reach) + panel.z * s(0.21 * arc);
+    hand(wrist, near(1.13 + 0.15 * arc, -1.31 + 0.17 * reach, 0.29), 1, .{ .flat = true });
 }
 
 fn barPalm(side: f32) T {
@@ -48,9 +53,23 @@ fn barHand(side: f32, secondsLeft: f32, home: T) void {
     wrist.p = mix(near(side * 1.25 * k, -1.58 * k, 1.13 * k), wrist.p, reach) + home.y * s(0.28 * @sin(reach * d.pi));
     hand(wrist, near(1.37 * side * k, -1.21 * k, 0.58 * k), side, .{ .curl = 0.17 * (1 - reach) });
 }
-fn sitAtBar(secondsLeft: f32) void {
-    m.mug(counter);
-    for (r.sides) |side| barHand(side, secondsLeft, barPalm(side));
+// The shoulders follow yaw, not pitch. Looking up leaves the arms low in
+// world space. Each wrist trails its own elbow over the walking cycle.
+fn walkingHands(g: *const r.Game, settle: f32) void {
+    if (settle == 1 or d.scene.front[1] > 0.12) return;
+    const right = d.scene.right;
+    const forward = d.cross(d.Y, right);
+    const shoulders = d.scene.eye - d.Y * s(1.17 + 0.89 * settle);
+    for (r.sides) |side| {
+        const swing = side * g.inn.stride;
+        const step = swing * @sin(g.inn.gait);
+        const trail = swing * @sin(g.inn.gait - 0.36);
+        const root = shoulders + right * s(1.04 * side) + forward * s(0.19 * step) - d.Y * s(0.39);
+        const at = shoulders + right * s(side * (0.81 - 0.056 * trail)) +
+            forward * s(0.64 + 0.23 * trail) + d.Y * s(0.089 * trail + 0.018 * @sin(2.1 * g.clock));
+        const wrist = palm(at, right).yaw(-side * (0.25 + 0.08 * trail)).pitch(0.38 - 0.20 * step).roll(-0.42 * side);
+        hand(wrist, root, side, .{ .curl = 0.39 - 0.055 * trail });
+    }
 }
 
 fn rest(g: *const r.Game, side: f32) T {
@@ -79,23 +98,31 @@ fn carrying(g: *const r.Game, size: f32) T {
     return (T{ .p = p }).yaw(std.math.atan2(-d.scene.right[2], d.scene.right[0]) - 0.24).scale(size);
 }
 
-fn moveMug(a: T, b: T, amount: f32, height: f32) T {
+fn turnToward(a: T, b: T, amount: f32) T {
     const yaw = std.math.atan2(-a.x[2], a.x[0]);
     const turn = @mod(std.math.atan2(-b.x[2], b.x[0]) - yaw + d.pi, d.tau) - d.pi;
-    const p = mix(a.p, b.p, amount) + d.Y * s(height * @sin(amount * d.pi));
-    return (T{ .p = p }).yaw(yaw + turn * amount).scale(a.y[1] + (b.y[1] - a.y[1]) * amount);
+    return (T{}).yaw(yaw + turn * amount);
+}
+
+fn moveMug(a: T, b: T, amount: f32, height: f32) T {
+    var mug = turnToward(a, b, amount).scale(a.y[1] + (b.y[1] - a.y[1]) * amount);
+    mug.p = mix(a.p, b.p, amount) + d.Y * s(height * @sin(amount * d.pi));
+    return mug;
 }
 
 // The thumb and four fingers straddle the vertical handle.
 fn grip(mug: T, home: T, root: V, away: V, release: f32) void {
     const retract = ease((release - 0.245) / 0.755);
     const size = @sqrt(d.dot(mug.x, mug.x));
-    const clear = mug.move(shapes.grip + 0.34 * ease(release / 0.28), 0, 0).p + away * s(ease((release - 0.105) / 0.44));
+    // Open the fingers before pulling the hand through the handle. The
+    // shoulder retreats first, then the freed hand turns palm-down.
+    const free = ease((release - 0.082) / 0.27);
+    const clear = mug.move(shapes.grip + 0.34 * free, 0, 0).p + away * s(ease((release - 0.14) / 0.45));
     const pos = mix(clear, home.p, retract) + d.Y * s(0.22 * size * @sin(d.pi * retract));
-    const axis = d.norm(mix(mug.x * v(1, 0, 1), home.x, retract));
+    const axis = turnToward(mug, home, retract).x;
     const wrist = palm(pos, axis).roll(-d.pi * 0.5 * (1 - retract)).scale(size);
-    const forearm = mix(near(1.56 * size, -1.07 * size, 0.38 * size), root, retract);
-    hand(wrist, forearm, 1, .{ .curl = 1 - ease(release / 0.37) });
+    const forearm = mix(near(1.56 * size, -1.07 * size, 0.38 * size), root, ease(release));
+    hand(wrist, forearm, 1, .{ .curl = 1 - ease(release / 0.29) });
 }
 
 fn brace(g: *const r.Game, reach: f32) void {
@@ -115,52 +142,105 @@ fn seatDrink(g: *const r.Game, time: f32) void {
     brace(g, ease((since + 0.88) / 0.84));
 }
 
+fn aimingWrist(resting: T, contact: V, across: V, shot: V, pose: hands.Pose, flick: hands.Flick) T {
+    const power = flick.power;
+    const aim = palm(contact, across).yaw(-0.47 - 0.24 * power + (0.08 + 0.16 * power) * flick.follow);
+    const turn = std.math.atan2(d.dot(aim.x, resting.z), d.dot(aim.x, resting.x));
+    const tilt = (0.14 + 0.12 * power) * (1 - flick.snap);
+    const roll = 0.22 + 0.09 * power - 0.18 * flick.follow;
+    const reach = pose.point;
+    var wrist = resting.yaw(-turn * reach).pitch(tilt * reach).roll(roll * reach);
+    // Rotate about the finger pad, not the wrist. Curling the index must
+    // never move the selected contact along the rim.
+    wrist.p = contact + flick.stroke(shot) - wrist.dir(pose.fingertip());
+    return wrist;
+}
+
 fn takeAim(g: *const r.Game) void {
-    const active = g.player == g.localPlayer();
-    const release = active and g.phase == .rolling and g.time < 0.156;
+    if (g.player != g.localPlayer()) return;
     const gesture = g.camera.gesture;
-    const contact = gesture.contact + v(0, 0.013, 0);
+    const power = gesture.tension;
+    const flick = hands.Flick.sample(power, if (g.phase == .rolling) g.time else 0);
+    if (flick.withdraw == 1 or (g.phase == .rolling and gesture.reach == 0)) return;
+    const contact = gesture.contact;
     const reach = ease(gesture.reach);
     const direction = d.cross(d.Y, d.scene.right);
-    const flick = if (release) ease(g.time / 0.156) else @as(f32, 0);
     // Only brace against our edge when the chair is within reach.
     const seat = r.seats[g.localPlayer()];
     const shift = (d.scene.eye - seat) * v(1, 0, 1);
     const away = ease((@sqrt(d.dot(shift, shift)) - 2.15) / 1.55) * (1 - reach);
     const withdraw = @max(away, ease((d.scene.eye[1] - 2.95) / 1.12));
-    if (withdraw == 1 or g.phase == .rolling and !release or !active and g.phase == .aim) return;
+    if (withdraw == 1) return;
     for (r.sides) |side| {
         const resting = rest(g, side);
         var wrist = resting;
         const root = mix(elbow(side), near(side * 1.26, -0.57, 0.28), reach);
-        const point = if (side > 0) reach else @as(f32, 0);
+        var pose = hands.Pose{};
         if (reach > 0) {
             const across = d.cross(direction, d.Y);
-            const anchor = contact + direction * s(0.31 * flick) + v(0, 0.11 * @sin(flick * d.pi), 0);
-            const angle = if (side > 0) -0.66 - 0.28 * gesture.tension + 0.24 * flick else @as(f32, 0.29);
-            const tip = palm(anchor, across).yaw(angle);
-            const target = if (side > 0) tip.move(0.127, 0.093, -0.508).p else (contact - across * s(1.01) - direction * s(0.47)) * v(1, 0, 1) + v(0, 0.116, 0);
-            const turn = std.math.atan2(d.dot(tip.x, resting.z), d.dot(tip.x, resting.x));
-            wrist = resting.yaw(-turn * reach);
-            wrist.p = mix(resting.p, target, reach) + v(0, 0.29 * @sin(reach * d.pi), 0);
+            if (side > 0) {
+                pose = flick.pose(reach);
+                wrist = aimingWrist(resting, contact, across, g.shotVelocity, pose, flick);
+            } else {
+                const target = palm(contact, across).yaw(0.29);
+                const turn = std.math.atan2(d.dot(target.x, resting.z), d.dot(target.x, resting.x));
+                wrist = resting.yaw(-turn * reach);
+                wrist.p = (contact - across * s(1.01) - direction * s(0.47)) * v(1, 0, 1) + v(0, 0.116, 0);
+            }
+            // Approach and cancel on the same arc, outside the crest.
+            const lift = @sin(reach * d.pi);
+            wrist.p = mix(resting.p, wrist.p, reach) + (d.Y * s(0.29) + across * s(0.12 * side)) * s(lift);
         }
         // Retract in view space so reversals still clear the shot.
-        wrist.p = mix(wrist.p, near(side * 1.12, -1.12, 0.87), @max(withdraw, flick));
-        hand(wrist, root, side, .{ .point = point });
+        wrist.p = mix(wrist.p, near(side * 1.12, -1.12, 0.87), @max(withdraw, flick.withdraw));
+        hand(wrist, root, side, pose);
+    }
+}
+
+test "scene holds the selected pad through the pull and flicks farther and faster with power" {
+    const expect = std.testing.expect;
+    for (0..r.maxPlayers) |seat| {
+        const g = r.Game{ .role = @intCast(seat + 1) };
+        const forward = journey.inward(seat);
+        const across = d.cross(forward, d.Y);
+        const resting = rest(&g, 1);
+        const hit = r.spawn(0, seat) + d.norm(across - forward) * s(r.radius);
+        var lastCurl: f32 = 1;
+        var lastSpeed: f32 = 0;
+        var lastTravel: f32 = 0;
+        for ([_]f32{ 0.04, 0.2, 0.55, 1 }) |power| {
+            const held = hands.Flick.sample(power, 0);
+            const pose = held.pose(1);
+            const velocity = forward * s(r.launchSpeed(power));
+            const palmAt = aimingWrist(resting, hit, across, velocity, pose, held);
+            const errorAt = palmAt.at(pose.fingertip()) - hit;
+            try expect(d.dot(errorAt, errorAt) < 1e-10);
+            try expect(pose.fingertip()[2] < lastCurl);
+            lastCurl = pose.fingertip()[2];
+            const spring = hands.Flick.sample(power, 1.0 / 30.0);
+            const open = spring.pose(1);
+            try expect(open.fingertip()[2] > lastCurl and spring.snap > lastSpeed);
+            lastSpeed = spring.snap;
+            const released = aimingWrist(resting, hit, across, velocity, open, spring);
+            const travel = released.at(open.fingertip()) - hit;
+            try expect(travel[1] > 0 and d.dot(forward, travel) > lastTravel);
+            lastTravel = d.dot(forward, travel);
+            try expect(spring.withdraw == 0 and hands.Flick.sample(power, 0.16).withdraw == 1);
+        }
     }
 }
 
 pub fn draw(g: *const r.Game) void {
     switch (g.phase) {
-        .opening => pushDoor(g),
+        .opening => {
+            pushDoor(g);
+            walkingHands(g, ease((r.openSeconds - g.time) / 0.63));
+        },
         .welcome, .choose => {
-            if (g.inn.sit > 0 and g.inn.seat == null) sitAtBar(1 - g.inn.sit) else {
-                m.mug(counter);
-                for (r.sides) |side| {
-                    const sway = side * g.inn.stride * @sin(g.inn.gait);
-                    const wrist = near(side * (0.82 + 0.07 * sway), -0.82 + 0.11 * sway, 1.08 + 0.13 * sway);
-                    hand(palm(wrist, d.scene.right).yaw(-side * 0.28), near(side * 1.2, -1.23, 0.35), side, .{ .curl = 0.46 });
-                }
+            m.mug(counter);
+            walkingHands(g, ease(g.inn.sit / 0.25));
+            if (g.inn.sit > 0 and g.inn.seat == null) {
+                for (r.sides) |side| barHand(side, 1 - g.inn.sit, barPalm(side));
             }
         },
         .walk => seatDrink(g, g.time),

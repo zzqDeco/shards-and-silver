@@ -83,9 +83,14 @@ void trigger(Event e){
     switch(e.id){
         case 0: // brass latch
             note(442,a,17,.02); note(663,a*.6,12,0,0,.055); break;
-        case 1: // the slip and scrape of a crest
-            note(213,a,23,.84,-931); note(122,a,11,0,-222);
-            note(443,a*.35,14,.18,-471,.021); break;
+        case 1: { // The leather gives first, then the brass rim skates on oak.
+            const float pull=std::clamp((e.amp-.4687f)/.46945f,0.f,1.f);
+            note(482+224*pull,a*.62f,52,.68f,-1500);
+            note(1340+334*pull,a*(.11f+.21f*pull),34,.06f,-76,.002f);
+            note(224-52*pull,a*(.28f+.57f*pull),32-17*pull,.82f,-530,.006f);
+            note(118,a*.73f*pull,15,.12f,-171,.013f);
+            break;
+        }
         case 2: // struck silver
             note(1318*pitch,a,13,.04); note(2197*pitch,a*.45,11,.01);
             note(317,a*.8,39,.7); note(2639*pitch,a*.24,14,.02,0,.021); break;

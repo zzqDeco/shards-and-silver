@@ -4,17 +4,65 @@ const art = @import("art.zig");
 const rig = @import("rig.zig");
 const d = @import("draw.zig");
 
+// Finger extension leads the wrist. Use time since the actual launch so a
+// missed frame never delays the shot or replays it after a network pause.
+pub const Flick = struct {
+    power: f32,
+    snap: f32,
+    follow: f32,
+    withdraw: f32,
+
+    pub fn sample(power: f32, seconds: f32) Flick {
+        const duration = 0.066 - 0.030 * power;
+        return .{
+            .power = power,
+            .snap = d.ease(seconds / duration),
+            .follow = d.ease(seconds / (duration + 0.029)),
+            .withdraw = d.ease((seconds - 0.052) / (0.068 + 0.036 * power)),
+        };
+    }
+
+    pub fn pose(self: Flick, reach: f32) Pose {
+        return .{
+            .point = reach,
+            .load = 0.17 + 0.83 * self.power,
+            .extension = self.snap * (0.52 + 0.48 * self.power),
+        };
+    }
+
+    // Lift clear as the index straightens. The follow-through continues along
+    // the original impulse even if the crest has already hit an obstacle.
+    pub fn stroke(self: Flick, velocity: d.V) d.V {
+        const forward = d.norm(velocity);
+        const travel = (0.034 + 0.17 * self.power) * self.snap + (0.016 + 0.17 * self.power) * self.follow;
+        return forward * d.s(travel) + d.Y * d.s((0.072 + 0.103 * self.power) * self.snap) -
+            d.cross(forward, d.Y) * d.s((0.02 + 0.107 * self.power) * self.snap);
+    }
+};
+
 pub const Pose = struct {
     curl: f32 = 0,
     point: f32 = 0,
+    load: f32 = 0,
+    extension: f32 = 0,
     flat: bool = false,
 
     fn local(self: Pose, bone: art.Id) d.T {
         if (self.flat) return rig.pose(bone, .flat);
         const rest = rig.pose(bone, .rest);
-        if (self.point > 0) return rig.blend(rest, rig.pose(bone, .point), self.point);
+        if (self.point > 0) {
+            const cocked = rig.blend(rig.pose(bone, .point), rig.pose(bone, .cocked), self.load);
+            const strike = rig.blend(cocked, rig.pose(bone, .extended), self.extension);
+            return rig.blend(rest, strike, self.point);
+        }
         if (self.curl > 0) return rig.blend(rest, rig.pose(bone, .grip), self.curl);
         return rest;
+    }
+
+    pub fn fingertip(self: Pose) d.V {
+        var joint = self.local(.hand_palm);
+        for (digits[1]) |bone| joint = rig.compose(joint, self.local(bone));
+        return joint.move(0, 0, 0.116).p;
     }
 };
 
@@ -57,12 +105,9 @@ test "scene keeps the fingertip at the crest and the fingers wrapped around the 
     const shapes = @import("shapes.zig");
     for ([_]Pose{ .{ .point = 1 }, .{ .curl = 1 } }) |pose| {
         const palm = pose.local(.hand_palm);
-        var index = palm;
-        for (digits[1]) |bone| index = rig.compose(index, pose.local(bone));
-        const tip = index.move(0, 0, 0.116).p;
+        const tip = pose.fingertip();
         if (pose.point > 0) {
-            // Wrist offset from player.takeAim. The centre of the finger pad
-            // sits just above the contact, with the tip touching the rim.
+            // Reference the authored point pose independently of wrist placement.
             const delta = tip + d.v(0.127, 0.093, -0.508);
             try expect(@abs(delta[0]) < 0.01 and @abs(delta[2]) < 0.01);
             try expect(delta[1] > 0 and delta[1] < 0.03);
