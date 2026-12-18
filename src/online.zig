@@ -1,4 +1,7 @@
 const Notice = @import("i18n.zig").Notice;
+const catalog = @import("table_catalog.zig");
+const east = @import("riichi.zig");
+extern fn relay_table() u32;
 const ui = @import("ui.zig");
 // Protocol 11. Each client animates its own walk and setup. Ranked physics runs
 // on the referee. Casual and LAN physics run on the host. LAN streams and relay connections each own a fixed seat.
@@ -405,31 +408,34 @@ pub fn resumeSignedIn(g: *r.Game) void {
     var table: u32 = 0;
     var role: u32 = 0;
     const id = account_resume(&table, &role);
-    if (id == 0 or role == 0 or role > r.maxPlayers or table >= r.maps.len) return;
+    if (id == 0 or role == 0 or role > r.maxPlayers or !catalog.ranked(table)) return;
     restoreSeat(g, id, table, @intCast(role));
 }
 
 pub fn restoreSeat(g: *r.Game, id: u64, table: usize, role: u8) void {
-    if (id == 0 or role == 0 or role > r.maxPlayers or table >= r.maps.len) return;
+    if (id == 0 or role == 0 or role > r.maxPlayers or !catalog.ranked(table)) return;
     const inn = @import("inn.zig");
     const seat = inn.desks[0].chairs()[0];
     g.* = g.resetPreserving();
     g.inn = .{ .mode = .online, .ranked = true, .seat = seat, .pos = d.v(seat.pos[0] + 1.45, inn.entrance[1], seat.pos[2] + 0.4), .yaw = seat.yaw, .sit = 1 };
-    g.table = table;
-    g.nextTable = 1 - table;
+    g.variant = table;
+    g.table = if (g.riichi()) 0 else catalog.builtinKey(table).?;
+    g.nextTable = 1 - g.table;
     g.role = role;
     g.net = .{ .matchID = id, .mode = .guest, .links = r.fullMask, .waiting = r.fullMask, .locked = true, .paused = true, .rejoin = .backoff };
-    g.prepare();
+    if (g.riichi()) {
+        g.players = r.maxPlayers;
+        g.placed = r.fullMask;
+    } else g.prepare();
     g.enter(.aim);
 }
 
 fn pauseSeat(g: *r.Game) void {
-    // The referee clears unconsumed moves at the pause boundary. Never
-    // re-send the old release if the same turn is still active on resume.
+    // A committed move belongs to the server. Resume from the next snapshot.
     g.net.pending = null;
     g.net.lastAction = null;
     g.net.heartbeat = 0;
-    if (g.phase == .aim and g.player == g.localPlayer()) controls.cancel(g);
+    if (!g.riichi() and g.phase == .aim and g.player == g.localPlayer()) controls.cancel(g);
     g.net.paused = true;
 }
 
@@ -455,7 +461,7 @@ fn reconnect(g: *r.Game, in: d.Input) void {
     if (g.net.rejoin == .backoff) {
         g.net.retry -= in.dt;
         if (g.net.retry <= 0) {
-            relay_open(@intCast(g.table), 'U', g.net.matchID);
+            relay_open(@intCast(g.tableKey()), 'U', g.net.matchID);
             g.net.rejoin = .connecting;
         }
         return;
@@ -463,7 +469,7 @@ fn reconnect(g: *r.Game, in: d.Input) void {
     const status = relay_status();
     if (status == 0) return;
     if (status == -1) return interrupted(g);
-    if (status < 0 or status != g.role + 3 or relay_match() != g.net.matchID) return leave(g, .disconnected);
+    if (status < 0 or status != g.role + 3 or relay_match() != g.net.matchID or relay_table() != g.tableKey()) return leave(g, .disconnected);
     g.net.rejoin = .awaiting_snapshot;
     if (r.tracing()) _ = printf("Ranked rejoined original seat=%u\n", @as(c_uint, g.role));
 }
@@ -480,6 +486,55 @@ fn pollReceipt(g: *r.Game) void {
         .active, .paused => {},
     }
 }
+// Riichi is server-dealt on both paths. Never send a Crest heartbeat,
+// simulate another seat, or use an unseen state to interpret a tap.
+fn eastGuest(g: *r.Game, in: d.Input) void {
+    const ranked = g.net.matchID != 0;
+    g.clock += in.dt;
+    g.time += in.dt;
+    const muted = r.toolbar(g, in);
+    const done = g.phase == .finish;
+    if ((!ranked or done) and (in.keys & 1 != 0 or (in.pressed != 0 and (if (done) ui.leave.hot(in) else ui.back.hot(in))))) return leave(g, null);
+    if (done) {
+        if (ranked) pollReceipt(g);
+        return;
+    }
+    if (ranked and (g.net.rejoin == .backoff or g.net.rejoin == .connecting)) return reconnect(g, in);
+    const m = &g.mahjong;
+    m.tick(in.dt);
+    const serial = m.serial;
+    while (true) {
+        var b: [east.bytes]u8 = undefined;
+        const status = relay_read(0, &b, b.len);
+        if (status == 0) break;
+        if (status == -1 and ranked) return interrupted(g);
+        if (status < 0) return leave(g, .disconnected);
+        if (!m.accept(&b, g.tableKey(), g.role)) return leave(g, .invalid_table);
+        if (g.net.rejoin == .awaiting_snapshot) {
+            m.acted = false;
+            g.net.rejoin = .none;
+            g.net.backoff = 0.5;
+            g.net.elapsed = 0;
+        }
+        g.net.paused = false;
+        g.net.live = true;
+        g.player = m.actor;
+        if (m.phase == 'e') {
+            g.enter(.finish);
+            g.camera.fromRange = null;
+            if (ranked) pollReceipt(g);
+            return;
+        }
+    }
+    if (muted or !g.net.live or m.serial != serial) return;
+    if (@import("riichi_ui.zig").input(g, in)) |action| {
+        const cmd = m.command(g.tableKey(), g.role, action);
+        relay_write(&cmd, cmd.len);
+        m.acted = true;
+        r.sound(3, 0.25);
+    }
+}
+
 fn guest(g: *r.Game, in: d.Input) void {
     const ranked = g.net.matchID != 0;
     g.contactCount = 0;
@@ -526,9 +581,10 @@ fn guest(g: *r.Game, in: d.Input) void {
             if (r.tracing()) _ = printf("LAN reseated role=%u placed=%u\n", role, g.placed);
         }
         if (g.net.locked and p.players != g.players) return leave(g, .rejected);
-        if (p.gesture.table != g.table) {
-            // A replay switches layout. The same setup announcement repeats
-            // until each peer finishes its animation, but restart runs once.
+        const replay = g.inn.mode == .online and g.phase == .finish and state == .setting;
+        if (p.gesture.table != g.table or replay) {
+            // LAN rotates layouts. Online rematches stay on the selected map.
+            if (g.inn.mode == .online and p.gesture.table != g.table) return leave(g, .rejected);
             if (!g.net.live or state != .setting) return leave(g, .rejected);
             g.net.live = false;
             g.net.pending = null;
@@ -793,9 +849,14 @@ fn enterCode(g: *r.Game, in: d.Input) void {
 fn enqueue(g: *r.Game, in: d.Input) void {
     r.update(g, in);
     if (g.phase == .returning) return leave(g, null);
-    if (g.phase != .wait or (g.inn.ranked and g.net.offer == 0) or !configured() or g.net.queue == .unavailable) return;
+    if (g.phase != .wait) return;
+    if (!g.inn.ranked and catalog.isRiichi(g.choice) and g.variant == null) {
+        g.variant = g.choice;
+        g.camera.fromRange = g.camera.previousView;
+    }
+    if ((g.inn.ranked and g.net.offer == 0) or !configured() or g.net.queue == .unavailable) return;
     if (g.net.queue == .off) {
-        relay_open(@intCast(g.table), if (g.inn.ranked) 'R' else 'S', g.net.offer);
+        relay_open(if (g.inn.ranked) catalog.random_table else @intCast(g.choice), if (g.inn.ranked) 'R' else 'S', g.net.offer);
         g.net.queue = .connecting;
     }
     // 0 connecting, 1..3 waiting, 4..7 assigned to seats 1..4.
@@ -804,16 +865,31 @@ fn enqueue(g: *r.Game, in: d.Input) void {
         -3 => return leave(g, .disconnected),
         0 => {},
         1...3 => {
-            if (r.tracing() and g.net.queue != .waiting) _ = printf("Online queued layout=%u\n", @as(u32, @intCast(g.table)));
+            if (r.tracing() and g.net.queue != .waiting) _ = printf("Online queued layout=%u\n", @as(u32, if (g.inn.ranked) catalog.random_table else @intCast(g.choice)));
             g.net.queue = .waiting;
             g.net.connected = @intCast(status);
         },
         4...7 => {
+            const key = relay_table();
+            if (g.inn.ranked) {
+                if (!catalog.ranked(key) or relay_match() == 0) return leave(g, .invalid_table);
+            } else if (key != g.choice or !catalog.casual(key)) return leave(g, .invalid_table);
+            g.variant = key;
+            g.table = if (g.riichi()) 0 else catalog.builtinKey(key).?;
+            g.nextTable = 1 - g.table;
             g.role = @intCast(status - 3);
-            g.net = .{ .matchID = relay_match(), .mode = if (g.role == 1 and !g.inn.ranked) .host else .guest, .links = r.fullMask, .waiting = r.fullMask, .locked = true };
+            const hosted = g.role == 1 and !g.inn.ranked and !g.riichi();
+            g.net = .{ .matchID = if (g.inn.ranked) relay_match() else 0, .mode = if (hosted) .host else .guest, .links = r.fullMask, .waiting = r.fullMask, .locked = true };
             room(g);
-            g.beginMatch(r.maxPlayers);
-            if (r.tracing()) _ = printf("Online table=%u bodies=%u role=%d\n", @as(u32, @intCast(g.table)), @as(u32, @intCast(g.n)), @as(c_int, g.role));
+            if (g.riichi()) {
+                if (!g.inn.ranked) g.camera.fromRange = g.camera.previousView;
+                g.players = r.maxPlayers;
+                g.n = 0;
+                g.placed = r.fullMask;
+                g.enter(.aim);
+                r.sound(5, 0.42);
+            } else g.beginMatch(r.maxPlayers);
+            if (r.tracing()) _ = printf("Online table=%u bodies=%u role=%d\n", @as(u32, @intCast(key)), @as(u32, @intCast(g.n)), @as(c_int, g.role));
         },
         else => {
             relay_close();
@@ -831,7 +907,7 @@ fn membership(g: *r.Game) void {
                 account.status = .unavailable;
                 return;
             }
-            relay_open(@intCast(g.nextTable), if (account.status == .claim) 'G' else 'P', account.period);
+            relay_open(catalog.random_table, if (account.status == .claim) 'G' else 'P', account.period);
             account.status = .pending;
         },
         .pending => {
@@ -882,5 +958,6 @@ pub fn update(g: *r.Game, in: d.Input) void {
         if (g.net.mode == .entering) return enterCode(g, in);
     }
     if (g.inn.mode == .online and g.net.mode == .solo) return enqueue(g, in);
+    if (g.riichi()) return eastGuest(g, in);
     if (g.net.mode == .host) host(g, in) else guest(g, in);
 }

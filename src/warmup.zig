@@ -11,7 +11,7 @@ extern fn physics_clear() void;
 // Keep the last presented view fixed in the inn if matchmaking rotates the board.
 fn viewAt(play: *const r.Game, lobby: *const r.Game) View {
     var view = play.camera.previousView;
-    if (play.localPlayer() != lobby.localPlayer()) {
+    if (r.stageYaw(play) != r.stageYaw(lobby)) {
         view.eye = r.boardPoint(lobby, r.stage(play).at(view.eye));
         view.yaw += r.stageYaw(lobby) - r.stageYaw(play);
     }
@@ -48,9 +48,9 @@ pub const Range = struct {
     }
 
     pub fn update(self: *Range, lobby: *r.Game, in: d.Input) *r.Game {
-        if (lobby.phase != .wait) {
+        if (lobby.phase != .wait or lobby.riichi()) {
             net.update(lobby, in);
-            if (lobby.failure != null or lobby.phase != .wait) return lobby;
+            if (lobby.failure != null or lobby.phase != .wait or lobby.riichi()) return lobby;
             // Draw the practice view on the very first waiting frame. A
             // local-only table has no numeric LAN invite to render.
             self.start(lobby);
@@ -69,7 +69,7 @@ pub const Range = struct {
         if (lobby.failure != null) return lobby;
         if (lobby.phase != .wait) {
             const view = viewAt(play, lobby);
-            if (lobby.phase == .arrive) lobby.camera.fromRange = view;
+            if (lobby.phase == .arrive or lobby.riichi()) lobby.camera.fromRange = view;
             if (lobby.phase == .returning) lobby.camera.previousView = view;
             // The host has already rebuilt the world. Guests use snapshots.
             if (lobby.net.mode == .guest or lobby.phase == .returning) physics_clear();

@@ -7,6 +7,7 @@ const v = d.v;
 
 pub const Mode = enum { floor, sitting, stool, gift, rising, online, lan, entry, menu };
 const layout = @import("layout.zig");
+const catalog = @import("table_catalog.zig");
 pub const entrance = layout.entrance;
 pub const tableScale = layout.tableScale;
 pub const tableRadius = layout.halfW * tableScale;
@@ -77,6 +78,17 @@ pub const freeSeats = blk: {
 fn distance2(p: d.V, q: d.V) f32 {
     const delta = (p - q) * v(1, 0, 1);
     return d.dot(delta, delta);
+}
+
+// Cycle the installed catalog rather than treating the next table index
+// as a game ID. Reviewed variants stay in the casual selector.
+pub fn nextChoice(current: usize, changeGame: bool) usize {
+    const id = catalog.tableInfo(current).?.game;
+    for (1..catalog.table_count + 1) |step| {
+        const key = (current + step) % catalog.table_count;
+        if (catalog.casual(key) and (catalog.tableInfo(key).?.game != id) == changeGame) return key;
+    }
+    return current;
 }
 
 pub const State = struct {
@@ -259,11 +271,16 @@ pub fn tick(g: *r.Game, in: d.Input) void {
             self.ranked = true;
             g.net = .{ .offer = if (self.profile.canQueue()) self.profile.offer else 0 };
             g.role = 0;
-            g.reset(g.nextTable);
+            // Only the practice board is local. The ranked deal is server-owned.
+            g.reset(0);
         },
         .online, .lan => {
-            if (press and ui.layout.hot(in)) {
-                g.nextTable = 1 - g.nextTable;
+            if (press and self.mode == .online and ui.gameChoice.hot(in)) {
+                g.choice = nextChoice(g.choice, true);
+                return;
+            }
+            if (press and (if (self.mode == .online) ui.mapChoice.hot(in) else ui.layout.hot(in))) {
+                if (self.mode == .lan) g.nextTable = 1 - g.nextTable else g.choice = nextChoice(g.choice, false);
                 return;
             }
             if (self.mode == .online) {
@@ -274,7 +291,7 @@ pub fn tick(g: *r.Game, in: d.Input) void {
                     self.ranked = false;
                     g.net = .{};
                     g.role = 0;
-                    g.reset(g.nextTable);
+                    g.reset(if (catalog.isRiichi(g.choice)) 0 else catalog.builtinKey(g.choice).?);
                 }
                 return;
             }

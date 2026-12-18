@@ -15,7 +15,7 @@ pub fn bit(button: Button) u32 {
 }
 pub fn menuMask(game: *const r.Game, board: *const r.Game, locked: bool) u32 {
     const visible = if (game.phase == .wait) board else game;
-    if (locked or visible.help) return anywhere;
+    if (locked or visible.help or game.riichi()) return anywhere;
     const toolbar = bit(.help) | bit(.mute);
     switch (game.phase) {
         .choose, .finish, .settle => return anywhere,

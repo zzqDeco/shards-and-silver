@@ -30,6 +30,7 @@ void push(float x,float y,int state){
 }
 void click(float x,float y){push(x,y,1);push(x,y,2);}
 void click(ui::Point p){click(p.x,p.y);}
+extern "C" int east_click(float *,float *);
 void key(SDL_Keycode code){
     SDL_Event e{};
     e.type=SDL_KEYDOWN;
@@ -46,6 +47,7 @@ struct Session {
     int fps=15,practiceAge=0,retryAge=0;
     uint64_t lastRelayStep=0;
     bool discover=false,tour=false,ranked=false,relay=false,loss=false;
+    bool east=false,seenDeal=false,seenMid=false,seenNext=false;
     float x=0,y=0,dx=0,dy=0;
     std::string dir;
     std::ofstream timeline,audio;
@@ -68,6 +70,11 @@ struct Session {
             else if(arg=="--second")second=true;
             else if(arg=="--duo")shortRoom=2;
             else if(arg=="--trio")shortRoom=3;
+            else if(arg=="--east"){
+                const char* url=getenv("SHARDS_ONLINE_URL");
+                if(!url||std::string(url).rfind("ws://127.0.0.1:",0)!=0)throw std::runtime_error("East replay requires loopback");
+                east=true;
+            }
             else if(arg=="--touch")touch=true;
             else if(arg=="--rematch")rematch=true;
             else if(arg=="--leave")exitGuest=true;
@@ -256,7 +263,7 @@ struct Session {
         if(frames>at(480))throw std::runtime_error("Client stalled");
         // A casual host advances by 1/fps, regardless of GPU speed. Keep the
         // real relay on that clock. Never catch up by bursting old snapshots.
-        if(relay && !ranked && f.state!=Bar && f.state!=Door && f.state!=Walk) {
+        if(relay && !ranked && !east && f.state!=Bar && f.state!=Door && f.state!=Walk) {
             const uint64_t now=SDL_GetTicks64();
             const uint64_t next=lastRelayStep+(1000+fps-1)/fps;
             if(now<next)SDL_Delay(Uint32(next-now));
@@ -279,7 +286,15 @@ struct Session {
                 }
             }else approach(relay);
             if(back)break;
-            if(age==at(8.63f)&&(host||relay)&&second)click(ui::layout);
+            if(east && !ranked){
+                // Wait for the seat animation to finish before choosing a game.
+                if(age==at(8.72f)){
+                    if(f.inn!=5)throw std::runtime_error("Online selector not ready");
+                    click(ui::gameChoice);
+                }else if(second && age==at(9.04f))click(ui::mapChoice);
+                else if(age==at(9.44f))click(ui::host);
+            }
+            else if(age==at(8.63f)&&(host||relay)&&second)click(relay?ui::mapChoice:ui::layout);
             else if(age==at(8.8f)&&!discover)click((host||relay)&&!ranked?ui::host:ui::join);
             else if(ranked&&age==at(9.8f))click(ui::confirmRanked);
             else if(discover&&age>=at(8.8f)&&f.rooms>0)click(ui::tables[0]);
@@ -315,6 +330,13 @@ struct Session {
             if(age==at(.65f))click(ui::next);
             break;
         case Aim:
+            if(east){
+                float px,py;
+                int step=east_click(&px,&py);
+                if(step<0)throw std::runtime_error("Wrong game assignment");
+                if(step>0)click(px,py);
+                break;
+            }
             if(restarted){
                 if(!f.live)age=0;
                 if(exitGuest && f.local==1 && age==at(1.4f))click(ui::back);
@@ -324,7 +346,7 @@ struct Session {
         case Round: if(host&&age==at(2.35f))click(ui::next);break;
         case Final:
             left=true;
-            if((host||ranked)&&age==at(2.f))click(rematch?ui::rematch:ui::leave);
+            if((host||ranked||east)&&age==at(2.f))click(rematch?ui::rematch:ui::leave);
             break;
         case Return:
             if(!left && !loss)throw std::runtime_error("Left before settlement");
@@ -337,7 +359,14 @@ struct Session {
         }
         return false;
     }
-    const char* snapshot(const ObservedFrame &f) const {
+    const char* snapshot(const ObservedFrame &f) {
+        if(east){
+            if(f.state==Bar && age==at(ranked?8.68f:9.28f))return "east-menu";
+            if(f.state==Aim && f.shots && !seenDeal){seenDeal=true;return "east-deal";}
+            if(f.state==Aim && f.shots>=42 && !seenMid){seenMid=true;return "east-mid";}
+            if(f.state==Aim && f.round==1 && !seenNext){seenNext=true;return "east-next";}
+            if(f.state==Final && age==3)return "east-result";
+        }
         if(previous!=f.state) {
             if(f.state==Wait)return "09-lobby";
             if(f.state==Roll && f.shots==1)return "13-release";

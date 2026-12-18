@@ -104,7 +104,7 @@ pub const seats = around(v(0, room.floor, innScene.stoolOffset) / s(innScene.tab
 // Physics and input rays stay in the same unscaled board space.
 pub fn stageYaw(g: *const Game) f32 {
     const yaw = if (g.inn.seat) |seat| seat.yaw else 0;
-    return -yaw - bearings[g.localPlayer()];
+    return -yaw - bearings[g.physicalSeat(g.localPlayer())];
 }
 pub fn stage(g: *const Game) d.T {
     const desk = innScene.desks[@intFromBool(g.inn.mode == .lan)];
@@ -250,6 +250,10 @@ pub const Game = struct {
     time: f32 = 0,
     clock: f32 = 0,
     table: usize = 0,
+    choice: usize = 0,
+    variant: ?usize = null,
+    mahjong: @import("riichi.zig").State = .{},
+
     round: usize = 0,
     player: usize = 0,
     shots: [maxPlayers]u8 = @splat(0),
@@ -282,6 +286,18 @@ pub const Game = struct {
     leftAt: f32 = 0,
     nextTable: usize = 0,
     totalShots: usize = 0,
+    pub fn physicalSeat(g: *const Game, id: usize) usize {
+        const winds = [_]usize{ 0, 2, 1, 3 };
+        return if (g.riichi()) winds[id] else id;
+    }
+
+    pub fn tableKey(g: *const Game) usize {
+        return g.variant orelse g.table;
+    }
+    pub fn riichi(g: *const Game) bool {
+        return @import("table_catalog.zig").isRiichi(g.tableKey());
+    }
+
     pub fn localPlayer(g: *const Game) usize {
         return if (g.training) g.practiceSeat else if (g.role == 0) 0 else g.role - 1;
     }
@@ -303,6 +319,7 @@ pub const Game = struct {
             hall.net = g.net;
             hall.phase = .welcome;
             hall.nextTable = g.nextTable;
+            hall.choice = g.choice;
             g.* = hall;
             return;
         }
@@ -415,7 +432,7 @@ pub const Game = struct {
         sound(5, 0.42);
     }
     pub fn restart(g: *Game) void {
-        g.table = 1 - g.table;
+        if (g.inn.mode != .online) g.table = 1 - g.table;
         g.nextTable = 1 - g.table;
         g.round = 0;
         g.totalShots = 0;
@@ -430,6 +447,7 @@ pub const Game = struct {
         match.net = g.net;
         match.role = g.role;
         match.table = table;
+        match.choice = g.choice;
         match.nextTable = 1 - table;
         match.players = g.players;
         g.* = match;
@@ -607,7 +625,7 @@ pub fn toolbar(g: *Game, input: d.Input) bool {
         sound_mute(@intFromBool(g.muted));
         if (volume) return true;
     }
-    if (input.keys & 8 != 0 or (press and ui.help.hot(input))) {
+    if (!g.riichi() and (input.keys & 8 != 0 or (press and ui.help.hot(input)))) {
         g.help = true;
         if (g.phase == .aim and g.player == g.localPlayer()) inputDriver.cancel(g);
         sound(0, 0.5);

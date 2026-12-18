@@ -1,0 +1,498 @@
+// The referee sends every legal action. Rendering and picking share one menu
+// and one rack, including the raised tile and the gap before a fresh draw.
+const std = @import("std");
+const fmt = std.fmt.bufPrint;
+const r = @import("rules.zig");
+const game = @import("riichi.zig");
+const d = @import("draw.zig");
+const faces = @import("riichi_tiles.zig");
+const ui = @import("ui.zig");
+const hud = @import("hud.zig");
+const fl = d.fl;
+const fill = d.fill;
+const text = hud.text;
+const fitted = hud.fitted;
+const cut = hud.cut;
+const ink = 0x181625;
+const paper = 0xffefd0;
+const gold = 0xffcd72;
+const brass = 0xb57b40;
+const jade = 0x55debe;
+const red = 0xff886e;
+const label = []const u8;
+
+fn say(g: *const r.Game, en: label, zh: label) label {
+    return if (g.locale() == .zh) zh else en;
+}
+
+const ranks = [_]label{ "一", "二", "三", "四", "五", "六", "七", "八", "九" };
+const honors = [_]label{ "東", "南", "西", "北", "白", "發", "中" };
+const letters = [_]label{ "E", "S", "W", "N", "Wh", "G", "R" };
+const cinnabar = 0xb22924;
+const pine = 0x126442;
+const cobalt = 0x1d4373;
+
+fn dot(x: f32, y: f32, radius: f32, color: u32) void {
+    fill(x - radius, y - radius * 0.62, radius * 2, radius * 1.24, color, 255);
+    fill(x - radius * 0.62, y - radius, radius * 1.24, radius * 2, color, 255);
+}
+
+fn pips(x: f32, y: f32, k: f32, value: u8, bamboo: bool) void {
+    if (value == 1) {
+        if (bamboo) {
+            hud.icon(x, y, 1, 4 * k, pine);
+            hud.diamond(x, y - 3 * k, 2 * k, cinnabar);
+        } else {
+            dot(x, y, 22 * k, cobalt);
+            dot(x, y, 18 * k, paper);
+            dot(x, y, 16 * k, pine);
+            dot(x, y, 10 * k, paper);
+            dot(x, y, 8 * k, cinnabar);
+            hud.diamond(x, y, k, paper);
+        }
+        return;
+    }
+    const rows = faces.rows(value);
+    const radius = (if (rows == 3) @as(f32, 7.9) else 6.0) * k;
+    for (0..rows * 3) |i| {
+        if ((faces.mask[value] >> @intCast(i)) & 1 == 0) continue;
+        const px = x + (fl(i % 3) - 1) * 19 * k;
+        const py = y + (fl(i / 3) * 2 + 1 - fl(rows)) * (29 * k / fl(rows));
+        const color = faces.pipColor(value, i, bamboo);
+        if (bamboo) {
+            fill(px - 0.54 * radius, py - radius, radius * 1.08, 2 * radius, color, 255);
+            fill(px - 0.25 * radius, py - radius * 0.75, 1.6 * k, radius * 1.5, 0x8aaa68, 255);
+            fill(px - 0.75 * radius, py - k, 1.5 * radius, 2 * k, color, 255);
+        } else {
+            dot(px, py, radius, color);
+            dot(px, py, radius * 0.55, paper);
+            dot(px, py, radius * 0.28, color);
+        }
+    }
+}
+
+fn tile(g: *const r.Game, x: f32, y: f32, w: f32, id: u8) void {
+    const k = w / 76;
+    const h = k * 104;
+    cut(x, y + 6 * k, w, h, 0x19443c, 255);
+    cut(x, y + 3 * k, w, h, 0xc59559, 255);
+    cut(x, y, w, h, 0xfff9e8, 255);
+    cut(x, y + k, w - 5 * k, h - 5 * k, 0xffedc8, 255);
+    const val = id % 9 + 1;
+    if (w < 60) {
+        // Compact faces on the dora rack and the chi options.
+        if (id >= 27) {
+            fitted(x, y, w * 0.77, w - 6, if (id == 33) cinnabar else if (id == 32) pine else ink, if (g.locale() == .zh) honors[id - 27] else letters[id - 27]);
+        } else {
+            hud.num(x, y - w * 0.3, 16, ink, val);
+            text(x, y + w * 0.29, w * 0.56, if (id < 9) cinnabar else if (id < 18) cobalt else pine, if (id < 9) say(g, "m", "萬") else if (id < 18) say(g, "p", "筒") else say(g, "s", "索"));
+        }
+        return;
+    }
+    if (id >= 27) {
+        const color: u32 = if (id == 33) cinnabar else if (id == 32) pine else if (id == 31) cobalt else ink;
+        text(x - 20 * k, y - 35 * k, 16 * k, color, letters[id - 27]);
+        if (id == 31) {
+            cut(x, y + 7 * k, 45 * k, 57 * k, cobalt, 255);
+            cut(x, y + 7 * k, 38 * k, 50 * k, paper, 255);
+        } else text(x, y + 6 * k, 48 * k, color, honors[id - 27]);
+        return;
+    }
+    hud.num(x - 23 * k, y - 36 * k, 16 * k, ink, val);
+    text(x + 21 * k, y - 36 * k, 18 * k, if (id < 9) cinnabar else if (id < 18) cobalt else pine, if (id < 9) "m" else if (id < 18) "p" else "s");
+    if (id < 9) {
+        text(x, y - 11 * k, 31 * k, ink, ranks[val - 1]);
+        text(x, y + 23 * k, 34 * k, cinnabar, "萬");
+    } else pips(x, y + 9 * k, k, val, id >= 18);
+}
+
+fn available(m: *const game.State, kind: u8, id: u8) ?game.Action {
+    for (m.choices) |a| if (a.kind == kind and a.tile == id) return a;
+    return null;
+}
+
+fn discard(m: *const game.State, i: usize) ?game.Action {
+    // Once riichi is locked only the new draw may leave, even if the rack
+    // contains an earlier copy of the same tile.
+    if (m.ready[m.actor] and i + 1 != m.counts[m.actor]) return null;
+    return available(m, if (m.declaring) 'r' else 'd', m.tiles[i]);
+}
+
+pub fn slot(m: *const game.State, n: usize, i: usize) ui.Rect {
+    const gap: f32 = if (m.draw < 34) 18 else 0;
+    const x = 640 + (fl(i) * 2 + 1 - fl(n)) * 41 + (if (i + 1 == n) gap else -gap) / 2;
+    // Keep the first tap in bounds after lifting the selected tile.
+    const lift: f32 = if (m.selected == i) 20 else 0;
+    return ui.area(x, 632 - lift / 2, 76, 110 + lift).padded(3, 9);
+}
+
+// D and R are local controls only. All returned actions are exact choices.
+pub const Menu = struct {
+    rows: [48]game.Action = undefined,
+    count: usize = 0,
+
+    pub fn make(m: *const game.State) Menu {
+        var menu = Menu{};
+        if (m.acted or m.recap > 0) return menu;
+        const kinds: label = switch (m.phase) {
+            'r' => "wkpcx",
+            'd' => if (m.declaring) "rd" else "takrd",
+            else => return menu,
+        };
+        for (kinds) |kind| {
+            for (m.choices) |a| {
+                if (a.kind != kind) continue;
+                const local = kind == 'd' or kind == 'r';
+                menu.rows[menu.count] = if (local) .{ .kind = std.ascii.toUpper(kind), .tile = 255 } else a;
+                menu.count += 1;
+                if (local) break;
+            }
+        }
+        return menu;
+    }
+
+    pub fn area(menu: *const Menu, i: usize) ui.Rect {
+        const step = @min(84, 448 / fl(menu.count));
+        return ui.area(1124, 547 - (fl(menu.count - i) - 0.5) * step, 224, step - 10).padded(8, 4);
+    }
+};
+
+pub fn input(g: *r.Game, in: d.Input) ?game.Action {
+    const m = &g.mahjong;
+    if (g.net.paused or g.phase == .finish or m.recap > 0 or m.acted) return null;
+    if (in.cancel != 0 or in.keys & 1 != 0) {
+        m.selected = null;
+        m.declaring = false;
+        return null;
+    }
+    if (in.pressed == 0) return null;
+    const n = m.counts[g.localPlayer()];
+    const menu = Menu.make(m);
+    for (menu.rows[0..menu.count], 0..) |a, i| {
+        if (!menu.area(i).hot(in)) continue;
+        switch (a.kind) {
+            'R' => {
+                m.declaring = !m.declaring;
+                m.selected = null;
+                return null;
+            },
+            'D' => return discard(m, m.selected orelse return null),
+            else => return a,
+        }
+    }
+    if (m.phase != 'd' or m.actor != g.localPlayer()) return null;
+    for (0..n) |i| {
+        if (!slot(m, n, i).hot(in)) continue;
+        const a = discard(m, i) orelse return null;
+        if (m.selected == i) return a;
+        m.selected = i;
+        return null;
+    }
+    m.selected = null;
+    return null;
+}
+
+fn command(g: *const r.Game, a: game.Action) label {
+    return switch (a.kind) {
+        'D' => if (g.mahjong.declaring) say(g, "Declare riichi", "立直出牌") else say(g, "Discard", "出牌"),
+        'R' => if (g.mahjong.declaring) g.words().cancel else say(g, "Riichi", "立直"),
+        'w' => say(g, "Ron", "荣和"),
+        't' => say(g, "Tsumo", "自摸"),
+        'c' => say(g, "Chi", "吃"),
+        'p' => say(g, "Pon", "碰"),
+        'a' => say(g, "Closed kan", "暗杠"),
+        'k' => if (g.mahjong.phase == 'd') say(g, "Added kan", "加杠") else say(g, "Kan", "杠"),
+        'x' => say(g, "Pass", "过"),
+        else => unreachable,
+    };
+}
+
+fn actions(g: *const r.Game, in: d.Input) void {
+    const m = &g.mahjong;
+    const menu = Menu.make(m);
+    for (menu.rows[0..menu.count], 0..) |a, i| {
+        const target = menu.area(i);
+        const x = target.x;
+        const y = target.y;
+        const primary = a.kind == 'w' or a.kind == 't' or (a.kind == 'D' and m.selected != null);
+        const disabled = a.kind == 'D' and m.selected == null;
+        const hot = target.hot(in) and !disabled;
+        const color: u32 = if (disabled) 0x968979 else if (primary) ink else if (hot) gold else paper;
+        hud.plaque(x, y, target.w, target.h, if (primary or hot) gold else if (disabled) 0x584a45 else brass);
+        if (primary) cut(x, y, target.w - 8, target.h - 8, if (hot) 0xffe7a1 else gold, 255);
+        const count: usize = if (a.kind == 'c') 3 else if (a.tile < 34) 1 else 0;
+        const size = fl(count);
+        fitted(x - size * 19, y, 26, target.w - 25 - size * 39, color, if (disabled) say(g, "Pick a tile", "选一张牌") else command(g, a));
+        for (0..count) |j| {
+            const id = a.tile + @as(u8, @intCast(j));
+            const mark = a.kind == 'c' and id == m.last;
+            tile(g, x + 119 - (size - fl(j)) * 38, y - (if (mark) @as(f32, 5) else 1), 32, id);
+        }
+    }
+}
+
+fn hand(g: *const r.Game, in: d.Input) void {
+    const m = &g.mahjong;
+    const n = m.counts[g.localPlayer()];
+    const mine = m.phase == 'd' and m.actor == g.localPlayer() and !m.acted;
+    if (n == 0) return;
+    const first = slot(m, n, 0);
+    const last = slot(m, n, n - 1);
+    cut(640, 639, last.x - first.x + 106, 121, ink, 194);
+    fill(first.x - 38, 691, last.x - first.x + 76, 3, brass, 255);
+    for (m.tiles[0..n], 0..) |id, i| {
+        const area = slot(m, n, i);
+        const ok = mine and discard(m, i) != null;
+        const selected = m.selected == i and ok;
+        const hot = ok and in.touch == 0 and area.hot(in);
+        const y = area.y - area.h / 2 + 55;
+        if (selected or hot) cut(area.x, y + 2, 82, 116, if (selected) gold else jade, 255);
+        tile(g, area.x, y, 76, id);
+        if (mine and !ok) cut(area.x, y, 76, 104, ink, 141);
+        if (selected) hud.diamond(area.x, y - 63, 2.5, gold);
+    }
+}
+
+fn header(g: *const r.Game, in: d.Input) void {
+    const m = &g.mahjong;
+    var buf: [60]u8 = undefined;
+    if (!g.rankedActive()) hud.back(in, g.words().tavern);
+    hud.mute(g, in);
+    hud.plaque(205, 49, 122, 64, brass);
+    fitted(205, 36, 23, 107, gold, fmt(&buf, "{s} {d}", .{ say(g, "East", "东"), m.hand + 1 }) catch unreachable);
+    fitted(205, 63, 17, 108, paper, fmt(&buf, "{d} {s}", .{ m.honba, say(g, "honba", "本场") }) catch unreachable);
+    for (m.scores, 0..) |score, i| {
+        const x = 369 + fl(i) * 189;
+        const active = m.actor == i and m.phase == 'd';
+        const wind = (i + 4 - m.dealer) % 4;
+        const edge = r.colors[i];
+        cut(x, 49, 181, 64, ink, if (active) 252 else 214);
+        fill(x - 79, 17, 158, if (active) 5 else 2, edge, 255);
+        if (active) hud.diamond(x, 19, 2.3, edge);
+        text(x - 64, 49, 25, if (wind == 0) gold else edge, if (g.locale() == .zh) honors[wind] else letters[wind]);
+        fitted(x + 5, 36, 18, 95, edge, if (g.localPlayer() == i) g.words().you else g.words().names[i]);
+        fitted(x + 5, 62, 25, 122, if (active) gold else paper, fmt(&buf, "{d}", .{score}) catch unreachable);
+        if (m.ready[i]) {
+            fill(x + 65, 31, 9, 36, paper, 255);
+            dot(x + 69.5, 49, 3.5, cinnabar);
+        }
+    }
+    hud.plaque(1105, 49, 130, 64, brass);
+    fitted(1105, 36, 20, 110, paper, fmt(&buf, "{s} {d}", .{ say(g, "Wall", "余牌"), m.remaining }) catch unreachable);
+    fill(1068, 59, 35, 8, paper, 255);
+    dot(1085, 63, 3, cinnabar);
+    text(1124, 63, 18, gold, fmt(&buf, "{d}", .{m.sticks}) catch unreachable);
+}
+
+fn sidebar(g: *const r.Game) void {
+    const m = &g.mahjong;
+    const reacting = m.phase == 'r';
+    const title = if (m.acted)
+        say(g, "Waiting", "等待中")
+    else if (reacting)
+        say(g, "Call window", "鸣牌时间")
+    else if (m.actor == g.localPlayer())
+        if (m.declaring) say(g, "Riichi", "立直选牌") else say(g, "Your turn", "轮到你了")
+    else
+        g.words().names[m.actor];
+    const remaining = @max(0, m.seconds);
+    const accent: u32 = if (remaining < 4) red else gold;
+    var buf: [60]u8 = undefined;
+    hud.plaque(141, 144, 210, 78, brass);
+    fitted(111, 140, 22, 124, paper, title);
+    text(206, 139, 30, accent, fmt(&buf, "{d}", .{@as(u32, @intFromFloat(@ceil(remaining)))}) catch unreachable);
+    fill(52, 168, 178, 4, 0x58443f, 255);
+    fill(52, 168, 178 * d.clamp(remaining / (if (reacting) @as(f32, 6) else 20)), 4, accent, 255);
+
+    const n = std.mem.findScalar(u8, &m.dora, 255) orelse m.dora.len;
+    if (n != 0) {
+        cut(141, 250, 210, 107, ink, 219);
+        fitted(141, 218, 18, 190, gold, say(g, "Dora indicators", "宝牌指示牌"));
+        for (m.dora[0..n], 0..) |id, i| tile(g, 141 + (2 * fl(i) + 1 - fl(n)) * 19.5, 264, 36, id);
+    }
+    if (reacting and m.last < 34) {
+        cut(141, 397, 210, 162, ink, 219);
+        const offer = switch (m.offer) {
+            'a' => say(g, "Closed kan", "暗杠"),
+            'k' => say(g, "Added kan", "加杠"),
+            'r' => say(g, "Riichi", "立直"),
+            else => say(g, "Discard", "打出"),
+        };
+        fitted(141, 339, 20, 180, paper, fmt(&buf, "{s} · {s}", .{ if (m.actor == g.localPlayer()) g.words().you else g.words().names[m.actor], offer }) catch unreachable);
+        tile(g, 141, 411, 76, m.last);
+    }
+    const ready = m.ready[g.localPlayer()];
+    if (m.furiten or ready) {
+        cut(141, 516, 210, 45, ink, 224);
+        const state = if (!ready) say(g, "Furiten", "振听") else if (m.furiten) say(g, "Riichi · Furiten", "立直 · 振听") else say(g, "Riichi", "立直");
+        fitted(141, 516, 20, 192, if (m.furiten) red else gold, state);
+    }
+}
+
+fn better(g: *const r.Game, a: usize, b: usize) bool {
+    if (g.forfeited(a) != g.forfeited(b)) return g.forfeited(b);
+    return !g.forfeited(a) and g.mahjong.scores[a] > g.mahjong.scores[b];
+}
+
+fn results(g: *const r.Game, in: d.Input, final: bool) void {
+    const m = &g.mahjong;
+    const w = g.words();
+    const ranked = g.net.matchID != 0;
+    fill(d.viewport.left, d.viewport.top, d.viewport.fullWidth, d.viewport.fullHeight, ink, 128);
+    hud.plaque(640, 360, 738, 592, brass);
+    hud.filigree(640, 99, 380);
+    text(640, 138, 31, gold, if (final) say(g, "Final standings", "最终排名") else say(g, "Hand scores", "本局结算"));
+    if (final and ranked and !g.net.receivedReceipt) {
+        fitted(640, 350, 24, 670, paper, if (g.net.receiptClosed) w.resultsUnavailable else w.resultsPending);
+        hud.button(in, ui.leave, w.leave);
+        return;
+    }
+    var buf: [128]u8 = undefined;
+    const result = switch (m.result) {
+        't' => say(g, "Tsumo", "自摸"),
+        'w' => say(g, "Ron", "荣和"),
+        'e' => say(g, "Exhaustive draw", "流局"),
+        else => say(g, "Table closed", "牌局结束"),
+    };
+    // The referee has already dealt the next hand when showing the recap.
+    text(640, 180, 23, paper, if (final) fmt(&buf, "{s} {d}  ·  {s}", .{ say(g, "East", "东"), m.hand + 1, result }) catch unreachable else result);
+    var order = [_]usize{ 0, 1, 2, 3 };
+    std.mem.sort(usize, &order, g, better);
+    var place: usize = 1;
+    for (order, 0..) |id, i| {
+        if (i > 0 and better(g, order[i - 1], id)) place = i + 1;
+        const y = 236 + 61 * fl(i);
+        const won = m.winners & (@as(u8, 1) << @intCast(id)) != 0;
+        const mine = g.localPlayer() == id;
+        cut(640, y, 670, 53, if (mine) 0x513830 else ink, 232);
+        hud.num(343, y, 24, if (place == 1) gold else paper, place);
+        hud.icon(394, y, id, 3, r.colors[id]);
+        fitted(490, y, 22, 144, paper, if (mine) w.self[id] else w.names[id]);
+        fitted(626, y, 24, 120, gold, fmt(&buf, "{d}", .{m.scores[id]}) catch unreachable);
+        const change = m.delta[id];
+        fitted(748, y, 21, 110, if (change < 0) red else jade, fmt(&buf, "{s}{d}", .{ if (change > 0) "+" else "", change }) catch unreachable);
+        if (g.forfeited(id)) {
+            text(889, y, 20, red, w.forfeit);
+        } else if (won) {
+            fitted(889, y, 20, 151, gold, fmt(&buf, "{d} {s}  {d} {s}", .{ m.han[id], say(g, "han", "番"), m.fu[id], say(g, "fu", "符") }) catch unreachable);
+        }
+    }
+    fill(325, 465, 630, 2, brass, 230);
+    if (!final) {
+        fitted(640, 538, 24, 620, gold, fmt(&buf, "{s} {d}  ·  {s}  {d}", .{ say(g, "East", "东"), m.hand + 1, w.automatic, @as(u32, @intFromFloat(@ceil(m.recap))) }) catch unreachable);
+        return;
+    }
+    if (ranked) {
+        const rank = g.inn.profile.rank;
+        const title = rank.label(w, &buf);
+        const tied = g.net.receipt[3] == 0 and place == 1;
+        var detail: [164]u8 = undefined;
+        fitted(640, 495, 24, 628, gold, if (tied) w.unscored else if (rank.played <= @import("rank.zig").placements) title else hud.rankChange(&detail, title, @as(i64, rank.lp) - g.net.receipt[0]));
+        if (g.net.receipt[5] != 0) fitted(640, 532, 22, 628, paper, fmt(&buf, "{s}  +{d}", .{ w.prize, g.net.receipt[4] }) catch unreachable);
+    }
+    hud.button(in, ui.leave, w.leave);
+}
+
+pub fn draw(g: *const r.Game, in: d.Input) void {
+    d.ui();
+    const m = &g.mahjong;
+    if (m.phase == 'e' or g.phase == .finish) return results(g, in, true);
+    if (m.recap > 0) return results(g, in, false);
+    header(g, in);
+    if (m.phase == 0 or g.net.paused) {
+        hud.plaque(640, 360, 522, 68, brass);
+        fitted(640, 360, 23, 490, paper, if (g.net.rejoin != .none) g.words().resuming else if (g.net.paused) g.words().paused else g.words().wait_seats);
+        return;
+    }
+    hand(g, in);
+    actions(g, in);
+    sidebar(g);
+}
+
+fn press(area: ui.Rect, touch: bool) d.Input {
+    return .{ .pressed = 1, .down = 1, .released = 0, .dt = 0, .cancel = 0, .keys = 0, .touch = @intFromBool(touch), .x = 0, .y = 0, .pressX = area.x, .pressY = area.y };
+}
+
+test "riichi hand requires a legal choice, selects before discarding and respects draw spacing" {
+    const expect = std.testing.expect;
+    var g = r.Game{ .phase = .aim, .role = 3 };
+    const m = &g.mahjong;
+    m.phase = 'd';
+    m.actor = 2;
+    m.counts[2] = 14;
+    m.draw = 13;
+    for (0..14) |i| {
+        m.tiles[i] = @intCast(i);
+        m.choices[i] = .{ .kind = 'd', .tile = @intCast(i) };
+    }
+    m.choices[14] = .{ .kind = 'r', .tile = 8 };
+    const menu = Menu.make(m);
+    try expect(menu.count == 2);
+    for (0..14) |i| {
+        var action = press(slot(m, 14, i), true);
+        action.pressY += 50;
+        try expect(input(&g, action) == null and m.selected == i);
+        const choice = input(&g, action).?;
+        try expect(choice.kind == 'd' and choice.tile == i);
+        if (i < 13) try expect(slot(m, 14, i).bounds(true)[2] <= slot(m, 14, i + 1).bounds(true)[0]);
+    }
+    try expect(input(&g, press(menu.area(0), false)) == null and m.declaring and m.selected == null);
+    try expect(input(&g, press(slot(m, 14, 7), true)) == null and m.selected == null);
+    try expect(input(&g, press(slot(m, 14, 8), false)) == null and m.selected == 8);
+    const declared = input(&g, press(menu.area(1), false)).?;
+    try expect(declared.kind == 'r' and declared.tile == 8);
+
+    m.ready[2] = true;
+    m.declaring = false;
+    m.selected = null;
+    m.tiles[12] = m.draw;
+    try expect(input(&g, press(slot(m, 14, 12), true)) == null and m.selected == null);
+    try expect(input(&g, press(slot(m, 14, 13), true)) == null and m.selected == 13);
+}
+
+test "riichi reactions distinguish all sequences and pass, blocking stale and duplicate actions" {
+    const expect = std.testing.expect;
+    var g = r.Game{ .phase = .aim, .role = 2 };
+    const m = &g.mahjong;
+    m.phase = 'r';
+    m.last = 4;
+    for ("wkpcccx", [_]u8{ 4, 4, 4, 2, 3, 4, 255 }, 0..) |kind, id, i| m.choices[i] = .{ .kind = kind, .tile = id };
+    const menu = Menu.make(m);
+    try expect(menu.count == 7);
+    for (0..menu.count) |i| {
+        const area = menu.area(i);
+        if (i > 0) try expect(menu.area(i - 1).bounds(true)[3] < area.bounds(true)[1]);
+        try std.testing.expectEqual(m.choices[i], input(&g, press(area, true)).?);
+    }
+    const action = press(menu.area(0), false);
+    g.net.paused = true;
+    try expect(input(&g, action) == null);
+    g.net.paused = false;
+    m.acted = true;
+    try expect(input(&g, action) == null);
+    m.acted = false;
+    m.recap = 2;
+    try expect(input(&g, action) == null);
+}
+
+test "riichi win and kan choices stay distinct and riichi can be cancelled before discard" {
+    var g = r.Game{ .phase = .aim, .role = 1 };
+    const m = &g.mahjong;
+    m.phase = 'd';
+    for ("taakrd", [_]u8{ 6, 1, 4, 8, 6, 6 }, 0..) |kind, id, i| m.choices[i] = .{ .kind = kind, .tile = id };
+    const menu = Menu.make(m);
+    for (0..4) |i| try std.testing.expectEqual(m.choices[i], input(&g, press(menu.area(i), false)).?);
+    try std.testing.expect(input(&g, press(menu.area(4), true)) == null and m.declaring);
+    const declaring = Menu.make(m);
+    try std.testing.expect(declaring.count == 2);
+    try std.testing.expect(input(&g, press(declaring.area(1), true)) == null);
+    try std.testing.expect(input(&g, press(declaring.area(0), true)) == null and !m.declaring);
+}
+
+test "riichi scores preserve ties and order forfeits after every finisher" {
+    var g = r.Game{};
+    g.mahjong.scores = .{ -200, 18000, 18000, 64200 };
+    g.net.receipt[3] = 8;
+    try std.testing.expect(!better(&g, 1, 2) and !better(&g, 2, 1));
+    try std.testing.expect(better(&g, 2, 0) and better(&g, 0, 3));
+}

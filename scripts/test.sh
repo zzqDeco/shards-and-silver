@@ -10,6 +10,8 @@ scripts/libs.sh macosx
 scripts/generate.sh build/macosx
 python3 -B scripts/pack_art.py build/macosx
 scripts/zig.sh test -lc --dep collection -Mroot=src/hud.zig -Mcollection=build/macosx/collection.zig
+scripts/zig.sh test src/riichi.zig
+scripts/zig.sh test -lc --dep collection -Mroot=src/riichi_ui.zig -Mcollection=build/macosx/collection.zig --test-filter riichi_ui
 scripts/zig.sh test src/login_test.zig -lc --test-filter login_test
 scripts/zig.sh test src/game_input.zig -lc --test-filter game_input
 scripts/zig.sh test src/online_test.zig -lc --test-filter online_test
@@ -54,4 +56,5 @@ cd server
 go build -buildvcs=false -o "$SHARDS_SERVICE" .
 # The noninteractive release gate checks the player transport, one ranked
 # timeout, and both sides of a journal rollover with disposable accounts.
-go test -count=1 -v -run '^(TestProcessLedger|TestRankedTimeoutCommitAndReplay|TestRankedMissedTurnAndReturn|TestRollingReconnect|TestPublishedStateSurvivesDirectorySyncError|TestJournal.*|TestPortableJournalWithPendingEntry|TestPrivateAuthority)$' .
+go test -count=1 ./riichi
+go test -count=1 -v -run '^(TestEastCutoff|TestCasualLastSeatAtCapacity|TestRankedEastMatch|TestEastCasualTables|TestRankedCannotPickTable|TestProcessLedger|TestRankedTimeoutCommitAndReplay|TestRankedMissedTurnAndReturn|TestRollingReconnect|TestPublishedStateSurvivesDirectorySyncError|TestJournal.*|TestPortableJournalWithPendingEntry|TestPrivateAuthority)$' .

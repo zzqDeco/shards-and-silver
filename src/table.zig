@@ -11,8 +11,9 @@ const fl = d.fl;
 // A guest stands on the floor, facing the centre of the selected table.
 pub fn seat(g: *const r.Game, id: usize) T {
     const stage = r.stage(g);
-    const forward = d.norm(stage.dir(@import("journey.zig").inward(id)));
-    return .{ .p = stage.at(r.seats[id]), .x = d.cross(d.Y, forward), .z = forward };
+    const position = g.physicalSeat(id);
+    const forward = d.norm(stage.dir(@import("journey.zig").inward(position)));
+    return .{ .p = stage.at(r.seats[position]), .x = d.cross(d.Y, forward), .z = forward };
 }
 
 // Turn beside the fixed stool, step in front of its cushion and sit back.

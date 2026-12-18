@@ -36,7 +36,7 @@
 
 static RelayFixture *seated() {
     RelayFixture *visit=[RelayFixture new];
-    uint8_t role[10]={'S',2,12};
+    uint8_t role[11]={'S',2,12};
     assert([visit feed:role count:sizeof(role)]);
     assert([visit status]==5 && [visit matchID]==12);
     return visit;

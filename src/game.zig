@@ -40,7 +40,7 @@ export fn game_update(input: *const d.Input, frame: *d.Frame) void {
     const shown = visible.net.motion.present(visible, input.dt);
     defer if (shown) |sample| sample.restore(visible);
     const dt = if (shown) |sample| sample.elapsed else input.dt;
-    effects.step(visible, dt, shown);
+    if (!visible.riichi()) effects.step(visible, dt, shown);
     @import("camera.zig").update(visible, frame, dt);
     const art = @import("art.zig");
     art.begin();
@@ -61,5 +61,5 @@ export fn game_update(input: *const d.Input, frame: *d.Frame) void {
         return door.draw(&game, input.*);
     }
     @import("hud.zig").draw(visible, input.*);
-    effects.overlay(visible, input.*);
+    if (!visible.riichi()) effects.overlay(visible, input.*);
 }

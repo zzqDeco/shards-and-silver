@@ -260,6 +260,12 @@ pub fn obstructs(g: *const r.Game, index: usize) bool {
 }
 
 pub fn update(g: *r.Game, f: *d.Frame, dt: f32) void {
+    if (g.riichi() and g.phase != .returning) {
+        const view = @import("riichi_world.zig").view(g);
+        g.camera.previousView = if (g.camera.fromRange) |from| from.blend(view, ease(g.time / 0.52)) else view;
+        g.camera.previousView.show(g, f);
+        return;
+    }
     switch (g.phase) {
         .opening, .welcome, .choose, .walk, .wait, .arrive, .setting => {
             if (g.phase == .setting) {

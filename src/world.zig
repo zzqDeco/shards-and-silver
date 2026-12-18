@@ -74,6 +74,7 @@ pub fn draw(g: *r.Game, dt: f32) void {
     defer art.stage = null;
     const start = d.scene.out.count;
     defer d.toRoom(start, stage);
+    if (g.riichi()) return @import("riichi_world.zig").draw(g);
     player.draw(g);
     var blockers: u32 = 0;
     for (g.bodies[0..g.n], 0..) |b, i| {

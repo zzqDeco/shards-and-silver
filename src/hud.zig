@@ -5,6 +5,7 @@ const d = @import("draw.zig");
 const r = @import("rules.zig");
 const m = @import("models.zig");
 const gesture = @import("controls.zig");
+const catalog = @import("table_catalog.zig");
 const view = d.viewport;
 const fl = d.fl;
 const fill = d.fill;
@@ -371,18 +372,34 @@ fn welcome(g: *const r.Game, in: d.Input) void {
                         n /= 10;
                     }
                 }
+                const sel = ui.layout.hot(in);
+                plaque(ui.layout.x, ui.layout.y, ui.layout.w, ui.layout.h - 5, if (sel) honey else bronze);
+                stamp(ui.layout.x - 69, ui.layout.y, layouts[g.nextTable], 2.5, honey);
+                fitted(ui.layout.x + 19, ui.layout.y, 21, 142, if (sel) honey else paper, w.layouts[g.nextTable]);
             } else {
-                fitted(view.cx, 286, 23, 654, paper, if (@import("online.zig").configured()) w.matchmaking else w.offline);
-                fitted(view.cx, 342, 21, 634, faded, if (@import("online.zig").configured()) w.rankHint else w.noRank);
+                const zh = g.locale() == .zh;
+                const installed = @import("online.zig").configured();
+                fitted(view.cx, 251, 19, 620, faded, if (installed) (if (zh) "四人对局" else "FOUR SEATS") else w.offline);
+                line(view.cx, 287, view.cx, 469, 1, bronze, 160);
+                diamond(view.cx, 376, 4, honey);
+                choice(in, ui.gameChoice, catalog.gameTitle(g.choice, zh));
+                choice(in, ui.mapChoice, catalog.title(g.choice, zh));
+                stamp(ui.join.x - 29, 334, layouts[0], 2.8, brass);
+                stamp(ui.join.x + 29, 334, layouts[1], 2.8, brass);
+                fitted(ui.join.x, 390, 23, 270, paper, if (zh) "随机玩法 · 随机地图" else "Random game and map");
+                fitted(ui.join.x, 428, 18, 264, faded, if (zh) "按实力匹配" else "Matched by skill");
             }
-            const select = ui.layout.hot(in);
-            plaque(ui.layout.x, ui.layout.y, ui.layout.w, ui.layout.h - 5, if (select) honey else bronze);
-            stamp(ui.layout.x - 69, ui.layout.y, layouts[g.nextTable], 2.5, honey);
-            fitted(ui.layout.x + 19, ui.layout.y, 21, 142, if (select) honey else paper, w.layouts[g.nextTable]);
             button(in, ui.host, if (lan) w.host else w.casual);
             button(in, ui.join, if (lan) w.manual else w.ranked);
         },
     }
+}
+
+fn choice(in: d.Input, area: ui.Rect, title: []const u8) void {
+    const hot = area.hot(in);
+    plaque(area.x, area.y, area.w, area.h - 3, if (hot) honey else brass);
+    fitted(area.x - 10, area.y, 24, area.w - 52, if (hot) honey else paper, title);
+    for (r.sides) |side| line(area.x + area.w * 0.5 - 26, area.y + side * 7, area.x + area.w * 0.5 - 19, area.y, 3, honey, 255);
 }
 
 fn closeTable(in: d.Input, caption: []const u8) void {
@@ -393,7 +410,7 @@ fn closeTable(in: d.Input, caption: []const u8) void {
     fitted(area.x + 13, area.y, 21, area.w - 52, if (hot) honey else paper, caption);
 }
 
-fn back(in: d.Input, caption: []const u8) void {
+pub fn back(in: d.Input, caption: []const u8) void {
     const hot = ui.back.hot(in);
     plaque(ui.back.x, ui.back.y, ui.back.w - 6, ui.back.h - 11, if (hot) honey else bronze);
     for (r.sides) |signY| line(ui.back.x - 31, ui.back.y, ui.back.x - 23, ui.back.y + signY * 8, 3, honey, 255);
@@ -404,6 +421,10 @@ fn controls(g: *const r.Game, in: d.Input) void {
     if (!g.rankedActive() and g.phase != .welcome and g.phase != .finish) back(in, g.words().tavern);
     plaque(ui.help.x, ui.help.y, 46, 45, if (ui.help.hot(in)) honey else bronze);
     text(ui.help.x, ui.help.y - 1, 26, honey, "?");
+    mute(g, in);
+}
+
+pub fn mute(g: *const r.Game, in: d.Input) void {
     plaque(ui.mute.x, ui.mute.y, 46, 45, if (ui.mute.hot(in)) honey else bronze);
     fill(ui.mute.x - 13, ui.mute.y - 5, 6, 10, honey, 255);
     fill(ui.mute.x - 7, ui.mute.y - 8, 4, 16, honey, 255);
@@ -563,7 +584,7 @@ fn arrived(g: *const r.Game) void {
     }
 }
 
-fn rankChange(buf: []u8, title: []const u8, delta: i64) []const u8 {
+pub fn rankChange(buf: []u8, title: []const u8, delta: i64) []const u8 {
     return format(buf, "{s}   ({s}{d})", .{ title, if (delta > 0) "+" else "", delta }) catch unreachable;
 }
 
@@ -670,22 +691,27 @@ fn guide(g: *const r.Game, touch: bool) void {
     text(view.cx, 619, 20, honey, t.resumeText);
 }
 
+fn queue(g: *const r.Game) void {
+    const w = g.words();
+    plaque(view.cx, 55, 503, 55, brass);
+    text(506, 54, 21, honey, if (g.inn.ranked) w.ranked else w.casual);
+    switch (g.net.queue) {
+        .off => fitted(722, 54, 21, 255, paper, if (g.riichi()) w.door.offline else w.solo),
+        .connecting => fitted(722, 54, 21, 255, paper, w.dialing),
+        .unavailable => fitted(722, 54, 21, 277, paper, if (g.riichi()) w.door.offline else w.unavailable),
+        .waiting => {
+            fitted(680, 54, 21, 180, paper, w.queueing);
+            num(798, 53, 23, honey, g.net.connected);
+            text(826, 53, 21, faded, "/4");
+        },
+    }
+}
+
 fn practice(g: *const r.Game, in: d.Input) void {
     const w = g.words();
     if (g.controls.precision) fineAim(g, in) else {
         if (g.inn.mode == .online) {
-            plaque(view.cx, 55, 503, 55, brass);
-            text(506, 54, 21, honey, if (g.inn.ranked) w.ranked else w.casual);
-            switch (g.net.queue) {
-                .off => fitted(722, 54, 21, 255, paper, w.solo),
-                .connecting => fitted(722, 54, 21, 255, paper, w.dialing),
-                .unavailable => fitted(722, 54, 21, 277, paper, w.unavailable),
-                .waiting => {
-                    fitted(680, 54, 21, 180, paper, w.queueing);
-                    num(798, 53, 23, honey, g.net.connected);
-                    text(826, 53, 21, faded, "/4");
-                },
-            }
+            queue(g);
         } else {
             plaque(view.cx, 54, 636, 57, brass);
             fitted(445, 53, 21, 218, honey, w.warmup);
@@ -705,6 +731,18 @@ fn practice(g: *const r.Game, in: d.Input) void {
 }
 
 pub fn draw(g: *const r.Game, in: d.Input) void {
+    if (g.riichi() and g.phase == .wait) {
+        d.ui();
+        queue(g);
+        back(in, g.words().tavern);
+        mute(g, in);
+        const zh = g.locale() == .zh;
+        plaque(view.cx, 622, 640, 54, brass);
+        fitted(505, 621, 22, 306, honey, catalog.gameTitle(g.tableKey(), zh));
+        fitted(780, 621, 22, 188, paper, catalog.title(g.tableKey(), zh));
+        return;
+    }
+    if (g.riichi() and g.phase != .returning) return @import("riichi_ui.zig").draw(g, in);
     d.ui();
     if (g.awaitingBoard()) {
         fill(view.left, view.top, view.fullWidth, view.fullHeight, ink, 255);
