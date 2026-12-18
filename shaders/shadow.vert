@@ -10,7 +10,8 @@ void main(){
     // Particles, drawn shadows, windows and flames do not occlude the room.
     bool casts = mat!=LIT && mat!=INK && mat!=EMBER && mat!=PANE;
 #ifdef INSTANCED
-    vec3 p=meshPoint(position);
+    mat3 basis;
+    vec3 p=meshPoint(position,mat,basis);
 #else
     vec3 p=position;
 #endif

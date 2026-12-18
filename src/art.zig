@@ -102,12 +102,45 @@ fn passes(center: V, half: V, depth: f32, cam: *const d.Camera) usize {
     return (if (visible) @as(usize, color) else 0) | (if (casts) @as(usize, shadow) else 0);
 }
 
-fn submit(local: d.T, id: Id, rgb: u32) void {
+// The vertex in bind space shares the primary joint and its neighbour.
+// Weights are affine along a local axis. The two weights always sum to 1.
+const Skin = struct {
+    other: d.T,
+    gradient: V,
+    bias: f32,
+
+    fn factor(self: Skin, p: V, material: f32) f32 {
+        if (material != @backingInt(d.Mat.leather) and material != @backingInt(d.Mat.cloth) and material != @backingInt(d.Mat.flat)) return 0;
+        return std.math.clamp(d.dot(self.gradient, p) + self.bias, 0, 1);
+    }
+
+    fn point(self: Skin, t: d.T, p: V, material: f32) V {
+        return d.mix(t.at(p), self.other.at(p), self.factor(p, material));
+    }
+};
+
+fn column(v: V, w: f32) [4]f32 {
+    return .{ v[0], v[1], v[2], w };
+}
+
+fn submit(local: d.T, id: Id, rgb: u32, skin: ?Skin) void {
     const cam = &d.scene.out.camera;
     const t = if (stage) |board| @import("rig.zig").compose(board, local) else local;
     const mesh = bank.catalog[@backingInt(id)];
     const p = t.at(mesh.center);
-    const half = @abs(t.x) * d.s(mesh.half[0]) + @abs(t.y) * d.s(mesh.half[1]) + @abs(t.z) * d.s(mesh.half[2]);
+    var half = @abs(t.x) * d.s(mesh.half[0]) + @abs(t.y) * d.s(mesh.half[1]) + @abs(t.z) * d.s(mesh.half[2]);
+    var instance = d.Instance{ .x = t.x, .y = t.y, .z = t.z, .p = t.p, .rgba = d.packedColor(rgb, if (blockers) 36 else 255) };
+    if (skin) |joint| {
+        const other = if (stage) |board| @import("rig.zig").compose(board, joint.other) else joint.other;
+        const dp = other.p - t.p;
+        instance.blend = column(joint.gradient, joint.bias);
+        instance.dx = column(other.x - t.x, dp[0]);
+        instance.dy = column(other.y - t.y, dp[1]);
+        instance.dz = column(other.z - t.z, dp[2]);
+        // Enclose both endpoints of the blend in the culling bounds.
+        const extent = @abs(other.x) * d.s(mesh.half[0]) + @abs(other.y) * d.s(mesh.half[1]) + @abs(other.z) * d.s(mesh.half[2]);
+        half = @max(half, extent + @abs(other.at(mesh.center) - p));
+    }
     const depth = d.dot(p - vec(cam.eye), vec(cam.front));
     var mask = passes(p, half, depth, cam);
     if (mask == 0) return;
@@ -127,7 +160,7 @@ fn submit(local: d.T, id: Id, rgb: u32) void {
     prev.* = .{ .id = id, .pos = t.p, .far = far };
     if (blockers and mask & color != 0) mask |= late;
     const key = @as(usize, @backingInt(id)) * 16 + mask;
-    queue.requests[i] = .{ .key = key, .instance = .{ .x = t.x, .y = t.y, .z = t.z, .p = t.p, .rgba = d.packedColor(rgb, if (blockers) 36 else 255) } };
+    queue.requests[i] = .{ .key = key, .instance = instance };
     queue.counts[key] += 1;
     queue.count += 1;
 }
@@ -147,7 +180,15 @@ fn dye(paint: u32, tint: u32) u32 {
 }
 
 pub fn tinted(t: d.T, id: Id, rgb: u32) void {
-    if (collecting and !immediate) return submit(t, id, rgb);
+    emit(t, id, rgb, null);
+}
+
+pub fn flex(t: d.T, id: Id, other: d.T, gradient: V, bias: f32) void {
+    emit(t, id, 0xffffff, .{ .other = other, .gradient = gradient, .bias = bias });
+}
+
+fn emit(t: d.T, id: Id, rgb: u32, skin: ?Skin) void {
+    if (collecting and !immediate) return submit(t, id, rgb, skin);
     // Per-vertex effects and geometry probes share the actual indexed bank.
     const x = d.cross(t.y, t.z);
     const normal = (d.T{ .x = x, .y = d.cross(t.z, t.x), .z = d.cross(t.x, t.y) }).scale(if (d.dot(x, t.x) < 0) -1 else 1);
@@ -157,8 +198,15 @@ pub fn tinted(t: d.T, id: Id, rgb: u32) void {
     var start = mesh.start;
     while (start < mesh.end) : (start += 3) {
         const a = vertices[indices[start]];
-        const n = d.norm(normal.dir(a.n));
-        if (d.dot(n, d.scene.eye - t.at(a.p)) < 0 and d.dot(n, d.scene.daylight) < 0) continue;
+        var n = d.norm(normal.dir(a.n));
+        const origin = if (skin) |joint| joint.point(t, a.p, a.kind) else t.at(a.p);
+        if (skin) |joint| {
+            const b = joint.point(t, vertices[indices[start + 1]].p, a.kind);
+            const c = joint.point(t, vertices[indices[start + 2]].p, a.kind);
+            const face = d.cross(b - origin, c - origin);
+            if (d.dot(face, face) > 0) n = d.norm(if (d.dot(x, t.x) < 0) -face else face);
+        }
+        if (d.dot(n, d.scene.eye - origin) < 0 and d.dot(n, d.scene.daylight) < 0) continue;
         if (frame.count + 3 > d.vertexLimit) {
             frame.failure = "Scene exceeds the vertex buffer";
             return;
@@ -166,7 +214,7 @@ pub fn tinted(t: d.T, id: Id, rgb: u32) void {
         const paint = if (a.rgba >> 24 == 0) dye(a.rgba, tint) else a.rgba;
         for (indices[start..][0..3]) |index| {
             const v = vertices[index];
-            frame.vertices[frame.count] = .{ .p = t.at(v.p), .n = n, .rgba = paint | 0xff000000, .kind = a.kind, .uv = v.uv };
+            frame.vertices[frame.count] = .{ .p = if (skin) |joint| joint.point(t, v.p, a.kind) else t.at(v.p), .n = n, .rgba = paint | 0xff000000, .kind = a.kind, .uv = v.uv };
             frame.count += 1;
         }
     }
@@ -211,4 +259,14 @@ test "scene mesh batches retain offscreen casters and separate camera occluders"
     try expect(frame.batches.?[0].passes == shadow);
     try expect(frame.batches.?[1].instanceCount == 2);
     try expect(frame.instances.?[3].rgba >> 24 == 36);
+}
+
+test "scene flexible joints keep the pad and hard trim locked to their primary bone" {
+    const expect = std.testing.expect;
+    const skin = Skin{ .other = d.tr(1, 0, 0), .gradient = -d.Z * d.s(6), .bias = 0.31 };
+    const pad = d.Z * d.s(0.116);
+    try expect(@reduce(.And, skin.point(.{}, pad, @backingInt(d.Mat.flat)) == pad));
+    try expect(skin.point(.{}, d.zero, @backingInt(d.Mat.leather))[0] == 0.31);
+    try expect(skin.point(.{}, d.zero, @backingInt(d.Mat.cloth))[0] == 0.31);
+    inline for (.{ d.Mat.brass, d.Mat.metal, d.Mat.inlay }) |mat| try expect(skin.point(.{}, d.zero, @backingInt(mat))[0] == 0);
 }

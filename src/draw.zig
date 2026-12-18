@@ -18,7 +18,17 @@ pub const Vertex = extern struct {
     uv: [2]u16 = .{ 0, 0 },
 };
 pub const instanceLimit = 4096;
-pub const Instance = extern struct { x: [3]f32, y: [3]f32, z: [3]f32, p: [3]f32, rgba: u32 };
+pub const Instance = extern struct {
+    x: [3]f32,
+    y: [3]f32,
+    z: [3]f32,
+    p: [3]f32,
+    rgba: u32,
+    blend: [4]f32 = @splat(0),
+    dx: [4]f32 = @splat(0),
+    dy: [4]f32 = @splat(0),
+    dz: [4]f32 = @splat(0),
+};
 pub const Batch = extern struct { firstIndex: u32, indexCount: u32, firstInstance: u32, instanceCount: u32, passes: u32 };
 pub const MeshBank = extern struct { vertices: [*]const Vertex, indices: [*]const u32, vertexCount: u32, indexCount: u32 };
 pub const Camera = extern struct { eye: [4]f32, right: [4]f32, up: [4]f32, front: [4]f32, key: [4]f32, fill: [4]f32 };

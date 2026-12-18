@@ -115,7 +115,11 @@ struct Pass {
             {6,1,VK_FORMAT_R32G32B32_SFLOAT,offsetof(Instance,y)},
             {7,1,VK_FORMAT_R32G32B32_SFLOAT,offsetof(Instance,z)},
             {8,1,VK_FORMAT_R32G32B32_SFLOAT,offsetof(Instance,p)},
-            {9,1,VK_FORMAT_R8G8B8A8_UNORM,offsetof(Instance,rgba)}};
+            {9,1,VK_FORMAT_R8G8B8A8_UNORM,offsetof(Instance,rgba)},
+            {10,1,VK_FORMAT_R32G32B32A32_SFLOAT,offsetof(Instance,blend)},
+            {11,1,VK_FORMAT_R32G32B32A32_SFLOAT,offsetof(Instance,dx)},
+            {12,1,VK_FORMAT_R32G32B32A32_SFLOAT,offsetof(Instance,dy)},
+            {13,1,VK_FORMAT_R32G32B32A32_SFLOAT,offsetof(Instance,dz)}};
         VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
         vi.vertexBindingDescriptionCount=1;vi.pVertexBindingDescriptions=bindings;
         vi.vertexAttributeDescriptionCount=world?5:4;vi.pVertexAttributeDescriptions=attr;

@@ -7,7 +7,7 @@ struct MeshBank {
     const uint32_t *indices;
     uint32_t vertexCount,indexCount;
 };
-struct Instance { float x[3], y[3], z[3], p[3]; uint32_t rgba; };
+struct Instance { float x[3], y[3], z[3], p[3]; uint32_t rgba; float blend[4], dx[4], dy[4], dz[4]; };
 struct Batch { uint32_t firstIndex,indexCount,firstInstance,instanceCount,passes; };
 struct Camera { float eye[4], right[4], up[4], front[4], key[4], fill[4]; };
 struct Frame {
