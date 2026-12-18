@@ -89,7 +89,6 @@ pub const State = struct {
     stride: f32 = 0,
     reply: f32 = 0,
     awaitingReply: bool = false,
-    hasAle: bool = false,
     seat: ?Seat = null,
     gesture: enum { idle, pressed, look } = .idle,
     x: f32 = 0,
@@ -122,7 +121,6 @@ pub const State = struct {
     }
     fn interact(self: *State, seat: Seat) void {
         self.gesture = .idle;
-        self.stride = 0;
         self.seat = if (seat.mode == .gift) null else seat;
         self.mode = .sitting;
         r.sound(0, 0.43);
@@ -229,12 +227,14 @@ pub fn tick(g: *r.Game, in: d.Input) void {
             walk(self, in);
         },
         .sitting, .rising => {
+            // Finish the last swing as the player sits, even when the
+            // interaction starts mid-step and the walking input stops.
+            self.stride = @max(0, self.stride - in.dt / 0.25);
             const down = self.mode == .sitting;
             self.sit = d.clamp(self.sit + (if (down) in.dt else -in.dt) / 0.63);
             if ((down and self.sit == 1) or (!down and self.sit == 0)) {
                 self.mode = if (!down) .floor else if (self.seat) |seat| seat.mode else .gift;
                 if (self.mode == .gift) {
-                    self.hasAle = true;
                     self.awaitingReply = false;
                     self.profile = .{ .status = .query };
                 }

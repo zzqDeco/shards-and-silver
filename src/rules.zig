@@ -5,7 +5,6 @@ const inputDriver = @import("controls.zig");
 const d = @import("draw.zig");
 const v = d.v;
 const s = d.s;
-const fl = d.fl;
 const V = d.V;
 extern fn physics_clear() void;
 extern fn body_add(c_int, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32) c_int;
@@ -22,19 +21,13 @@ extern fn printf([*:0]const u8, ...) c_int;
 pub const State = enum(c_int) { welcome, choose, walk, arrive, aim, rolling, settle, finish, wait = 9, opening, returning, setting };
 pub const stepsPerSecond = 120;
 pub const openSeconds = 5.0;
-pub const walkSeconds = 1.94;
-pub const placeTime = walkSeconds - 0.32;
+pub const walkSeconds = 0.70;
 pub const returnSeconds = 1.08;
-pub const cupLanding = 1.67;
+pub const guestSeconds = 1.60;
 pub const guestStagger = 0.32;
-pub const cupRelease = 0.32;
-// Leave the last guest enough time to uncurl their hand after landing.
-pub const arriveSeconds = cupLanding + (maxPlayers - 2) * guestStagger + cupRelease;
+pub const arriveSeconds = guestSeconds + (maxPlayers - 2) * guestStagger;
 pub const setSeconds = 2.54;
 pub const propTime = 1.25;
-pub fn arriveTime(g: *const Game, seat: usize) f32 {
-    return cupLanding + guestStagger * fl(arrivalIndex(g, seat));
-}
 pub fn arrivalIndex(g: *const Game, seat: usize) usize {
     return seat - @as(usize, @intFromBool(seat > g.localPlayer()));
 }
@@ -389,13 +382,26 @@ pub const Game = struct {
             if (!g.add(.log, wood.p, size, wood.yaw, volume * 2.0, 0.48, 0.25)) return;
         }
     }
-    // Preserve network body indices while removing both shapes of the empty seat.
-    fn leaveEmpty(g: *Game) void {
+    pub fn layout(g: *Game) void {
+        g.prepare();
+        if (g.failure != null) return;
+
+        // Keep stable body indices on the wire. Only occupied seats have a
+        // crest and a dynamic cup, both ready before the first setup frame.
         for (0..maxPlayers) |id| {
-            if (if (g.training) id == g.localPlayer() else id < g.players) continue;
+            const occupied = if (g.training) id == g.localPlayer() else id < g.players;
+            if (occupied) {
+                g.placed |= @as(u32, 1) << @intCast(id);
+                if (!g.remote()) {
+                    const cup = &g.bodies[cupIndex(id)];
+                    const pos = cup.pos();
+                    body_place(cup.id, pos[0], pos[1], pos[2], cupAngle(g.table, id));
+                }
+                continue;
+            }
             for ([_]usize{ id, cupIndex(id) }) |i| {
                 const body = &g.bodies[i];
-                if (!g.remote() and body.id >= 0) body_drop(body.id);
+                if (!g.remote()) body_drop(body.id);
                 body.alive = false;
             }
         }
@@ -403,18 +409,10 @@ pub const Game = struct {
     pub fn beginMatch(g: *Game, count: usize) void {
         // The lobby never borrows a body from a local warm-up.
         g.players = count;
-        g.prepare();
+        g.layout();
         if (g.failure != null) return;
-        g.leaveEmpty();
-        g.putDown(g.localPlayer());
         g.enter(.arrive);
         sound(5, 0.42);
-    }
-    pub fn layout(g: *Game) void {
-        g.prepare();
-        if (g.failure != null) return;
-        g.leaveEmpty();
-        if (g.training) g.putDown(g.localPlayer()) else for (0..g.players) |i| g.putDown(i);
     }
     pub fn restart(g: *Game) void {
         g.table = 1 - g.table;
@@ -441,19 +439,6 @@ pub const Game = struct {
     }
     pub fn seated(g: *const Game, i: usize) bool {
         return g.placed & (@as(u32, 1) << @intCast(i)) != 0;
-    }
-    pub fn putDown(g: *Game, i: usize) void {
-        if (g.failure != null) return;
-        const cup = &g.bodies[cupIndex(i)];
-        const at = maps[g.table].mugs[i];
-        const yaw = cupAngle(g.table, i);
-        if (!g.remote() and cup.id >= 0) {
-            body_place(cup.id, at[0], at[1], at[2], yaw);
-            body_read(cup.id, &cup.pose);
-        }
-        g.placed |= @as(u32, 1) << @intCast(i);
-        const delta = cup.pos() - at;
-        if (tracing()) _ = printf("cup landing table=%d seat=%d body=%d positionError=%.6f yaw=%.3f\n", @as(c_int, @intCast(g.table)), @as(c_int, @intCast(i)), cup.id, @as(f64, @sqrt(d.dot(delta, delta))), @as(f64, yaw));
     }
     fn refresh(g: *Game) void {
         for (g.bodies[0..g.n], 0..) |*b, i| {
@@ -707,22 +692,11 @@ pub fn update(g: *Game, raw: d.Input) void {
         },
         .choose, .wait => {}, // Only the network layer can assign a seat or start a match.
         .walk => {
-            if (crossed(prev, g.time, walkSeconds - 0.9)) sound(15, 0.54);
-            if (crossed(prev, g.time, placeTime)) {
-                g.putDown(g.localPlayer());
-                sound(8, 0.84);
-            }
+            if (crossed(prev, g.time, 0.36)) sound(15, 0.54);
             if (g.time >= walkSeconds) g.enter(.wait);
         },
         .arrive => {
             if (crossed(prev, g.time, 0.85)) sound(15, 0.47);
-            for (0..g.players) |i| {
-                if (i == g.localPlayer()) continue;
-                if (crossed(prev, g.time, arriveTime(g, i))) {
-                    g.putDown(i);
-                    sound(8, 0.67);
-                }
-            }
             if (g.time >= arriveSeconds) g.enter(.setting);
         },
         .aim => {

@@ -113,7 +113,7 @@ fn tray(g: *const r.Game) View {
 }
 
 fn walkIn(g: *const r.Game, t: f32) View {
-    const reach = span(t, 0, r.placeTime);
+    const reach = span(t, 0, r.walkSeconds);
     var view = board(g, roam(g)).blend(tray(g), reach);
     view.pitch += 0.08 * @sin(reach * d.pi);
     return view;
