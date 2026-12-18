@@ -61,15 +61,17 @@ when changing a joint. The hand and sleeve bindings live in
 | --- | --- | --- |
 | 1 | Rest | Natural curl |
 | 9 | Flat | Palm against the door |
-| 17 | Point | Index pad on the crest rim |
+| 17 | Point | Left index sights along the shot, other fingers brace on the table |
 | 25 | Grip | Fingers around the tankard handle |
-| 33 | Cocked | Index arched against the rim at full power, other fingers tucked |
-| 41 | Extended | Index straight and thumb clear after release |
+| 33 | Cocked | Thumb holds the curled right index at full power, three fingers spread |
+| 41 | Extended | Index springs past the thumb on release |
+| 49 | Ready | Thumb and index touch even at the lightest pull |
 
-The last two keys are the extremes of the flick. [The hand rig](../src/hands.zig)
-blends them using shot power and elapsed time from launch. Keep the index pad
-at 0.116 along the last bone's local Z axis. The wrist follows this point to
-hold the strike location fixed as the finger curls.
+[The hand rig](../src/hands.zig) blends Ready into Cocked with shot power,
+then opens towards Extended from the launch frame. Keep the contact point
+at 0.116 along the index tip's local Z axis. Check both pads together at
+half power as well as at the keys. The guide uses the mirrored Point pose.
+Its anchor follows the crest centre while the right hand follows the rim.
 
 ![Three precision shots at 20, 55 and 100 percent power](../docs/crest-flick.webp)
 

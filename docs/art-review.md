@@ -11,12 +11,17 @@ the same warm light.
 ## What to look for
 
 [Compare the flicks](crest-flick.webp) at **20%, 55% and 100%** power.
-The contact stays put while the index curls. At full pull the thumb braces
-the finger, and the wrist follows the release. In the direct drag and
-precision runs the simulation launched on the update that received the
-release. The precision shots started at 2.900, 6.750 and 12.150 game units
-per second. A fast swipe also fired on release. The animation has withdrawn
-by 160 ms. The frame test measures game updates, not display latency.
+The left index points along the shot. On the right, the thumb holds the
+curled index while the other three fingers fan out. The index springs
+past the thumb before the wrist follows. Try moving the strike point to
+either side of the rim. The guide stays to the left of the crest.
+
+The Mac replay sent mouse and touch events through SDL at 60 updates per
+second. Drags, precision shots and a short swipe fired on the release
+update. The three precision shots launched at 2.900, 6.750 and 12.150 game
+units per second. Both hands withdrew within 160 ms. Cancelling in
+precision mode cleared the pull without firing. These checks measure
+simulation timing. Display latency and physical iPhone input remain untested.
 
 [Compare all four seats](table-views.webp) during arrival, service and aim.
 Follow the tray from the aisle to the moment the coins leave it. The hand
@@ -42,7 +47,7 @@ and the four seat views above show the combined build.
 | --- | --- | --- |
 | [Camera reference](art/door.webp) | Follow the long bar from the entrance | [Replay](../tests/session.inl) |
 | [Steel and leather](art/relic.webp) | Check the warm guard and the low banking edge | [Blade](../art/relic.blend) |
-| [Loaded finger](art/glove.webp) | Sight along the index to the rim | [Gauntlet](../art/hands.blend) |
+| [Loaded finger](art/glove.webp) | Check both the guide and the thumb brace | [Gauntlet](../art/hands.blend) |
 | [Serving and the draw](art/table.webp) | Track the hilt while coins leave the tray | [Pieces](../art/pieces.blend) and [bridge](../art/timber.blend) |
 | [Room from a stool](art/resident.webp) | Look for gaps between repeated meshes and their shadows | [Instance builder](../src/art.zig) |
 | [Door contact](art/sleeve.webp) | Check the cuff against the rigid bracer | [Joint transforms](../shaders/mesh.glsl) |
@@ -70,21 +75,23 @@ counts unique launches across the table.
 | Casual relay | 36 | 10 / 4 / 3 / 1 |
 | Ranked referee with a rolling disconnect | 36 | 10 / 5 / 3 / 0 |
 
-Both four-seat LAN totals match the earlier runs with the same inputs.
+The two four-seat LAN runs were repeated for the revised hand poses.
+Both totals matched the earlier runs with the same inputs.
 The ranked test disconnected a peer while a shot was in flight. It verified
 one admission, one receipt, no forfeits and the expected balances for all four
 temporary accounts. The casual harness now paces its simulated clock against
 elapsed time. The previous 31 ms sleep could let a 15 Hz host exceed the
 relay budget on a fast renderer. The server budget and protocol stayed fixed.
 
-The separate 30 Hz film follows 36 launches to **4 / 8 / 3 / 3**. A change
+The earlier 30 Hz film predates the hand revision and follows 36 launches to **4 / 8 / 3 / 3**. A change
 in the sampling rate changes the input schedule. Use the 15 Hz fixtures
 above for score comparisons. Film frames and game audio came from the test
 client. These runs did not use a public table.
 
 ## Frame cost on the review Mac
 
-Apple M1 Pro, KosmicKrisp, 1280 × 720 game target. Three warm pairs alternated
+These timings predate the hand revision. The review Mac used an Apple M1 Pro,
+KosmicKrisp and a 1280 × 720 game target. Three warm pairs alternated
 the earlier and revised art on the same machine. The 30 Hz tour reached all
 24 named markers at identical steps in all six runs. Each column reports
 the median of three run statistics, except the counts, which cover 2,358
