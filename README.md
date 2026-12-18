@@ -16,9 +16,9 @@ Pull up a stool by the fire. Play **Crest** to knock a rival away from the silve
 
 Ask the host for the game address before you start. A [Mac release](https://github.com/zzqDeco/shards-and-silver/releases/latest) asks for it once in Terminal when you run `Play.command`. For a source build, set `SHARDS_ONLINE_URL` in the build environment or Xcode build settings first. Use a trusted server in the form `wss://games.example.org/shards/v1/play`. This example address is a placeholder.
 
-**On Mac** · Use an Apple silicon Mac with Xcode, CMake, Ninja and Python 3. Double-click [Play.command](Play.command) on macOS 26 or later. The first build downloads the pinned dependencies. On macOS 14 or 15, run `DRIVER=molten scripts/build.sh` first.
+**On Mac** · Use an Apple silicon Mac with Xcode, CMake, Ninja, Python 3 and Go 1.24 or later. Double-click [Play.command](Play.command) on macOS 26 or later. The first build downloads the pinned dependencies. On macOS 14 or 15, run `DRIVER=molten scripts/build.sh` first.
 
-**On iPhone** · Open [Shards.xcodeproj](Shards.xcodeproj) in Xcode, choose your device and development team, then build and run. For a simulator or an existing local signing setup, see the [iPhone guide](docs/development.md#iphone).
+**On iPhone** · Make sure Go 1.24 or later is on your build path. Open [Shards.xcodeproj](Shards.xcodeproj) in Xcode, choose your device and development team, then build and run. For a simulator or an existing local signing setup, see the [iPhone guide](docs/development.md#iphone).
 
 **At the door** · Sign in or choose **Register**. Pick a username of 3–32 letters (A–Z), digits, hyphens or underscores and a unique password of 15–128 characters. Keep both lines of the recovery code together in a safe place. The game shows it once. Confirm that you saved it to enter the tavern.
 
@@ -28,7 +28,7 @@ Walk up to a stool and sit down. On Table I, the two selectors on the left belon
 | --- | --- |
 | **I · Casual** | Four players choose the same game and map. Entry is free. Practise on a fresh Crest board or wait at your chosen Riichi court. |
 | **I · Ranked** | One skill queue for four players. Check your rank and entry cost before confirming. The server picks an official game and map. |
-| **II · LAN** | Play Crest on the same Wi-Fi. Host a table or join one nearby. The host can start with two or three players. Four start automatically. |
+| **II · LAN** | Choose a game and map to host on the same Wi-Fi. Friends can join by nearby table or nine-digit code. Crest can start with two or three. Both games start automatically at four. |
 | **At the bar** | Open the calendar and select **Check in**. A tick marks your daily gift once the server confirms it. Stand up to explore again. |
 
 Every regular build needs a [configured endpoint](server/README.md#configure-the-game) with the [account service](server/RANKED.md) to enter, including for LAN. Sign in once on each device. The game checks your saved sign-in when it starts, even after a server update. If the server is offline, the game retries automatically. You can also choose **Try again**.
@@ -46,7 +46,7 @@ Use the same protocol 11 build on a trusted private IPv4 subnet with access to T
 
 ![A player's view of the tile rack, discards and calls on Jade Court](docs/riichi.webp)
 
-Choose **Riichi East** and either **Jade Court** or **Ember Court** for a casual match. The two courts use the same rules. Your hand is at the bottom. The center shows the four winds. Only you can see your concealed tiles.
+Choose **Riichi East** and either **Jade Court** or **Ember Court** on Table I for a casual match or Table II to host on LAN. For LAN, all four players need 0.3.1 or later. The two courts use the same rules. Your hand is at the bottom. The center shows the four winds. Only you can see your concealed tiles.
 
 1. On your turn, select a tile. Tap it again or choose **Discard**. To declare riichi, choose **Riichi** first, then select a legal discard.
 2. When another player discards, the right side shows your legal calls. Choose a sequence, a set, a winning claim or **Pass**. You have six seconds to respond.

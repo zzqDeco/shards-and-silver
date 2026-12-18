@@ -14,7 +14,7 @@
 | Game and rule version | LAN | Online casual | Online ranked |
 | --- | --- | --- | --- |
 | Crest · `crest_three_rounds` v1 | 2–4 seats, host | 4 seats, host | 4 seats, server |
-| Riichi East · `riichi_east` v1 | Unavailable | 4 seats, server | 4 seats, server |
+| Riichi East · `riichi_east` v1 | 4 seats, host | 4 seats, server | 4 seats, server |
 
 The authority in each cell runs the rules and decides the result. The two Crest presets select the existing physics layouts. The two Riichi courts share East rules and select different table appearances.
 
@@ -23,6 +23,10 @@ Casual players choose an eligible map. A new ranked request uses **255**. The se
 The generated lookups reject out-of-range keys, including 255. Check the mode before dispatch. Resolve local content through Zig `builtinKey` or Go `builtinTable` and handle a missing result. Keep the wire key separate from the local preset index even when their numbers coincide.
 
 ## Riichi East
+
+At a LAN table the host runs the shared [dealer](../server/riichi/table.go) locally. Use a trusted host and network. A guest receives only its own concealed tiles and choices. The host device holds the wall and all hands in memory. LAN games never charge entry or update ratings. Leaving an active LAN game ends that table.
+
+The original Crest seat reply stays intact. East places the court key above the low seat byte, so an older guest rejects the invitation before the deal. Each East guest acknowledges its assigned seat and court. A 512-byte MJ0 waiting frame has no concealed data. When all four are ready the host stops advertising and sends each seat its own MJ1 view. Idle guests send a heartbeat without claiming or discarding.
 
 Both courts play a four-player East round with 136 tiles, 25,000 starting points and no red fives. The server shuffles, chooses the initial dealer independently of join order and sends each player only their own concealed tiles. An action must match the acting seat, court, current decision serial and a legal choice. Simultaneous calls are resolved by priority, including multiple ron.
 
