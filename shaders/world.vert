@@ -1,6 +1,9 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 #include "scene.glsl"
+#ifdef INSTANCED
+#include "mesh.glsl"
+#endif
 layout(location=0) in vec3 position;
 layout(location=1) in vec3 normal;
 layout(location=2) in vec4 color;
@@ -13,9 +16,17 @@ layout(location=3) flat out float mat;
 layout(location=4) out vec2 atlasUV;
 layout(push_constant) uniform Scene {vec4 eye,right,up,front,key,fill;} c;
 void main(){
-    vec3 d=position-c.eye.xyz;
+#ifdef INSTANCED
+    pos=meshPoint(position);
+    n=meshNormal(normal);
+    // Asset alpha tags the dye channel. Instance alpha is the actual opacity.
+    tint=vec4(color.a==0. ? color.rgb*dye.rgb : color.rgb,dye.a);
+#else
+    pos=position; n=normal; tint=color;
+#endif
+    vec3 d=pos-c.eye.xyz;
     float z=dot(d,c.front.xyz);
     gl_Position=vec4(dot(d,c.right.xyz)*c.right.w*(viewSize.y/viewSize.x),-dot(d,c.up.xyz)*c.right.w,(z-nearPlane)*depthScale,z);
     gl_Position.xy*=viewScale;
-    pos=position; n=normal; tint=color; mat=material; atlasUV=texcoord;
+    mat=material; atlasUV=texcoord;
 }

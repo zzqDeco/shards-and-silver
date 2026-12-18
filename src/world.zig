@@ -1,3 +1,4 @@
+const art = @import("art.zig");
 const layout = @import("layout.zig");
 const std = @import("std");
 const d = @import("draw.zig");
@@ -37,7 +38,9 @@ fn piece(g: *const r.Game, index: usize, a: d.T, landed: bool) void {
 fn room(g: *const r.Game) void {
     hall.room(g);
     knights.keeper(layout.keeper, g.clock, g.phase != .opening and g.phase != .welcome and g.phase != .returning, if (g.phase == .welcome) g.inn.reply else 0);
+    art.immediate = true;
     hall.overhead(g.clock);
+    art.immediate = false;
     if (g.phase != .opening or d.scene.eye[2] < layout.south + 1) {
         for (0..@import("inn.zig").desks.len) |i| @import("table.zig").lobby(i);
     }
@@ -62,9 +65,13 @@ pub fn draw(g: *r.Game, dt: f32) void {
     const stage = r.stage(g);
     const boardCamera = d.enterRoom(stage);
     room(g);
+    art.immediate = (phase == .arrive and elapsed < 0.39 + r.guestStagger * (r.maxPlayers - 2));
     if (!g.training) knights.actors(g, dt);
+    art.immediate = false;
     if (phase == .setting) knights.server(g, elapsed);
     d.exitRoom(stage, boardCamera);
+    art.stage = stage;
+    defer art.stage = null;
     const start = d.scene.out.count;
     defer d.toRoom(start, stage);
     player.draw(g);
@@ -92,6 +99,8 @@ pub fn draw(g: *r.Game, dt: f32) void {
     @import("effects.zig").world(g, .{});
     // Blend occluders over the selected crest and predicted path.
     const first = d.scene.out.count;
+    art.blockers = true;
+    defer art.blockers = false;
     while (blockers != 0) : (blockers &= blockers - 1) {
         const i = @ctz(blockers);
         piece(g, i, d.rigid(g.bodies[i].pose), true);
