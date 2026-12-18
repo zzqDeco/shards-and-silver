@@ -88,6 +88,8 @@ pub const State = struct {
     gait: f32 = 0,
     stride: f32 = 0,
     reply: f32 = 0,
+    awaitingReply: bool = false,
+    hasAle: bool = false,
     seat: ?Seat = null,
     gesture: enum { idle, pressed, look } = .idle,
     x: f32 = 0,
@@ -200,6 +202,10 @@ pub fn tick(g: *r.Game, in: d.Input) void {
     const self = &g.inn;
     const press = in.pressed != 0;
     self.reply = @max(0, self.reply - in.dt);
+    if (self.awaitingReply and !self.profile.loading()) {
+        self.awaitingReply = false;
+        if (self.mode == .gift and self.profile.status == .ready and self.profile.claimed) self.reply = 1;
+    }
     const use = in.keys & 18 != 0;
     const atTable = self.mode == .online or self.mode == .lan or self.mode == .entry;
     if (press and atTable and ui.closeTable.hot(in)) {
@@ -227,7 +233,11 @@ pub fn tick(g: *r.Game, in: d.Input) void {
             self.sit = d.clamp(self.sit + (if (down) in.dt else -in.dt) / 0.63);
             if ((down and self.sit == 1) or (!down and self.sit == 0)) {
                 self.mode = if (!down) .floor else if (self.seat) |seat| seat.mode else .gift;
-                if (self.mode == .gift) self.profile = .{ .status = .query };
+                if (self.mode == .gift) {
+                    self.hasAle = true;
+                    self.awaitingReply = false;
+                    self.profile = .{ .status = .query };
+                }
                 if (!down) self.seat = null;
                 r.sound(15, 0.34);
             }
@@ -238,7 +248,7 @@ pub fn tick(g: *r.Game, in: d.Input) void {
             } else if (self.mode == .gift and (use or (press and ui.checkIn.hot(in)))) {
                 if (self.profile.canClaim()) {
                     self.profile.status = .claim;
-                    self.reply = 1;
+                    self.awaitingReply = true;
                     r.sound(0, 0.39);
                 } else if (self.profile.status == .unavailable) self.profile.status = .query;
             }

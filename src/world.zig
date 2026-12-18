@@ -37,7 +37,7 @@ fn piece(g: *const r.Game, index: usize, a: d.T, landed: bool) void {
 
 fn room(g: *const r.Game) void {
     hall.room(g);
-    knights.keeper(layout.keeper, g.clock, g.phase != .opening and g.phase != .welcome and g.phase != .returning, if (g.phase == .welcome) g.inn.reply else 0);
+    knights.keeper(layout.keeper, g);
     art.immediate = true;
     hall.overhead(g.clock);
     art.immediate = false;

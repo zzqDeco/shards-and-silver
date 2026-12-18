@@ -14,7 +14,7 @@ const v = d.v;
 const s = d.s;
 const mix = d.mix;
 const ease = d.ease;
-const counter = r.bar.move(-0.87, 0.765, 0.17).yaw(-0.28);
+const bar = @import("bar.zig");
 
 fn palm(p: V, right: V) T {
     return .{ .p = p, .x = right, .z = d.cross(d.Y, right) };
@@ -61,6 +61,7 @@ fn walkingHands(g: *const r.Game, settle: f32) void {
     const forward = d.cross(d.Y, right);
     const shoulders = d.scene.eye - d.Y * s(1.17 + 0.89 * settle);
     for (r.sides) |side| {
+        if (side > 0 and (g.inn.hasAle or (g.inn.seat == null and g.inn.sit > 0))) continue;
         const swing = side * g.inn.stride;
         const step = swing * @sin(g.inn.gait);
         const trail = swing * @sin(g.inn.gait - 0.36);
@@ -94,7 +95,10 @@ fn inverseScale(g: *const r.Game) f32 {
 }
 fn carrying(g: *const r.Game, size: f32) T {
     const sway = 0.029 * @sin(g.clock * 4.1);
-    const p = near((1.01 + sway) * size, (-0.62 + sway * 0.81) * size, 2.34 * size);
+    var p = near((1.01 + sway) * size, (-0.62 + sway * 0.81) * size, 2.34 * size);
+    // The lowered seat camera looks down far enough that a screen-space
+    // offset alone would sink the cup through the wood before placement.
+    p[1] = @max(p[1], (shapes.cupBase + 0.11 + sway * 0.52) * size);
     return (T{ .p = p }).yaw(std.math.atan2(-d.scene.right[2], d.scene.right[0]) - 0.24).scale(size);
 }
 
@@ -259,6 +263,34 @@ fn plantSword(g: *const r.Game) void {
     hand(rest(g, -1), elbow(-1), -1, .{});
 }
 
+fn drinkInHall(g: *const r.Game) void {
+    const a = g.inn;
+    const atBar = a.seat == null;
+    const landing = bar.handoff(if (atBar) a.sit else 0);
+    if (!a.hasAle and (!atBar or a.sit == 0)) {
+        m.mug(landing);
+        return;
+    }
+    const right = d.scene.right;
+    const yaw = std.math.atan2(-right[2], right[0]) - 0.24;
+    const step = @sin(a.gait) * a.stride;
+    // Keep the liquid upright and the wrist below the horizon on a look up.
+    var travel = (T{ .p = d.scene.eye + right * s(1.086 + step * 0.032) +
+        d.cross(d.Y, right) * s(1.82) - d.Y * s(1.04 + 0.046 * step) }).yaw(yaw);
+    if (!atBar) travel = moveMug(travel, carrying(g, 1), ease(a.sit), 0);
+    const mug = if (atBar and a.hasAle) moveMug(landing, travel, ease(1 - a.sit), 0.18) else if (a.hasAle) travel else landing;
+    m.movingMug(mug, right * s(step * 0.25));
+    const curl = if (a.hasAle) 1 else ease((a.sit - 0.53) / 0.46);
+    const handle = mug.move(shapes.grip, 0, 0);
+    var wrist = palm(handle.p, handle.x).roll(-d.pi * 0.5);
+    if (!a.hasAle) {
+        wrist.p = mix(near(1.07, -1.52, 0.785), handle.p, ease(a.sit / 0.84));
+        wrist.p += right * s(0.236 * @sin(d.pi * a.sit));
+    }
+    hand(wrist, near(1.56, -1.07, 0.38), 1, .{ .curl = curl });
+    if (atBar and a.sit > 0) barHand(-1, 1 - a.sit, barPalm(-1).move(-0.74, 0, 0));
+}
+
 pub fn draw(g: *const r.Game) void {
     switch (g.phase) {
         .opening => {
@@ -266,11 +298,8 @@ pub fn draw(g: *const r.Game) void {
             walkingHands(g, ease((r.openSeconds - g.time) / 0.63));
         },
         .welcome, .choose => {
-            m.mug(counter);
+            drinkInHall(g);
             walkingHands(g, ease(g.inn.sit / 0.25));
-            if (g.inn.sit > 0 and g.inn.seat == null) {
-                for (r.sides) |side| barHand(side, 1 - g.inn.sit, barPalm(side));
-            }
         },
         .walk => seatDrink(g, g.time),
         .setting => plantSword(g),
@@ -278,5 +307,24 @@ pub fn draw(g: *const r.Game) void {
         .aim, .rolling => takeAim(g),
 
         .settle, .finish, .returning => {},
+    }
+}
+
+test "scene carried tankard clears the wood on the approach from every seat" {
+    var g = r.Game{ .phase = .walk };
+    var frame = d.Frame{ .vertices = undefined, .count = 0, .split = 0, .camera = undefined, .quit = 0 };
+    defer d.scene = .{};
+    for (0..r.maxPlayers) |id| {
+        g.role = @intCast(id + 1);
+        for (0..2) |map| {
+            g.table = @intCast(map);
+            for (0..50) |tick| {
+                g.time = d.fl(tick) * r.placeTime / 49;
+                @import("camera.zig").update(&g, &frame, 1.0 / 30.0);
+                const size = 1 + (inverseScale(&g) - 1) * ease(1 - g.time / r.placeTime);
+                const pose = moveMug(carrying(&g, size), r.cupAnchor(map, id), ease(1 + (g.time - r.placeTime) / 0.77), 0.172);
+                try std.testing.expect(pose.p[1] >= shapes.cupBase * pose.y[1] - 0.001);
+            }
+        }
     }
 }

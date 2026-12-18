@@ -120,6 +120,9 @@ pub fn pose(g: *const r.Game, index: usize, time: f32) ?T {
     const t = time - landing;
     if (t >= 0) return end;
     if (b.kind == .shard and b.local < g.players and (!g.training or b.local == g.localPlayer())) {
+        // At the transition the scabbard is still below the rail. Start
+        // emitting the blade when the fingers actually pull the hilt free.
+        if (time < drawStart) return null;
         return sword(b.local, end, landing, time);
     }
     if (b.kind == .log or b.kind == .shard) {
