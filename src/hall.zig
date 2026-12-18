@@ -158,7 +158,9 @@ fn hearth(time: f32) void {
 
 fn bottle(t: T, k: usize) void {
     const glass = [_]u32{ 0x397361, 0x747b4c, 0x923735, 0x397385, 0x713148 };
-    art.tinted(t, if (k % 3 == 1) .cellar_flask else .cellar_bottle, glass[k % glass.len]);
+    // The shelf slot selects a vessel independently of its glaze.
+    const shapes = [_]art.Id{ .cellar_bottle, .cellar_flask, .cellar_decanter, .cellar_demijohn };
+    art.tinted(t, shapes[(k + k / shapes.len) % shapes.len], glass[k % glass.len]);
 }
 
 fn rack(t: T, seed: usize) void {
@@ -175,20 +177,28 @@ fn rack(t: T, seed: usize) void {
 }
 
 fn tallSeat(t: T) void {
-    stool(t, 0x942e26);
+    drawStool(t, .tap_stool, 0x942e26);
 }
 
 // Top of the unscaled leather cushion. Seated actors share this height.
 pub const stoolHeight = 1.5345;
 pub fn stool(t: T, leather: u32) void {
-    d.shadow(t.move(0, 0.006, 0), 0.887, 0.73, 124);
-    art.tinted(t, .tap_stool, leather);
+    drawStool(t, .guild_stool, leather);
 }
 
-fn cask(t: T, time: f32, lit: bool) void {
+fn drawStool(t: T, kind: art.Id, leather: u32) void {
+    d.shadow(t.move(0, 0.006, 0), 0.887, 0.73, 124);
+    art.tinted(t, kind, leather);
+}
+
+fn cask(t: T, kind: art.Id) void {
     d.shadow(t.move(0, 0.007, 0), 0.889, 0.824, 144);
-    m.barrel(t);
-    if (lit) m.candle(t.move(0.106, 1.727, 0.026), time, t.p[0]);
+    art.draw(t, kind);
+}
+
+fn litCask(t: T, time: f32) void {
+    cask(t, .coopers_cask);
+    m.candle(t.move(0.106, 1.727, 0.026), time, t.p[0]);
 }
 
 fn lantern(t: T, time: f32) void {
@@ -210,12 +220,8 @@ fn aleRack() void {
         const tap = back.move(1.26 * (fl(i) - 1.5), 1.108, 0.178).scale(0.84);
         m.barrel(tap.pitch(pi * 0.5).scale(0.846));
         const front = tap.move(0, 0, 1.72 * 0.846 + 0.014);
-        cyl(front.pitch(pi * 0.5), 0.406, 0.037, 12, 0x824021, .wood);
-        d.arc(front.move(0, 0, 0.025).pitch(pi * 0.5), 0.382, 0.022, 12, brass, .brass, 255, 0);
+        art.draw(front, .draught_tap);
         m.badge(front.move(0, 0.091, 0.029).pitch(pi * 0.5), i, 0.032, 0xcf894c);
-        cyl(front.move(0, -0.208, 0.126).pitch(pi * 0.5), 0.068, 0.233, 7, brass, .brass);
-        cyl(front.move(0, -0.215, 0.199), 0.052, 0.297, 7, brass, .brass);
-        rect(front, 0, -0.066, 0.2, 0.196, 0.042, 0.064, dark, .wood);
     }
     const shelf = back.move(0, 2.049, 0.421);
     for (0..10) |k| {
@@ -276,8 +282,12 @@ fn taproom(time: f32) void {
         }
     }
     bar.service();
-    cask(tr(16.46, floor, 13.66), time, false);
-    cask(tr(15.26, floor, 14.49), time, false);
+    cask(tr(16.46, floor, 13.66).yaw(-0.91), .vintners_tun);
+    cask(tr(15.26, floor, 14.49), .orchard_bin);
+    // Stock waits on the service side of the return, clear of the door.
+    const cider = tr(13.56, floor, 15.1).yaw(0.23);
+    d.shadow(cider.move(0, 0.007, 0), 0.91, 0.68, 144);
+    art.draw(cider, .cider_case);
 }
 
 // Smaller public tables frame the central aisle. Keep the play space open
@@ -335,7 +345,9 @@ fn backRoom(time: f32) void {
     const pot = hook.move(0, -0.514, 0);
     tube(pot, 0.347, 0.526, 0.328, 12, 0xaa5428, .brass);
     cyl(pot.move(0, 0.156, 0), 0.538, 0.067, 12, brass, .brass);
-    for (0..3) |i| cask(tr(-2.237 + 1.401 * fl(i), floor, -13.393), time, i == 1);
+    cask(tr(-2.237, floor, -13.393), .orchard_bin);
+    litCask(tr(-0.836, floor, -13.393), time);
+    cask(tr(0.565, floor, -13.393), .vintners_tun);
     if (d.scene.eye[1] < 5.45) {
         for (layout.backLights[0..2]) |lamp| lantern(lamp, time);
     }
@@ -394,8 +406,10 @@ fn gallery(time: f32) void {
         lantern(layout.backLights[3].scale(0.823), time);
         lantern(layout.backLights[4].scale(0.845), time);
     }
-    cask(tr(-5.916, floor, 16.672), time, false);
-    cask(tr(-3.904, floor, 16.723), time, true);
+    const trunk = tr(-5.916, floor, 16.47).yaw(pi - 0.11);
+    d.shadow(trunk.move(0, 0.007, 0), 0.95, 0.63, 144);
+    art.draw(trunk, .cellar_trunk);
+    litCask(tr(-3.904, floor, 16.723), time);
     rug(tr(1.51, floor + 0.012, 12.931), 8.113);
     snug(layout.snug, time);
 }
@@ -450,7 +464,8 @@ pub fn room(g: *const r.Game) void {
     for (layout.westWindows) |p| lancet(p);
     ledger(tr(west + 0.778, 1.342, -1.72).yaw(pi / 2), time);
     for ([r.maxPlayers]f32{ -9.85, 5.87, 14.5, -13.24 }, 0..) |z, i| pennant(tr(west + 0.959, 1.911, z).yaw(pi / 2), i);
-    for (0..2) |i| cask(tr(west + 1.797, floor, 6.08 + fl(i) * 1.454), time, i == 1);
+    cask(tr(west + 1.797, floor, 6.08).yaw(pi / 2), .vintners_tun);
+    litCask(tr(west + 1.797, floor, 7.534), time);
     wall(tr(east, 0, midZ).yaw(-pi / 2), hallDepth, 6);
     for (layout.eastWindows) |p| lancet(p);
     taproom(time);

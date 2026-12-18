@@ -44,6 +44,7 @@ struct Session {
     bool rematch=false,restarted=false,left=false,back=false,first=true,exitGuest=false;
     int age=0,frames=0,previous=-1,oldShot=-1,aimAge=0,keypad=0;
     int fps=15,practiceAge=0,retryAge=0;
+    uint64_t lastRelayStep=0;
     bool discover=false,tour=false,ranked=false,relay=false,loss=false;
     float x=0,y=0,dx=0,dy=0;
     std::string dir;
@@ -253,6 +254,14 @@ struct Session {
         if(!replay)return desk();
         if(!frames)return false;
         if(frames>at(480))throw std::runtime_error("Client stalled");
+        // A casual host advances by 1/fps, regardless of GPU speed. Keep the
+        // real relay on that clock. Never catch up by bursting old snapshots.
+        if(relay && !ranked && f.state!=Bar && f.state!=Door && f.state!=Walk) {
+            const uint64_t now=SDL_GetTicks64();
+            const uint64_t next=lastRelayStep+(1000+fps-1)/fps;
+            if(now<next)SDL_Delay(Uint32(next-now));
+            lastRelayStep=SDL_GetTicks64();
+        }
         if(f.state!=previous || f.shots!=oldShot){
             if(aimAge)first=false;
             aimAge=0;age=0;previous=f.state;oldShot=f.shots;
@@ -431,8 +440,8 @@ struct Session {
             SDL_Delay(14);
             return;
         }
-        // Fast playback must stay within the real relay's frame budget.
-        if(relay && f.state!=Bar && f.state!=Door && f.state!=Walk)SDL_Delay(31);
+        // The ranked referee owns simulation time.
+        if(ranked && f.state!=Bar && f.state!=Door && f.state!=Walk)SDL_Delay(31);
         auto name=snapshot(f);
         auto still=name?dir+name+".ppm":"";
         if(film && (host || first)){

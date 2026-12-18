@@ -1,32 +1,43 @@
 // The same street continues between neighbouring panes. Coordinates are
 // measured along the wall and above the snow, with depth out from the inn.
-const vec3 powder = vec3(.90,.948,1.);
-const vec3 ice = vec3(.54,.69,.84);
-const vec3 pine = vec3(.078,.172,.224);
-const vec3 oakTrim = vec3(.182,.137,.177);
+const vec3 powder = vec3(.653,.793,.957);
+const vec3 ice = vec3(.263,.389,.624);
+const vec3 pine = vec3(.035,.081,.149);
+const vec3 oakTrim = vec3(.093,.067,.126);
 const vec3 lanternGold = vec3(1.,.637,.198);
 
 vec3 ridge(vec2 ray, vec2 farBank, float side) {
     vec2 sky = floor(ray*118.)/118.;
     float cloud = .5+.25*cos(sky.x*11.+side)+.25*sin(sky.x*16.+sky.y*26.);
-    vec3 col = mix(vec3(.93,.81,.70), vec3(.225,.447,.679),
-                   smoothstep(-.14,.53,sky.y+.079*cloud));
-    col += .061*cloud;
+    // Dusk gives way to indigo above the roofs. The moon stays fixed on the
+    // northern horizon, using direction rather than a point on the glass.
+    vec3 col = mix(vec3(.309,.365,.561), vec3(.025,.046,.157),
+                   smoothstep(-.02,.52,sky.y+.087*cloud));
+    col += vec3(.016,.044,.07)*cloud;
+    if(sky.y>.19) {
+        if(hash(sky)>.997) col+=vec3(.35,.426,.58);
+        if(side>6.9) {
+            vec2 lunar=sky-vec2(.127,.356);
+            float radius=dot(lunar,lunar);
+            col+=vec3(.156,.294,.444)/(1.+113.*radius);
+            if(radius<.0028) col=vec3(.977,.95,.836);
+        }
+    }
     vec2 p = floor(farBank*5.)/5.;
     float crest = 6.4 + 3.2*sin(p.x*.155+side) + 2.1*cos(p.x*.31) + .57*sin(p.x*1.43);
-    if (p.y<crest) col = mix(vec3(.47,.61,.74),powder,.67*step(crest-1.21+.62*sin(p.x*2.3),p.y));
+    if (p.y<crest) col = mix(vec3(.182,.234,.383),ice,.67*step(crest-1.21+.62*sin(p.x*2.3),p.y));
     // The keep has a square, crenellated gate and tall copper spires.
     float x = mod(p.x+11.,34.)-17.;
     float ax = abs(x);
     float spire = abs(ax-3.75);
-    vec3 stone = vec3(.315,.413,.56);
+    vec3 stone = vec3(.129,.192,.322);
     if(ax<4. && p.y<7.7+step(.5,fract(x*1.28))*.45) col=stone;
     if(spire<1.12 && p.y<11.3) {
         col = stone*(1.-.14*step(.8,spire));
         if(p.y>8.4 && p.y<10. && spire<.19) col=vec3(.99,.761,.44);
     }
     float roof = 14.7-spire*2.39;
-    if(p.y>=11. && p.y<roof) col = mix(vec3(.216,.344,.484),ice,step(roof-.47,p.y));
+    if(p.y>=11. && p.y<roof) col = mix(vec3(.088,.125,.231),ice,step(roof-.47,p.y));
     if(p.y>14.4 && p.y<15.96 && spire<.12) col=stone;
     float flag=mod(x+3.75,7.5);
     if(ax<6. && flag<1.53 && abs(p.y-15.61-.19*sin(flag*3.-c.eye.w*2.1))<.38-.15*flag)
@@ -34,7 +45,7 @@ vec3 ridge(vec2 ray, vec2 farBank, float side) {
     // A second bank of conifers veils the foot of the castle.
     float tree=floor(p.x/1.75);
     if(p.y < 4.6+2.1*hash(vec2(tree,side))-abs(mod(p.x,1.75)-.875)*3.6)
-        col=vec3(.214,.353,.439)+.019*mod(tree,4.);
+        col=vec3(.083,.137,.222)+.012*mod(tree,4.);
     return col;
 }
 
@@ -47,11 +58,11 @@ vec3 passage(vec3 behind, vec2 p, bool belfry) {
     tile.x+=.5*mod(floor(tile.y),2.);
     vec2 gap=abs(fract(tile)-.5);
     float block=hash(floor(tile));
-    vec3 wall=vec3(.295,.343,.45)+block*.092-.073*step(.438,max(gap.x,gap.y));
+    vec3 wall=vec3(.144,.191,.306)+block*.069-.063*step(.438,max(gap.x,gap.y));
     float roof=top+3.1-x;
     if(belfry && y>=top) {
         if(y>roof+.44) return behind;
-        return y>roof+.14?powder:vec3(.16,.304,.337);
+        return y>roof+.14?powder:vec3(.057,.135,.208);
     }
     if(y>top-.1 && mod(p.x,1.)<.56) top+=.48;
     if(y>top) return behind;
@@ -85,40 +96,42 @@ vec3 shop(vec3 col, vec2 p, float seed) {
     if(trade==4. && abs(seed)!=3.) trade=1.;
     if(trade==4. || trade==0.) return passage(col,vec2(x,y),trade==4.);
     float width=variant<.21?2.19:3.08;
-    float eave=3.68+1.52*variant;
+    float eave=3.83+1.31*variant+(trade==2.?.81:0.);
     float slope=trade==1.?.29:.74+.49*variant;
     float gable=eave+(width-ax)*slope;
-    vec3 roof=mix(vec3(.143,.22,.321),vec3(.432,.183,.164),variant);
+    vec3 roof=mix(vec3(.082,.133,.234),vec3(.28,.102,.14),variant);
     float chimney=abs(x+width*.56);
-    float top=eave+2.62;
+    float top=eave+2.23+.74*variant;
     if(chimney<.298 && y<top) {
-        col=vec3(.337,.218,.202);
+        col=vec3(.172,.134,.179);
         if(y>top-.14) col=powder;
         else if(y>top-.34) col=oakTrim;
     }
     if(y>top && y<top+3.65) {
         float u=y-top;
         float smoke=abs(x+width*.56-u*.46-.165*sin(4.*u-2.*c.eye.w+variant));
-        col=mix(col,powder,(.47-.126*u)*(1.-smoothstep(.08,.32+.23*u,smoke)));
+        col=mix(col,powder,(.321-.085*u)*(1.-smoothstep(.08,.32+.23*u,smoke)));
     }
     if(ax>width+.29 || y>gable+.25) return col;
+    // The low roof over the smithy carries overlapping, snow-dusted slates.
     if(y>gable-(trade==1.?1.03:.31)) {
         if(y>gable-.02-.128*hash(vec2(p.x,seed))) return mix(ice,powder,step(gable+.09,y));
-        return roof*(.87+.17*step(.2,fract(y*5.)));
+        float slate=fract(x*3.+.5*floor(y*4.));
+        return roof*(.71+.21*step(.17,fract(y*4.))+.157*step(.13,slate));
     }
     if(ax>width) return col;
-    vec3 plaster=mix(vec3(.5,.569,.647),vec3(.76,.506,.354),variant);
+    vec3 plaster=mix(vec3(.183,.263,.412),vec3(.433,.261,.277),variant);
     col=plaster*(.71+.123*hash(floor(p*vec2(3.,7.)))+.067*step(0.,x));
     float beam=abs(mod(x+.625,1.25)-.625);
     if(ax>width-.19 || abs(y-eave)<.117 || abs(y-2.86)<.114 ||
        (beam<.07 && y>2.7) || (y>eave && abs((y-eave)-.79*ax)<.087)) col=oakTrim;
-    if(y<.6) col=vec3(.29,.331,.412)+.08*hash(floor(p*vec2(1.9,3.)));
+    if(y<.6) col=vec3(.128,.148,.234)+.047*hash(floor(p*vec2(1.9,3.)));
     if(y<.16+.118*hash(vec2(floor(p.x*3.),seed))) col=ice;
     // Planked door with a stone arch, step and a round brass handle.
     float arch=length(vec2(x,max(0.,y-1.43)));
     if(arch<.82) {
         col=oakTrim;
-        if(arch<.649) col=vec3(.271,.167,.144)*(.87+.25*step(.088,fract(x*5.)));
+        if(arch<.649) col=vec3(.16,.11,.113)*(.87+.25*step(.088,fract(x*5.)));
         if(length(vec2(x-.427,y-.995))<.108) col=lanternGold;
         if(y<.16) col=powder;
     }
@@ -127,26 +140,49 @@ vec3 shop(vec3 col, vec2 p, float seed) {
     vec2 w=abs(vec2(wx,y-1.57));
     bool lit=hash(vec2(lot,(x>=0.?1.:-1.)+seed))>.17;
     if(w.x<.891 && w.y<.813) col=roof;
+    if(w.x>.62 && w.x<.928 && w.y<.749 && abs(w.y-.507)<.071) col=oakTrim;
     if(w.x<.62 && w.y<.802) {
         col=oakTrim;
-        if(w.x<.513 && w.y<.683 && w.x>.042 && w.y>.041)
+        float divider=trade==5.?abs(w.x-.174):w.x;
+        if(w.x<.513 && w.y<.683 && divider>.042 && w.y>.041)
             col=lit?mix(vec3(1.,.88,.48),vec3(.99,.437,.139),w.y):pine;
     }
     if(w.x<.725 && abs(y-.815)<.084) col=powder;
-    if(lit) col+=vec3(.21,.107,.019)*max(0.,1.-dot(w,w)*.53);
+    if(lit) col+=vec3(.303,.121,.021)*max(0.,1.-dot(w,w)*.484);
+    // Carved trade signs hang over the doors, with a small brass fixing
+    // between the lintel and each painted emblem.
+    if(y>2.02 && y<2.83 && ax<.482 && (trade==1. || trade==2.)) {
+        vec2 signPoint=vec2(ax,y-2.411);
+        float r=dot(signPoint,signPoint);
+        if(ax<.031 && y>2.72) col=oakTrim;
+        if(r<.121) {
+            col=r>.084?oakTrim:(trade==1.?vec3(.041,.19,.229):vec3(.392,.092,.127));
+            bool emblem=trade==1.?abs(ax+abs(signPoint.y)-.17)<.068:
+                                    abs(ax-signPoint.y*.46)<.065 && r<.043;
+            if(emblem) col=vec3(.95,.582,.225);
+        }
+    }
     vec2 attic=abs(vec2(ax-.57,y-eave+.687));
     if(attic.x<.381 && attic.y<.532) {
         col=oakTrim;
         if(attic.x<.29 && attic.y<.43 && attic.x>.043 && attic.y>.052) col=variant>.36?lanternGold:pine;
     }
+    // A projecting loft door with a peaked lintel and crossed timbers.
+    if(trade==5. && y>eave && ax<.55 && y-eave<1.41-.61*ax) {
+        col=oakTrim;
+        float dy=y-eave-.563;
+        if(ax<.439 && abs(dy)<.456 && abs(abs(dy)-ax)>.066)
+            col=mix(roof,ice,.275);
+    }
     // Striped cloth awning with a scalloped edge weighed down by snow.
     if((trade==3. || trade==5.) && ax<width-.11 && y<2.94 && y>2.39+.1*abs(sin(x*6.5))) {
-        col=mod(floor(x*2.),2.)==0.?vec3(.802,.61,.417):vec3(.578,.156,.175);
+        col=mod(floor(x*2.),2.)==0.?vec3(.443,.387,.366):vec3(.377,.092,.132);
         if(y>2.741+.04*cos(x*7.)) col=powder;
     }
-    if(trade==2. && ax<.87 && abs(y-eave-1.03)<.821) {
-        float light=length(vec2(x,y-eave-1.03));
-        if(light<.56) col=light>.433 || ax<.063 || abs(y-eave-1.03)<.057?oakTrim:lanternGold;
+    if((trade==2. || trade==3.) && ax<.62 && y>eave) {
+        vec2 point=vec2(x,y-eave-.904);
+        float r=length(point);
+        if(r<.531) col=r>.403 || ax<.061 || abs(point.y)<.058?oakTrim:(trade==2.?lanternGold:pine);
     }
     return col;
 }
@@ -170,12 +206,12 @@ vec3 lane(vec2 p,float side) {
     vec2 stone=tile*vec2(1.75,2.9);
     stone.x+=.5*mod(floor(stone.y),2.);
     vec2 edge=abs(fract(stone)-.5);
-    float cobble=.17*hash(floor(stone))-.125*step(.418,max(edge.x,edge.y));
-    vec3 road=vec3(.342,.414,.548)+cobble;
+    float cobble=.107*hash(floor(stone))-.072*step(.418,max(edge.x,edge.y));
+    vec3 road=vec3(.096,.137,.23)+cobble;
     float melt=.30+.21*hash(floor(stone))+.14*sin(tile.x*1.64+tile.y)
                +.084*sin(tile.y*7.)+.12*grain;
     float bare=smoothstep(.57,.832,melt+rut*.359)*(1.-smoothstep(1.01,1.9,abs(path)));
-    vec3 snow=mix(ice,powder,.35+.27*melt+.11*grain-.31*rut);
+    vec3 snow=mix(ice,powder,.136+.147*melt+.063*grain-.24*rut);
     vec3 col=mix(snow,road,bare);
     // Paired boot marks follow the edge of the cart ruts.
     float stepID=floor(tile.x*1.64);
@@ -191,8 +227,12 @@ vec3 lane(vec2 p,float side) {
     shadow+=max(0.,1.-2.2*lampX*lampX-2.65*abs(tile.y-4.));
     col*=1.-.44*shadow;
     vec2 pool=vec2(lampX-.78,tile.y-4.);
-    float glow=1./(1.+dot(pool,pool)*.62);
-    col+=vec3(.427,.187,-.041)*glow;
+    // Broken streaks of amber reflected in wet snow below the lamps.
+    float glow=1./(1.+dot(pool,pool)*.39);
+    float streak=max(0.,1.-abs(pool.x+.27*(grain-.5))*2.5)*(.31+.69*bare);
+    col+=vec3(.641,.267,-.052)*glow*(1.+streak);
+    float windowX=abs(mod(tile.x,7.)-3.5)-1.91;
+    col+=vec3(.317,.123,-.041)*max(0.,1.-.196*abs(tile.y-12.)-windowX*windowX*.611);
     return col;
 }
 
@@ -210,9 +250,10 @@ vec3 fir(vec3 col,vec2 p,float seed) {
     float width=(h-y)*.197+.37*fringe-.04+.104*hash(vec2(x,floor(level)));
     if(y>.57 && abs(x)<width) {
         float branch=fringe-.12*hash(vec2(floor(x*5.),id))+.16*abs(x);
-        col=mix(pine,vec3(.129,.314,.343),.47*(1.-fringe));
+        col=mix(pine,vec3(.056,.204,.262),.47*(1.-fringe));
         if(branch<.41) col=mix(ice,powder,step(branch,.19));
-        if(v>.52 && hash(p*3.)>.976)col=lanternGold;
+        if(v>.52 && branch>.621 && branch<.699 && fract(x*1.96+floor(level))<.133)
+            col=lanternGold;
     }
     if(y<.16+.22*cos(2.*x) && abs(x)<1.32) col=powder;
     return col;
@@ -224,14 +265,15 @@ vec3 cart(vec3 col,vec2 p, float side) {
     float lot=floor((p.x+3.)/15.);
     float x=mod(p.x+3.,15.)-cartPosition(lot,side), y=p.y;
     if(y<0. || abs(x)>2.25 || y>2.08) return col;
-    vec3 timber=vec3(.426,.23,.153);
+    vec3 timber=vec3(.284,.159,.134);
     if(mod(lot+side,3.)==0.) {
         vec2 log=p*vec2(2.8,3.16);
         log.x+=.5*mod(floor(log.y),2.);
         float section=length(fract(log)-.5);
-        float height=1.42-.758*max(0.,abs(x)-.72);
-        if(y<height) col=section>.411?oakTrim:mix(timber,vec3(.68,.405,.226),step(.19,section)*(.48+.5*hash(floor(log))));
-        if(abs(y-height)<.12+.033*hash(floor(p*8.))) col=powder;
+        float height=1.42-.813*max(0.,abs(x)-.681)+.092*x;
+        if(y<height) col=section>.411?oakTrim:mix(timber,vec3(.643,.392,.217),step(.165,section)*(.32+.68*hash(floor(log))));
+        float crust=hash(floor(p*8.));
+        if(abs(y-height)<.115+.075*crust || y<.053+.11*crust) col=powder;
         return col;
     }
     if(abs(x)<1.19 && y>.475 && y<1.61) {
@@ -266,12 +308,14 @@ vec3 walker(vec3 col, vec2 p, float side) {
     }
     if(length(vec2(x,y-2.262)*vec2(1.,.84))<.381) col=cloak;
     if(x>.132 && abs(x-.263)<.141 && abs(y-2.23)<.214)col=vec3(.79,.493,.311);
-    if(y>1.44 && y<1.64 && x>.06 && x<.697)col=oakTrim;
+    if(abs(y-1.68+.207*x)<.14 && x>.015 && x<.64)col=cloak*.69;
+    if(abs(y-1.54)<.083 && x>.52 && x<.741)col=oakTrim;
     if(abs(y-1.987)<.084 && abs(x)<.338) col=vec3(.843,.533,.219);
     if(y>2.25 && y<2.319 && abs(x-.295)<.042) col=oakTrim;
     vec2 light=vec2(x-.668,y-1.125+.097*stride);
     if(abs(light.x)<.04 && light.y>.13 && light.y<.43)col=oakTrim;
-    if(abs(light.x)<.151 && abs(light.y)<.233)col=lanternGold;
+    if(abs(light.x)<.167 && abs(light.y)<.265)col=oakTrim;
+    if(abs(light.x)<.117 && abs(light.y)<.184)col=lanternGold;
     return col+vec3(.61,.263,.044)/(1.+21.*dot(light,light));
 }
 
@@ -283,20 +327,23 @@ vec3 streetLamp(vec3 col, vec2 p, float seed) {
     vec3 iron=vec3(.092,.11,.174);
     if(abs(post)<.091 && y<4.28)col=oakTrim;
     if(abs(post)<.26 && y<.7)col=iron;
+    if(abs(y-3.47)<.079 && abs(post)<.174)col=lanternGold*.64;
+    if(abs(post)<.214 && y>4.162 && y<4.57-1.25*abs(post))col=iron;
     if(abs(post)<.168 && abs(y-.71)<.066)col=lanternGold*.56;
-    if(abs(post)<.4 && y<.205-.19*abs(post))col=powder;
+    if(abs(post)<.45 && y<.228-.421*abs(post)+.079*post)col=mix(ice,powder,step(.102,y));
     if(abs(post-.425)<.679 && abs(y-4.11)<.113)col=y>4.13?powder:iron;
     if(post>.02 && post<.67 && abs(3.37+post-y)<.083)col=iron;
     vec2 lamp=vec2(post-.884,y-3.224);
     float x=abs(lamp.x);
     if(x<.042 && y>3.58 && y<4.1)col=iron;
     if(x<.334 && abs(lamp.y-.419)<.216-x*.503)col=lamp.y>.49-.4*x?powder:iron;
+    if(x<.229 && lamp.y<-.37 && lamp.y>-.622+1.11*x)col=iron;
     if(x<.266+.073*lamp.y && abs(lamp.y)<.386) {
         col=iron;
         if(x<.205+.071*lamp.y && x>.021 && abs(lamp.y)<.293)col=vec3(1.,.917,.495);
     }
     float strength=.98+.062*sin(c.eye.w*4.+seed);
-    return col+vec3(1.,.418,.043)*strength*.55/(1.+7.*dot(lamp,lamp));
+    return col+vec3(1.,.418,.043)*strength*.563/(1.+4.47*dot(lamp,lamp));
 }
 
 // Each depth has a stable grid of flakes in world space. A cell carries its
@@ -324,7 +371,7 @@ vec3 sill(vec3 col,vec2 uv) {
     float crystals=hash(floor(uv*46.));
     float rim=1.-smoothstep(.0,.157,edge+.05*crystals);
     col=mix(col,powder,rim*(.31+.46*crystals));
-    float bank=.116+.046*sin(uv.x*8.)+.022*crystals+.128*pow(min(1.,x/paneRadius),5.);
+    float bank=.075+.037*sin(uv.x*8.)+.019*crystals+.137*pow(min(1.,x/paneRadius),5.);
     float height=local.y-paneSill;
     if(height<bank) col=mix(ice,powder,smoothstep(-.004,bank,height));
     return col;
@@ -343,7 +390,7 @@ vec3 village(vec3 view) {
     if(ground>9.4) col=fir(col,uv+ray*9.4,side);
     if(ground>8.6) col=cart(col,uv+ray*8.6,side);
     if(ground>7.6) col=walker(col,uv+ray*7.6,side);
-    col=mix(col,vec3(.504,.665,.844),.075);
+    col=mix(col,vec3(.215,.287,.521),.066);
     if(ground>7.) col=mix(col,powder,.54*snowFlakes(uv+ray*7.,7.));
     if(ground>4.) col=streetLamp(col,uv+ray*4.,side);
     if(ground>3.) col=mix(col,powder,.79*snowFlakes(uv+ray*3.,3.));

@@ -1,6 +1,6 @@
 # Editing the tavern
 
-The game reads the exported [GLBs and shared pixel atlas](../src/art/) at build time.
+The game reads the exported [GLBs and paint sheets](../src/art/) at build time. See [the close-ups and performance notes](../docs/art-review.md) for the current review.
 A normal Mac or iPhone build needs no Blender installation.
 
 | Source | Contents |
@@ -8,9 +8,9 @@ A normal Mac or iPhone build needs no Blender installation.
 | [pieces](pieces.blend) | One- and three-point silver, four reliefs, the die and the tankard |
 | [relic](relic.blend) | Broken sword, guard and splintered wood at the point of impact |
 | [timber](timber.blend) | The piers, arch and bridge span for both tables |
-| [furniture](furniture.blend) | Oak tables, stools, the L-shaped counter, taps, bottles and cup rack |
+| [furniture](furniture.blend) | Oak tables, two stool patterns, the L-shaped counter, taps, four bottle shapes and a cup rack |
 | [house](house.blend) | Entrance, winter cart, roof trusses, windows, hearth and hanging lights |
-| [dressings](dressings.blend) | Casks, candles, carved posts and banners |
+| [dressings](dressings.blend) | Casks, orchard bin, open cider case, strapped chest, pewter cup, candles, posts and banners |
 | [people](people.blend) | Innkeeper, page, four knight houses, travelers and serving tray |
 | [hands](hands.blend) | First-person gauntlet, fingers and sleeve |
 
@@ -48,25 +48,43 @@ into a single sampled image and attenuates detail at a distance.
 
 ## Pose a character
 
-The two armatures use rigid parts. For the hand, keep parts parented to their bones and edit the named poses at 24 fps.
+The two armatures set the poses. Keep each part parented to its bone and edit the hand keys at 24 fps.
+
+At runtime [art.flex](../src/art.zig) blends two transforms over a local strip
+of leather, cloth or skin. The fingertips use the same contact targets as the
+rigid pose. Plate and trim stay rigid. Check the color pass and the shadow
+when changing a joint. The hand and sleeve bindings live in
+[hands.zig](../src/hands.zig), the keeper’s smile and the page’s cuffs in
+[knights.zig](../src/knights.zig).
 
 | Frame | Pose | Contact |
 | --- | --- | --- |
 | 1 | Rest | Natural curl |
 | 9 | Flat | Palm against the door |
-| 17 | Point | Index pad on the crest rim |
+| 17 | Point | Left index sights along the shot, other fingers brace on the table |
 | 25 | Grip | Fingers around the tankard handle |
-| 33 | Cocked | Index arched against the rim at full power, other fingers tucked |
-| 41 | Extended | Index straight and thumb clear after release |
+| 33 | Cocked | Thumb holds the curled right index at full power, three fingers spread |
+| 41 | Extended | Index springs past the thumb on release |
+| 49 | Ready | Thumb and index touch even at the lightest pull |
 
-The last two keys are the extremes of the flick. [The hand rig](../src/hands.zig)
-blends them using shot power and elapsed time from launch. Keep the index pad
-at 0.116 along the last bone's local Z axis. The wrist follows this point to
-hold the strike location fixed as the finger curls.
+[The hand rig](../src/hands.zig) blends Ready into Cocked with shot power,
+then opens towards Extended from the launch frame. Keep the contact point
+at 0.116 along the index tip's local Z axis. Check both pads together at
+half power as well as at the keys. The guide uses the mirrored Point pose.
+Its anchor follows the crest centre while the right hand follows the rim.
 
 ![Three precision shots at 20, 55 and 100 percent power](../docs/crest-flick.webp)
 
 Mac practice table at one-eighth speed. Each shot uses the same contact and
 direction. The index straightens before the wrist follows through.
+
+## Stage a scene
+
+Use the stool, bottle and barrel variants assigned in [hall.zig](../src/hall.zig).
+Keep the approaches to both tables clear. Their eight seats and the counter
+are also navigation targets. At the practice table, the [staging code](../src/staging.zig)
+supplies the service tray and the sword grip. Test the instant before the draw
+as well as the planted blade. The sword stays out of sight for the first
+120 ms as the hand drops below the rail.
 
 The people file uses a six-second loop from frame 0 to 144. Match the first and last frames. The exporter samples breathing and glances every third frame. [The motion reader](../scripts/poses.py) resolves the hand bind offsets, and [the game](../src/rig.zig) interpolates the resulting local transforms. Arm reach, seating, the tray and cloth motion still respond to the game state. Inspect hand contact in the entry, the first drink and a pull before submitting a new pose.

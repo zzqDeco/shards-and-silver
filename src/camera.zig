@@ -69,7 +69,20 @@ pub const State = struct {
     previousTurn: Rig = initial,
     exchange: f32 = 0,
     lean: struct { active: bool = false, start: Rig = initial, elapsed: f32 = 0, duration: f32 = 0, spin: f32 = 0 } = .{},
-    gesture: struct { reach: f32 = 0, contact: V = d.zero, tension: f32 = 0 } = .{},
+    gesture: struct {
+        reach: f32 = 0,
+        center: V = d.zero,
+        contact: V = d.zero,
+        aim: V = d.zero,
+        tension: f32 = 0,
+    } = .{},
+
+    fn hold(self: *State, g: *const r.Game) void {
+        self.gesture.center = g.bodies[g.player].pos();
+        self.gesture.contact = strikePoint(g);
+        self.gesture.aim = g.aim;
+        self.gesture.tension = g.power;
+    }
 
     pub fn enter(self: *State, g: *const r.Game, next: r.State) void {
         self.exchange = 0;
@@ -78,7 +91,8 @@ pub const State = struct {
         } else if (g.power > 0) {
             // Release can include a last pointer sample, even on a short swipe.
             // Without a fresh sample the already drawn pose carries through.
-            self.gesture = .{ .reach = 1, .contact = strikePoint(g), .tension = g.power };
+            self.hold(g);
+            self.gesture.reach = 1;
         }
         if (@import("builtin").os.tag == .ios and next == .rolling and self.gesture.tension > 0)
             impact_crest(self.gesture.tension);
@@ -94,8 +108,14 @@ pub const State = struct {
 };
 
 fn strikePoint(g: *const r.Game) V {
-    // The centre of the finger pad sits just outside the brass rim.
-    return g.bodies[g.player].pos() + g.strike + d.norm(g.strike) * s(0.024) + d.Y * s(r.crestHalf - 0.04);
+    // The folded index meets the brass side on the right. On a left-edge
+    // strike, lift the thumb over the lip as the wrist reaches across it.
+    // Both offsets are visual. The impulse still uses g.strike unchanged.
+    const rim = d.norm(g.strike);
+    const lateral = d.dot(rim, d.cross(g.aim, d.Y));
+    const clearance = 0.038 + @max(0, lateral) * 0.042;
+    const height = r.crestHalf - 0.017 + @max(0, -lateral) * 0.07;
+    return g.bodies[g.player].pos() + g.strike + rim * s(clearance) + d.Y * s(height);
 }
 
 fn seat(g: *const r.Game, player: usize) Rig {
@@ -257,10 +277,7 @@ pub fn update(g: *r.Game, f: *d.Frame, dt: f32) void {
         },
         .aim => {
             const touching = g.player == g.localPlayer() and !g.controls.cancelled and (g.drag or g.controls.precision or g.net.pending != null);
-            if (touching) {
-                g.camera.gesture.contact = strikePoint(g);
-                g.camera.gesture.tension = g.power;
-            }
+            if (touching) g.camera.hold(g);
             g.camera.gesture.reach = d.clamp(g.camera.gesture.reach + (if (touching) dt else -dt) / 0.24);
             // A fast pull can finish before the normal reach. Bring the hand
             // forward with the drag so it doesn't jump in on the release frame.
@@ -311,6 +328,8 @@ test "scene holds a pending flick and latches the final press before input reset
     g.enter(.rolling);
     try expect(g.power == 0 and g.camera.gesture.tension == 0.93);
     try expect(g.camera.gesture.reach == 1 and @reduce(.And, g.camera.gesture.contact == hit));
+    try expect(@reduce(.And, g.camera.gesture.center == at));
+    try expect(@reduce(.And, g.camera.gesture.aim == -d.Z));
     g.enter(.aim);
     try expect(g.camera.gesture.reach == 0 and g.camera.gesture.tension == 0);
 }

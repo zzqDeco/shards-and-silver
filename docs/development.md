@@ -78,6 +78,6 @@ SDL 2.32.10 supplies the window, input and Vulkan surface. The game uses sokol_a
 
 ### Four-seat rendering reference
 
-Each column follows a different seat through arrival, the serving tray and aiming. The first two columns come from the default layout and the last two from `--second`. Both four-client replays used `--bilingual`. These frames come from the Mac Vulkan renderer. Use the replays for timing and a physical device for touch behavior.
+Each column follows a different seat through arrival, the serving tray during the draw and aiming. See the [art review](art-review.md) for the matching shots and frame timings. The first two columns come from the default layout and the last two from `--second`. Both four-client replays used `--bilingual`. These frames come from the Mac Vulkan renderer. Use the replays for timing and a physical device for touch behavior.
 
 ![Four views of the tavern at arrival, service and aim](table-views.webp)

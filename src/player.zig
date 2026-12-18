@@ -146,17 +146,37 @@ fn seatDrink(g: *const r.Game, time: f32) void {
     brace(g, ease((since + 0.88) / 0.84));
 }
 
-fn aimingWrist(resting: T, contact: V, across: V, shot: V, pose: hands.Pose, flick: hands.Flick) T {
+fn aimingWrist(resting: T, contact: V, across: V, edge: f32, shot: V, pose: hands.Pose, flick: hands.Flick) T {
     const power = flick.power;
-    const aim = palm(contact, across).yaw(-0.47 - 0.24 * power + (0.08 + 0.16 * power) * flick.follow);
+    // Reach around the near edge when the selected pad is on our left.
+    const over = @max(-edge, 0);
+    const coil = -0.92 - 0.14 * power + 0.64 * over * over;
+    const release = -0.64 + 0.16 * power;
+    const aim = palm(contact, across).yaw(coil + (release - coil) * flick.snap);
     const turn = std.math.atan2(d.dot(aim.x, resting.z), d.dot(aim.x, resting.x));
-    const tilt = (0.14 + 0.12 * power) * (1 - flick.snap);
-    const roll = 0.22 + 0.09 * power - 0.18 * flick.follow;
+    const tilt = (0.01 + 0.167 * power - 0.11 * over) * (1 - flick.snap);
+    const roll = 0.14 + 0.18 * power - 0.31 * over + 0.14 * flick.follow;
     const reach = pose.point;
     var wrist = resting.yaw(-turn * reach).pitch(tilt * reach).roll(roll * reach);
     // Rotate about the finger pad, not the wrist. Curling the index must
     // never move the selected contact along the rim.
     wrist.p = contact + flick.stroke(shot) - wrist.dir(pose.fingertip());
+    return wrist;
+}
+
+// Anchor the guide to the crest centre. A rim hit may be a full radius
+// off-axis, but the left hand must stay clear of that entire circle.
+fn guideWrist(resting: T, center: V, across: V, aim: V, reach: f32) T {
+    const forward = d.cross(d.Y, across);
+    const turn = std.math.atan2(d.dot(across, resting.z), d.dot(across, resting.x));
+    // While the camera catches up with a reversal, keep the wrist within
+    // its natural range. Once lined up, the index runs along the shot.
+    const bearing = std.math.atan2(d.dot(aim, across), d.dot(aim, forward));
+    const yaw = std.math.clamp(bearing, -0.60, 0.60);
+    var wrist = resting.yaw((yaw - turn) * reach).pitch(-0.17 * reach).roll(0.20 * reach);
+    const sight = center - across * s(0.56) - forward * s(0.115);
+    const tip = comptime (hands.Pose{ .point = 1 }).fingertip() * v(-1, 1, 1);
+    wrist.p = sight * v(1, 0, 1) + d.Y * s(0.219) - wrist.dir(tip);
     return wrist;
 }
 
@@ -168,7 +188,7 @@ fn takeAim(g: *const r.Game) void {
     if (flick.withdraw == 1 or (g.phase == .rolling and gesture.reach == 0)) return;
     const contact = gesture.contact;
     const reach = ease(gesture.reach);
-    const direction = d.cross(d.Y, d.scene.right);
+    const across = d.scene.right;
     // Only brace against our edge when the chair is within reach.
     const seat = r.seats[g.localPlayer()];
     const shift = (d.scene.eye - seat) * v(1, 0, 1);
@@ -178,18 +198,16 @@ fn takeAim(g: *const r.Game) void {
     for (r.sides) |side| {
         const resting = rest(g, side);
         var wrist = resting;
-        const root = mix(elbow(side), near(side * 1.26, -0.57, 0.28), reach);
+        const root = mix(elbow(side), near(side * 1.26, -0.98, 0.28), reach);
         var pose = hands.Pose{};
         if (reach > 0) {
-            const across = d.cross(direction, d.Y);
             if (side > 0) {
                 pose = flick.pose(reach);
-                wrist = aimingWrist(resting, contact, across, g.shotVelocity, pose, flick);
+                const edge = d.dot(d.norm((contact - gesture.center) * v(1, 0, 1)), across);
+                wrist = aimingWrist(resting, contact, across, edge, g.shotVelocity, pose, flick);
             } else {
-                const target = palm(contact, across).yaw(0.29);
-                const turn = std.math.atan2(d.dot(target.x, resting.z), d.dot(target.x, resting.x));
-                wrist = resting.yaw(-turn * reach);
-                wrist.p = (contact - across * s(1.01) - direction * s(0.47)) * v(1, 0, 1) + v(0, 0.116, 0);
+                pose = .{ .point = reach };
+                wrist = guideWrist(resting, gesture.center, across, gesture.aim, reach);
             }
             // Approach and cancel on the same arc, outside the crest.
             const lift = @sin(reach * d.pi);
@@ -198,6 +216,23 @@ fn takeAim(g: *const r.Game) void {
         // Retract in view space so reversals still clear the shot.
         wrist.p = mix(wrist.p, near(side * 1.12, -1.12, 0.87), @max(withdraw, flick.withdraw));
         hand(wrist, root, side, pose);
+    }
+}
+
+test "scene left index sights along the shot and stays outside the rim from every seat" {
+    for (0..r.maxPlayers) |seat| {
+        const g = r.Game{ .role = @intCast(seat + 1) };
+        const forward = journey.inward(seat);
+        const across = d.cross(forward, d.Y);
+        const center = r.spawn(0, seat);
+        for ([_]f32{ -0.52, 0, 0.52 }) |yaw| {
+            const aim = palm(center, across).yaw(yaw).z;
+            const guide = guideWrist(rest(&g, -1), center, across, aim, 1);
+            const tip = guide.at((hands.Pose{ .point = 1 }).fingertip() * v(-1, 1, 1));
+            const knuckle = guide.at(v(0.127, 0, 0.153));
+            try std.testing.expect(d.dot(d.norm(tip - knuckle), aim) > 0.995);
+            try std.testing.expect(d.dot(center - tip, across) > r.radius + 0.1);
+        }
     }
 }
 
@@ -216,7 +251,7 @@ test "scene holds the selected pad through the pull and flicks farther and faste
             const held = hands.Flick.sample(power, 0);
             const pose = held.pose(1);
             const velocity = forward * s(r.launchSpeed(power));
-            const palmAt = aimingWrist(resting, hit, across, velocity, pose, held);
+            const palmAt = aimingWrist(resting, hit, across, 0.707, velocity, pose, held);
             const errorAt = palmAt.at(pose.fingertip()) - hit;
             try expect(d.dot(errorAt, errorAt) < 1e-10);
             try expect(pose.fingertip()[2] < lastCurl);
@@ -225,7 +260,7 @@ test "scene holds the selected pad through the pull and flicks farther and faste
             const open = spring.pose(1);
             try expect(open.fingertip()[2] > lastCurl and spring.snap > lastSpeed);
             lastSpeed = spring.snap;
-            const released = aimingWrist(resting, hit, across, velocity, open, spring);
+            const released = aimingWrist(resting, hit, across, 0.707, velocity, open, spring);
             const travel = released.at(open.fingertip()) - hit;
             try expect(travel[1] > 0 and d.dot(forward, travel) > lastTravel);
             lastTravel = d.dot(forward, travel);
