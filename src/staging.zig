@@ -76,6 +76,42 @@ pub fn wear(id: usize, pelvis: T, standing: f32) void {
     relic.draw(hanging(waist), id, false);
 }
 
+// The seated knight carries the same sword from belt to board. Keep its
+// orientation and grip in board space so all four views share the impact.
+pub const drawStart = 0.12;
+pub const letGo = 0.98;
+
+fn handle(at: T) V {
+    return @import("shapes.zig").ornament(@import("shapes.zig").base(at)).at(v(1.114, 0, 0));
+}
+
+fn sword(id: usize, end: T, landing: f32, time: f32) T {
+    const seat = (T{ .p = r.seats[id] }).yaw(r.bearings[id]);
+    const raise = ease((time - drawStart) / 0.58);
+    const reach = ease((time - 0.47) / 0.48);
+    const strike = d.clamp((time - 0.77) / (landing - 0.77));
+    const k = strike * strike;
+    const palm = seat.move(1.96 + 0.46 * reach, 4.52 + 5.35 * raise, -1.22 - 2.30 * reach);
+    var blade = end.yaw((-1.05 - 0.89 * raise) * (1 - ease(strike)))
+        .roll((0.43 - 0.45 * raise) * (1 - k)).pitch(0.19 * (1 - k));
+    blade.p += d.mix(palm.p, handle(end), k) - handle(blade);
+    return blade;
+}
+
+// Express the right gauntlet in room coordinates for the observing seats.
+pub fn swordHand(g: *const r.Game, id: usize, time: f32) ?T {
+    if (time < drawStart or time > letGo) return null;
+    const index = r.propIndex(id);
+    const at = sword(id, d.rigid(g.bodies[index].pose), land(g, index), time);
+    const shapes = @import("shapes.zig");
+    const shaft = shapes.ornament(shapes.base(at));
+    const stage = r.stage(g);
+    const x = d.norm(stage.dir(shaft.x));
+    const along = stage.dir(@import("journey.zig").inward(id));
+    const y = d.norm(d.cross(along, x));
+    return .{ .p = stage.at(handle(at)), .x = x, .y = y, .z = d.cross(x, y) };
+}
+
 // A short fan out from the tray. Land exactly at the immutable board pose.
 pub fn pose(g: *const r.Game, index: usize, time: f32) ?T {
     const b = g.bodies[index];
@@ -83,6 +119,9 @@ pub fn pose(g: *const r.Game, index: usize, time: f32) ?T {
     const landing = land(g, index);
     const t = time - landing;
     if (t >= 0) return end;
+    if (b.kind == .shard and b.local < g.players and (!g.training or b.local == g.localPlayer())) {
+        return sword(b.local, end, landing, time);
+    }
     if (b.kind == .log or b.kind == .shard) {
         if (t <= -0.43) return null;
         // A wave fans out under the sweep. Keep the wood's proportions
@@ -116,4 +155,28 @@ pub fn pose(g: *const r.Game, index: usize, time: f32) ?T {
     piece.p = d.mix(start.p, end.p, travel) + d.norm(tray.x) * s((fl(b.local) - 1.5) * arc * 0.44);
     piece.p[1] += arc * (1.42 + fl(b.local % 2) * 0.33);
     return piece;
+}
+
+test "scene all sword grips track a carried blade and finish at the original rigid pose" {
+    const std = @import("std");
+    for (r.maps, 0..) |map, index| {
+        for (0..r.maxPlayers) |viewer| {
+            var g = r.Game{ .table = index, .players = 4, .role = @intCast(viewer + 1) };
+            for (map.shards, 0..) |point, id| {
+                const i = r.propIndex(id);
+                const end = d.Pose{ .x = point[0], .y = @import("shapes.zig").height / 2, .z = point[2], .qw = @cos(point[1] / 2), .qx = 0, .qy = @sin(point[1] / 2), .qz = 0, .speed = 0 };
+                g.bodies[i] = .{ .id = @intCast(i), .kind = .shard, .local = id, .dim = d.Y, .pose = end };
+                for ([_]f32{ drawStart, 0.46, 0.74, letGo }) |time| {
+                    const hand = swordHand(&g, id, time).?;
+                    const delta = hand.p - r.stage(&g).at(handle(pose(&g, i, time).?));
+                    try std.testing.expect(d.dot(delta, delta) < 1e-8);
+                    try std.testing.expectApproxEqAbs(@as(f32, 1), d.dot(d.cross(hand.x, hand.y), hand.z), 1e-5);
+                }
+                const planted = land(&g, i);
+                try std.testing.expectEqualDeep(d.rigid(end), pose(&g, i, planted).?);
+                const last = pose(&g, i, planted - 0.00001).?.p - end.pos();
+                try std.testing.expect(d.dot(last, last) < 1e-6);
+            }
+        }
+    }
 }

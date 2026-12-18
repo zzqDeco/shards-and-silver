@@ -230,6 +230,35 @@ test "scene holds the selected pad through the pull and flicks farther and faste
     }
 }
 
+// Grip the actual hilt as it leaves the belt. When the fingers open the
+// blade keeps its own arc while the wrist withdraws towards our table edge.
+fn plantSword(g: *const r.Game) void {
+    const st = @import("staging.zig");
+    const t = g.time;
+    const id = g.localPlayer();
+    const pose = st.swordHand(g, id, @max(st.drawStart, @min(t, st.letGo))).?;
+    const space = r.stage(g);
+    const home = rest(g, 1);
+    const hold = ease(t / st.drawStart) * (1 - ease((t - st.letGo) / 0.48));
+    const opening = ease((t - st.letGo) / 0.125);
+    const axis = d.norm(v(d.dot(space.x, pose.x), d.dot(space.y, pose.x), d.dot(space.z, pose.x)));
+    const right = d.cross(journey.inward(id), d.Y);
+    const away = d.norm(d.cross(axis, right));
+    const outward = d.cross(axis, away);
+    var target = T{ .p = r.boardPoint(g, pose.p), .x = axis, .y = outward, .z = away };
+    target.p += (right * s(0.57) + d.Y * s(0.16)) * s(opening);
+    // Our first-person palm uses a reflected basis. Interpolate before
+    // reflecting so orthonormalisation keeps the fingers on the grip.
+    target.z = -target.z;
+    var start = home;
+    start.z = -start.z;
+    var wrist = @import("rig.zig").blend(start, target, hold);
+    wrist.z = -wrist.z;
+    wrist.p += d.Y * s(0.32 * @sin(d.pi * hold));
+    hand(wrist, elbow(1) + right * s(1.65 * hold), 1, .{ .curl = hold * (1 - opening) });
+    hand(rest(g, -1), elbow(-1), -1, .{});
+}
+
 pub fn draw(g: *const r.Game) void {
     switch (g.phase) {
         .opening => {
@@ -244,7 +273,8 @@ pub fn draw(g: *const r.Game) void {
             }
         },
         .walk => seatDrink(g, g.time),
-        .wait, .arrive, .setting => for (r.sides) |side| hand(rest(g, side), elbow(side), side, .{}),
+        .setting => plantSword(g),
+        .wait, .arrive => for (r.sides) |side| hand(rest(g, side), elbow(side), side, .{}),
         .aim, .rolling => takeAim(g),
 
         .settle, .finish, .returning => {},

@@ -139,11 +139,18 @@ pub fn guests(g: *const r.Game, time: f32) View {
 // Stay on the chair side. Follow the server's tray before settling behind the crest.
 pub fn setting(g: *const r.Game, initial: View) View {
     const home = tray(g);
-    const look = d.mix(@import("staging.zig").serviceMark(g), d.zero, span(g.time, 0.84, 1.72));
-    const close = span(g.time, 0.04, 0.62) * (1 - span(g.time, 0.83, 1.72));
+    // Frame the tray at the left and our hilt at the right. Follow the
+    // throw back to the blade rather than leaving the right hand offscreen.
+    const sweep = span(g.time, 0.66, 1.26);
+    const close = span(g.time, 0.04, 0.62) * (1 - sweep);
     const forward = inward(g.localPlayer());
-    const eye = home.eye + d.Y * s(1.32 - 0.83 * close) - forward * s(0.75) - d.cross(forward, d.Y) * s(1.24 * close);
-    return initial.blend(View.toward(eye, look, 1.24 + 0.56 * close), span(g.time, 0, 0.60));
+    const right = d.cross(forward, d.Y);
+    const eye = home.eye + d.Y * s(1.35) - forward * s(2.10) - right * s(0.32 * close);
+    const mark = @import("staging.zig").serviceMark(g);
+    const hilt = right * s(1.35) - forward * s(4.25) + d.Y * s(0.93);
+    const look = d.mix(d.mix(hilt, mark + d.Y * s(2.12), 0.47), hilt, sweep);
+    const view = View.toward(eye, d.mix(look, d.zero, span(g.time, 1.24, 1.88)), 1.13 + sweep * 0.28);
+    return initial.blend(view, span(g.time, 0, 0.59));
 }
 
 pub fn enter(g: *const r.Game) View {

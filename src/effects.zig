@@ -213,6 +213,17 @@ fn landings(g: *const r.Game) void {
             .log => timbre(.log).hot,
             .cup => unreachable,
         };
+        if (b.kind == .shard) {
+            const shapes = @import("shapes.zig");
+            const entry = shapes.base(d.rigid(b.pose)).move(shapes.breachX, 0.012, 0);
+            for (0..6) |chip| {
+                const seed = d.rand(chip + i * 17);
+                const distance = (0.17 + 0.64 * seed) * d.ease(u);
+                const arc = entry.yaw(fl(chip) * 2.4).move(distance, (1.23 + seed) * u * (1 - u), 0);
+                const size = (1 - u) * 0.032;
+                d.box(arc.roll(u * (4 + 6 * seed)), 3.8 * size, size, 1.6 * size, if (chip % 2 == 0) 0xe5a156 else 0x85442d, .wood);
+            }
+        }
         const wood = b.kind == .log;
         const scatter: f32 = if (wood) 0.27 else if (b.kind == .shard) 0.51 else b.dim[0];
         const base = d.tr(b.pose.x, if (wood) b.pose.y else 0.028, b.pose.z);
