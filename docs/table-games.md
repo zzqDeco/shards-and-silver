@@ -1,0 +1,73 @@
+# Table games and maps
+
+[The release catalog](../tables/catalog.json) binds a stable game ID and map ID to a one-byte table key. Both clients and servers ship the same bindings. They use local resources and compiled rules. Changing a translated title leaves the IDs and wire key intact.
+
+| Key | Game | Map ID | English | 中文 | Installed preset |
+| --- | --- | --- | --- | --- | --- |
+| 0 | `crest` | `gatehouse` | Gatehouse | 门楼 | `crest_gatehouse` |
+| 1 | `crest` | `twin_span` | Twin Span | 双跨桥 | `crest_twin_span` |
+| 2 | `riichi` | `jade_court` | Jade Court | 青玉庭 | `riichi_jade` |
+| 3 | `riichi` | `ember_court` | Ember Court | 赤枫庭 | `riichi_ember` |
+
+## Choosing a table
+
+| Game and rule version | LAN | Online casual | Online ranked |
+| --- | --- | --- | --- |
+| Crest · `crest_three_rounds` v1 | 2–4 seats, host | 4 seats, host | 4 seats, server |
+| Riichi East · `riichi_east` v1 | Unavailable | 4 seats, server | 4 seats, server |
+
+The authority in each cell runs the rules and decides the result. The two Crest presets select the existing physics layouts. The two Riichi courts share East rules and select different table appearances.
+
+Casual players choose an eligible map. A new ranked request uses **255**. The server draws an eligible game uniformly, then draws one of its approved official maps uniformly. With the current pools each game has a 50% chance and each map has a 25% chance. Adding maps to one game keeps its game probability unchanged. Use the assigned concrete key for the match and any resume.
+
+The generated lookups reject out-of-range keys, including 255. Check the mode before dispatch. Resolve local content through Zig `builtinKey` or Go `builtinTable` and handle a missing result. Keep the wire key separate from the local preset index even when their numbers coincide.
+
+## Updating a release
+
+The [validator](../scripts/table_catalog.py) keeps the supported handlers in `GAMES` and the reviewed key, game and preset bindings in `OFFICIAL`. A maintainer must review changes to these lists alongside the installed assets, game code and protocol compatibility. A document's `source` field alone grants no authority. Keep released keys stable and append new ones only after review.
+
+The current schema is version 1. Each game fixes a ruleset, a rule version and the authority and player counts for each supported mode. Its maps must match that version and list the approved modes in the order shown in the catalog. A rules change requires corresponding handler support on both ends. A schema change requires an updated validator.
+
+Run the following from the checkout root. Review and commit the catalog and both generated outputs together. The check command only compares bytes.
+
+```sh
+python3 scripts/table_catalog.py
+python3 scripts/table_catalog.py --check
+python3 tests/test_table_catalog.py
+```
+
+The checked-in outputs are [src/table_catalog.zig](../src/table_catalog.zig) and [server/catalog.go](../server/catalog.go). Runtime lookups require no JSON parser or network fetch.
+
+## Checking a community variant
+
+A future submission can choose a compatible installed preset and supply its own ID and localized titles. For example, save the following as `willow.json`.
+
+```json
+{
+  "schema_version": 1,
+  "map": {
+    "id": "willow_garden",
+    "game": "riichi",
+    "source": "community",
+    "rule_version": 1,
+    "builtin": "riichi_jade",
+    "title": {"en": "Willow Garden", "zh": "柳园"},
+    "modes": ["casual"]
+  }
+}
+```
+
+```sh
+python3 scripts/table_catalog.py --check-community willow.json
+```
+
+This dry run confirms that the proposal can reuse the installed Jade Court appearance and Riichi East rules. It leaves the release catalog and generated code untouched. Community maps support **online casual only** and cannot request a key, LAN access, official status or ranked eligibility.
+
+- Supply a single UTF-8 JSON document of at most 32 KiB. Every field in the example is required. Unknown fields, repeated properties and unsupported schema or rule versions are rejected.
+- Use a 1–32 character ID beginning with a lowercase ASCII letter. The remaining characters may be lowercase ASCII letters, digits or underscores. Official IDs are reserved.
+- Provide both translations without surrounding whitespace. English titles begin with an ASCII letter and allow up to 32 letters, digits, spaces, apostrophes, hyphens and ampersands. Chinese titles begin with a basic Han character and allow up to 16 basic Han characters, digits, spaces and middle dots.
+- A preset is a local identifier. The format has no scripts, URLs, file paths, asset blobs, scoring overrides or executable hooks.
+
+A future publishing service can validate this same envelope, record authorship separately, check ID uniqueness and require moderation before assigning a casual key. A trusted release would bind that key to the approved preset and rule version on both ends. Clients should decline unavailable bindings. This release provides local validation only. It has no upload, distribution or installation service.
+
+A reviewed submission may enter **casual** through a coordinated catalog release. Assign the next free key in the maintainer-owned `COMMUNITY` bindings, append its validated map to the release manifest with that key and regenerate both outputs. The key selects a distinct matchmaking queue, while the preset selects installed assets. The validator rejects ranked or LAN eligibility even for reviewed community records. No community maps ship in this release.

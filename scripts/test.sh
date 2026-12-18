@@ -1,6 +1,10 @@
 #!/bin/bash
 set -eu
 cd "$(dirname "$0")/.."
+if [[ -d server ]]; then
+  python3 -B scripts/table_catalog.py --check
+  python3 -B tests/test_table_catalog.py
+fi
 scripts/deps.sh macosx
 scripts/libs.sh macosx
 scripts/generate.sh build/macosx
