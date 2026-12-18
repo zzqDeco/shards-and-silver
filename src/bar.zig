@@ -19,7 +19,7 @@ pub fn service() void {
         art.tinted(hook.roll(0.76 + 0.21 * d.fl(i)).move(-0.18, -0.175, 0), .rack_cup, color);
     }
     art.tinted(rack.move(0.397, 0.14, 0.082).yaw(1.87).scale(0.83), .rack_cup, 0x51635d);
-    art.tinted(rack.move(-0.117, 0.14, 0.052).yaw(-0.45).scale(0.81), .rack_cup, 0x7d9494);
+    art.tinted(rack.move(-0.117, 0.14, 0.052).yaw(-0.45).scale(0.81), .pewter_cup, 0xa3b8bb);
     d.shadow(layout.tray.move(0, 0.003, 0), 0.764, 0.508, 155);
     art.draw(layout.tray, .copper_service);
 }
