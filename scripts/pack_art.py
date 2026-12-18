@@ -11,8 +11,8 @@ from poses import bake_clips
 from mesh_bank import bake_meshes
 
 ART = Path(__file__).resolve().parents[1] / 'src/art'
-# Flat-shaded triangle. Three positions, one normal, three UV pairs, tint + surface.
-TRIANGLE = struct.Struct('<12f6HI')
+# Intermediate triangle. Preserve the three corner normals across the bake.
+TRIANGLE = struct.Struct('<18f6HI')
 
 
 class Model:
@@ -97,6 +97,8 @@ def pack(model, primitive, surfaces, output, index):
         raise ValueError('UV zero is reserved for untextured geometry')
     palette = {}
     indices = [i for i, in model.values(primitive['indices'])]
+    if any(not math.isclose(sum(v*v for v in normal), 1, abs_tol=.001) for normal in n):
+        raise ValueError('Invalid normal in ' + material)
     for k in range(0, len(indices), 3):
         a, b, c = indices[k:k + 3]
         if col[a] != col[b] or col[b] != col[c]:
@@ -104,9 +106,7 @@ def pack(model, primitive, surfaces, output, index):
         if col[a] not in palette:
             red, green, blue, _ = map(srgb, col[a])
             palette[col[a]] = red | green << 8 | blue << 16 | layer << 24
-        if not math.isclose(sum(v*v for v in n[a]), 1, abs_tol=.001):
-            raise ValueError('Invalid normal in ' + material)
-        output.extend(TRIANGLE.pack(*p[a], *p[b], *p[c], *n[a],
+        output.extend(TRIANGLE.pack(*p[a], *p[b], *p[c], *n[a], *n[b], *n[c],
                                     *pixels[a], *pixels[b], *pixels[c], palette[col[a]]))
 
 
@@ -144,12 +144,12 @@ def texture(out):
     ).encode())
 
 
-def bake(out):
+def bake(out, extra=()):
     out.mkdir(exist_ok=True, parents=True)
     surfaces, spans = {}, {}
     triangles = bytearray()
     animations = []
-    for asset in sorted(ART.glob('*.glb')):
+    for asset in [*sorted(ART.glob('*.glb')), *extra]:
         model = Model(asset)
         # Object translations lay parts out in the editor. Game transforms and
         # bone sockets place these same mesh-local vertices in the world.
@@ -175,4 +175,4 @@ def bake(out):
 
 
 if __name__ == '__main__':
-    bake(Path(sys.argv[1]))
+    bake(Path(sys.argv[1]), map(Path, sys.argv[2:]))

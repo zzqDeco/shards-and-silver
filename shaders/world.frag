@@ -2,7 +2,13 @@
 #extension GL_GOOGLE_include_directive : require
 #include "scene.glsl"
 layout(location=0) in vec3 pos;
+#ifdef RIICHI_STUDY
+layout(location=1) in vec3 vertexNormal;
+layout(location=5) in vec4 cut;
+vec3 n;
+#else
 layout(location=1) in vec3 n;
+#endif
 layout(location=2) in vec4 tint;
 layout(location=3) flat in float mat;
 layout(location=4) in vec2 atlasUV;
@@ -16,19 +22,24 @@ float hash(vec2 p) {
     k+=dot(k,k.yzx+33.33);
     return fract((k.x+k.y)*k.z);
 }
-float shade(vec3 p) {
+float shade(vec3 p, bool polished) {
     vec3 q=lightSpace(p+.023*n);
     vec2 pixel=1./textureSize(sun,0);
     vec2 uv=q.xy*.5+.5;
     if(any(greaterThan(abs(q.xy),vec2(1.))))return 0.;
     float sum=0.;
+    // With a near-vertical face a full shadow texel can span half the tile.
+    // Smooth the same nine samples continuously as the tile crosses a texel.
+    vec2 f=fract(uv/pixel)-.5;
+    vec2 weight[3]=vec2[](.5*(.5-f)*(.5-f),.75-f*f,.5*(.5+f)*(.5+f));
     // A shallow penumbra softens single-texel steps without losing the seam
     // between a stack of blocks and its footprint on the board.
     for(int i=-1;i<=1;i++)for(int j=-1;j<=1;j++) {
         float edge=texture(sun,uv+pixel*vec2(i,j)).r;
-        sum+=smoothstep(.001,.009,q.z-edge);
+        float tap=polished?weight[i+1].x*weight[j+1].y:1.;
+        sum+=tap*smoothstep(.001,.009,q.z-edge);
     }
-    return sum/9.;
+    return polished?sum*.55:sum/9.;
 }
 float lamp(vec3 toward,float r) {
     float d2=dot(toward,toward);
@@ -117,6 +128,21 @@ vec3 varnish(vec3 view,float shadow,float span) {
     float gloss=band(light*(.34+.57*rim+.45*ripple),7.);
     return (gloss*vec3(.34,.19,.072)+rim*rim*vec3(.099,.106,.15))*(1.-shadow*.94);
 }
+#ifdef RIICHI_STUDY
+// A table shadow texel covers several strokes. Approximate the light lost
+// behind the lip from the local depth (mm) and the lamp's elevation.
+vec3 enamel(vec3 base,vec3 light,vec3 view,float shadow){
+    vec3 ray=c.key.xyz-pos;
+    vec3 L=normalize(ray);
+    float depth=clamp(cut.w/.55,0.,1.);
+    float exposed=smoothstep(0.,.24,dot(cut.xyz,L)-.19*depth);
+    float direct=exposed*max(dot(n,L),0.)*(1.-shadow)*c.key.w/(1.+dot(ray,ray)/3.1);
+    float slope=1.-smoothstep(.65,1.,dot(cut.xyz,n));
+    float shine=pow(max(dot(n,normalize(view+L)),0.),62.);
+    vec3 glaze=vec3(1.,.91,.83)*(.22*slope+(.09+.41*slope)*shine);
+    return base*light*(.82-.27*depth)+direct*(.23*base+glaze);
+}
+#endif
 #include "street.glsl"
 void main(){
     float span=max(length(dFdx(pos)),length(dFdy(pos)));
@@ -126,11 +152,18 @@ void main(){
     vec3 rgb=tint.rgb;
     // Painted grain stays attached to moving pieces. The neutral swatch is 204.
     bool painted=any(notEqual(atlasUV,vec2(0.)));
+#ifdef RIICHI_STUDY
+    bool polished=mat==BONE || mat==ENAMEL;
+    n=polished?normalize(vertexNormal):vertexNormal;
+#else
+    const bool polished=false;
+#endif
     // Retain discrete painted pixels near the camera. Fade tiny projected
     // stitches and scratches into their base paint before they can shimmer.
     vec2 footprint=fwidth(atlasUV)*vec2(textureSize(paint,0));
     if(painted){
         float visible=1.-smoothstep(1.25,5.,max(footprint.x,footprint.y));
+        if(polished) visible*=.09;
         rgb*=mix(vec3(1.),textureLod(paint,atlasUV,0.).rgb/.8,visible);
     }
     float t=c.eye.w;
@@ -159,7 +192,7 @@ void main(){
         float table=lamp(c.key.xyz-pos,1.76)*c.key.w+lamp(c.fill.xyz-pos,1.72)*c.fill.w;
         table*=1.+.028*sin(t*6.2)+.019*sin(t*13.3);
         float crown=lamp(wheelPoint-pos,3.)*(1.+.04*sin(t*4.3)+.014*sin(t*9.2));
-        float shadow=shade(pos);
+        float shadow=shade(pos,polished);
         float sky=max(0.,dot(n,normalize(sunlight)));
         float rim=max(0.,dot(n,vec3(.48,.49,-.73)));
         float rafters=smoothstep(2.8,5.9,pos.y);
@@ -176,8 +209,23 @@ void main(){
         for(int i=0;i<porch.length();i++)night+=vec3(1.28,.60,.19)*lantern(porch[i]-pos);
         light=mix(light,night,outside);
         light*=1.-vec3(.58,.50,.35)*rafters;
-        light=mix(light,floor(light*8.+.5)/8.,.52);
+        // Shallow carvings share the lamps and the shadow pass with the rest
+        // of the room. Keep a softer diffuse step on the polished shell.
+        if(!polished) light=mix(light,floor(light*8.+.5)/8.,.52);
         rgb=base*light;
+#ifdef RIICHI_STUDY
+        if(mat==ENAMEL){
+            rgb=enamel(base,light,view,shadow);
+        } else if(mat==BONE){
+            vec3 reflected=reflect(-view,n);
+            float key=max(0.,dot(reflected,normalize(c.key.xyz-pos)));
+            float fill=max(0.,dot(reflected,normalize(c.fill.xyz-pos)));
+            // The translucent shell diffuses the light around its edge.
+            rgb=base*(.58*light+vec3(.399,.4,.355));
+            rgb+=vec3(.085,.105,.14)*pow(max(0.,1.-abs(dot(n,view))),4.);
+            rgb+=(vec3(.28,.25,.22)*pow(key,32.)+vec3(.18,.2,.24)*pow(fill,32.))*(1.-shadow);
+        } else
+#endif
         if(mat==METAL || mat==SILVER || mat==BRASS || mat==INLAY) {
             rgb=steel(base,light,view,shadow);
         } else if(mat==OAK) rgb+=varnish(view,shadow,span);
