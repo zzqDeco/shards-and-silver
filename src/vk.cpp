@@ -63,18 +63,20 @@ struct Buffer {
     VkBuffer buf;
     VkDeviceMemory mem;
     void *data;
-    void make(size_t n,VkBufferUsageFlags flags) {
+    void make(size_t n,VkBufferUsageFlags flags,VkMemoryPropertyFlags storage=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) {
         VkBufferCreateInfo b{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
         b.size=n; b.usage=flags;
         VK(vkCreateBuffer(vk.dev,&b,nullptr,&buf));
         VkMemoryRequirements req;
         vkGetBufferMemoryRequirements(vk.dev,buf,&req);
-        mem=allocate(req,VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        mem=allocate(req,storage);
         VK(vkBindBufferMemory(vk.dev,buf,mem,0));
-        VK(vkMapMemory(vk.dev,mem,0,n,0,&data));
+        data=nullptr;
+        if(storage&VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) VK(vkMapMemory(vk.dev,mem,0,n,0,&data));
     }
     void destroy() {
-        vkUnmapMemory(vk.dev,mem); vkDestroyBuffer(vk.dev,buf,nullptr); vkFreeMemory(vk.dev,mem,nullptr);
+        if(data) vkUnmapMemory(vk.dev,mem);
+        vkDestroyBuffer(vk.dev,buf,nullptr); vkFreeMemory(vk.dev,mem,nullptr);
     }
 };
 struct Streams {
@@ -159,6 +161,10 @@ bool makeSwap(int w,int h) {
     printf("surface=SDL_Vulkan_CreateSurface swapchain=%ux%u BGRA8 images=%u FIFO\n",vk.size.width,vk.size.height,n);
     return true;
 }
+#include "meshes.inl"
+#ifdef SHARDS_TEST
+#include "gpu_clock.inl"
+#endif
 #include "passes.inl"
 }
 const Presentation& vk_presentation() { return vk.display; }
@@ -193,7 +199,13 @@ void vk_start(SDL_Window *win) {
         for(uint32_t i=0;i<n;i++) {
             VkBool32 present;
             VK(vkGetPhysicalDeviceSurfaceSupportKHR(d,i,vk.surface,&present));
-            if(present && (q[i].queueFlags&VK_QUEUE_GRAPHICS_BIT)) { vk.family=i; vk.gpu=d; break; }
+            if(present && (q[i].queueFlags&VK_QUEUE_GRAPHICS_BIT)) {
+                vk.family=i; vk.gpu=d;
+#ifdef SHARDS_TEST
+                gpuClock.bits=q[i].timestampValidBits;
+#endif
+                break;
+            }
         }
         if(vk.gpu) break;
     }
@@ -228,13 +240,20 @@ void vk_start(SDL_Window *win) {
     VK(vkCreateFence(vk.dev,&fi,nullptr,&vk.fence));
     streams.vertex.make(maxVertices*sizeof(Vertex),VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
     streams.readback.make(W*H*4,VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+    meshes.init();
     setupPasses();
+#ifdef SHARDS_TEST
+    gpuClock.init(p.limits.timestampPeriod);
+#endif
 }
 // One acquisition per event-loop turn. A skipped frame never owns a
 // semaphore or an unsignalled fence, even during a prolonged resize.
 static Vertex *beginFrame(int w,int h,PFN_vkAcquireNextImageKHR acquire) {
     if(w<=0 || h<=0)return nullptr;
     VK(vkWaitForFences(vk.dev,1,&vk.fence,VK_TRUE,UINT64_MAX));
+#ifdef SHARDS_TEST
+    gpuClock.collect();
+#endif
     if((!vk.swap || vk.resizePending || w!=vk.drawableW || h!=vk.drawableH) && !makeSwap(w,h))return nullptr;
     auto result=acquire(vk.dev,vk.swap,100000000,vk.acquired,nullptr,&vk.indexNow);
     if(result==VK_NOT_READY || result==VK_TIMEOUT)return nullptr;
@@ -302,7 +321,11 @@ void vk_frame(const Frame &f,const char* capture) {
 }
 void vk_stop() {
     if(vk.swap)dropSwap();
+#ifdef SHARDS_TEST
+    gpuClock.finish();
+#endif
     freePasses();
+    meshes.destroy();
     streams.vertex.destroy(); streams.readback.destroy();
     vkDestroyFence(vk.dev,vk.fence,nullptr); vkDestroySemaphore(vk.dev,vk.acquired,nullptr);
     vkDestroyCommandPool(vk.dev,vk.pool,nullptr); vkDestroyDevice(vk.dev,nullptr);

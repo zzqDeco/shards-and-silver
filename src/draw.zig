@@ -17,6 +17,10 @@ pub const Vertex = extern struct {
     // (0, 0) selects the procedural surface. The UI keeps glyph UVs in n.
     uv: [2]u16 = .{ 0, 0 },
 };
+pub const instanceLimit = 4096;
+pub const Instance = extern struct { x: [3]f32, y: [3]f32, z: [3]f32, p: [3]f32, rgba: u32 };
+pub const Batch = extern struct { firstIndex: u32, indexCount: u32, firstInstance: u32, instanceCount: u32, passes: u32 };
+pub const MeshBank = extern struct { vertices: [*]const Vertex, indices: [*]const u32, vertexCount: u32, indexCount: u32 };
 pub const Camera = extern struct { eye: [4]f32, right: [4]f32, up: [4]f32, front: [4]f32, key: [4]f32, fill: [4]f32 };
 pub const Frame = extern struct {
     vertices: [*]Vertex,
@@ -28,6 +32,10 @@ pub const Frame = extern struct {
     walkTouch: c_int = 0,
     menuMask: u32 = 0,
     failure: ?[*:0]const u8 = null,
+    instances: ?[*]const Instance = null,
+    batches: ?[*]const Batch = null,
+    instanceCount: u32 = 0,
+    batchCount: u32 = 0,
 };
 pub const Input = extern struct {
     dt: f32,

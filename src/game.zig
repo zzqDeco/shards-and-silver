@@ -42,7 +42,10 @@ export fn game_update(input: *const d.Input, frame: *d.Frame) void {
     const dt = if (shown) |sample| sample.elapsed else input.dt;
     effects.step(visible, dt, shown);
     @import("camera.zig").update(visible, frame, dt);
+    const art = @import("art.zig");
+    art.begin();
     @import("world.zig").draw(visible, dt);
+    art.finish(frame);
     const focus: f32 = switch (visible.phase) {
         .aim => if (visible.drag or visible.controls.precision) 1 else 0.88,
         .rolling => 1,

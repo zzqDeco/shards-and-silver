@@ -48,11 +48,12 @@ pub fn main() void {
         _ = printf("=%d.;\n", @as(c_int, value));
     }
     _ = printf("// limits.h\nconstexpr uint32_t maxVertices=%d;\n", @as(c_int, d.vertexLimit));
+    _ = printf("constexpr uint32_t maxInstances=%d;\n", @as(c_int, d.instanceLimit));
     _ = printf("// geometry.h\n");
     parts("cup", &shapes.cup);
     parts("relic", &shapes.relic);
     _ = printf("// abi.h\n");
-    inline for (.{ "Vertex", "Camera", "Frame", "PointerSample", "Input", "Pose", "Hit" }) |name| verify(@field(d, name), name);
+    inline for (.{ "Vertex", "MeshBank", "Instance", "Batch", "Camera", "Frame", "PointerSample", "Input", "Pose", "Hit" }) |name| verify(@field(d, name), name);
     _ = printf("// probe_abi.h\n#ifdef SHARDS_TEST\n");
     verify(@import("observation.zig").Probe, "Probe");
     _ = printf("namespace ui { struct Point {float x,y;};\n");

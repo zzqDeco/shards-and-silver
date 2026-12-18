@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 from poses import bake_clips
+from mesh_bank import bake_meshes
 
 ART = Path(__file__).resolve().parents[1] / 'src/art'
 # Flat-shaded triangle. Three positions, one normal, three UV pairs, tint + surface.
@@ -164,15 +165,10 @@ def bake(out):
             animations.append(bake_clips(model, asset.stem))
     bank = [
         'pub const Id = enum { ' + ','.join(spans) + ' };',
-        'pub const surfaces = [_][]const u8{' + ','.join(map(json.dumps, surfaces)) + '};',
-        'pub const spans = [_][2]usize{',
-        *(f'    .{{ {a}, {b} }}, // {name}' for name, (a, b) in spans.items()),
-        '};',
+        *bake_meshes(out, triangles, spans, surfaces, TRIANGLE),
         'pub const pixels = @embedFile("art_pixels.bin").*;',
-        'pub const triangles align(4) = @embedFile("triangles.bin").*;',
         *animations,
     ]
-    update(out/'triangles.bin', triangles)
     update(out/'collection.zig', ('\n'.join(bank) + '\n').encode())
     texture(out)
     print(f'Art: {len(spans)} meshes, {len(triangles)//TRIANGLE.size} triangles, {len(animations)} rigs')

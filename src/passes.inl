@@ -50,9 +50,10 @@ struct Pass {
     VkRenderPass render;
     VkFramebuffer fb;
     VkPipeline pipeline;
+    VkPipeline meshPipeline=VK_NULL_HANDLE;
     VkExtent2D extent;
     Stage stage;
-    void init(Stage kind,VkShaderModule vs,VkShaderModule fs) {
+    void init(Stage kind,VkShaderModule vs,VkShaderModule fs,VkShaderModule meshVS=VK_NULL_HANDLE) {
         stage=kind;
         const bool shadow=stage==Stage::Shadow, world=stage==Stage::World;
         extent=shadow?shadowSize:VkExtent2D{W,H};
@@ -103,13 +104,20 @@ struct Pass {
         stages[0].sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         stages[0].stage=VK_SHADER_STAGE_VERTEX_BIT;stages[0].module=vs;stages[0].pName="main";
         stages[1]=stages[0];stages[1].stage=VK_SHADER_STAGE_FRAGMENT_BIT;stages[1].module=fs;
-        VkVertexInputBindingDescription binding{0,sizeof(Vertex),VK_VERTEX_INPUT_RATE_VERTEX};
+        VkVertexInputBindingDescription bindings[]={
+            {0,sizeof(Vertex),VK_VERTEX_INPUT_RATE_VERTEX},
+            {1,sizeof(Instance),VK_VERTEX_INPUT_RATE_INSTANCE}};
         VkVertexInputAttributeDescription attr[]={
             {0,0,VK_FORMAT_R32G32B32_SFLOAT,offsetof(Vertex,p)},{1,0,VK_FORMAT_R32G32B32_SFLOAT,offsetof(Vertex,n)},
             {2,0,VK_FORMAT_R8G8B8A8_UNORM,offsetof(Vertex,rgba)},{3,0,VK_FORMAT_R32_SFLOAT,offsetof(Vertex,kind)},
-            {4,0,VK_FORMAT_R16G16_UNORM,offsetof(Vertex,uv)}};
+            {4,0,VK_FORMAT_R16G16_UNORM,offsetof(Vertex,uv)},
+            {5,1,VK_FORMAT_R32G32B32_SFLOAT,offsetof(Instance,x)},
+            {6,1,VK_FORMAT_R32G32B32_SFLOAT,offsetof(Instance,y)},
+            {7,1,VK_FORMAT_R32G32B32_SFLOAT,offsetof(Instance,z)},
+            {8,1,VK_FORMAT_R32G32B32_SFLOAT,offsetof(Instance,p)},
+            {9,1,VK_FORMAT_R8G8B8A8_UNORM,offsetof(Instance,rgba)}};
         VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
-        vi.vertexBindingDescriptionCount=1;vi.pVertexBindingDescriptions=&binding;
+        vi.vertexBindingDescriptionCount=1;vi.pVertexBindingDescriptions=bindings;
         vi.vertexAttributeDescriptionCount=world?5:4;vi.pVertexAttributeDescriptions=attr;
         VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
         ia.topology=VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
@@ -141,6 +149,13 @@ struct Pass {
         pi.pViewportState=&viewport;pi.pRasterizationState=&raster;pi.pMultisampleState=&ms;
         pi.pDepthStencilState=&ds;pi.pColorBlendState=&cb;pi.layout=targets.layout;pi.renderPass=render;
         VK(vkCreateGraphicsPipelines(vk.dev,VK_NULL_HANDLE,1,&pi,nullptr,&pipeline));
+        if(meshVS) {
+            stages[0].module=meshVS;
+            vi.vertexBindingDescriptionCount=2;
+            vi.vertexAttributeDescriptionCount=sizeof(attr)/sizeof(*attr);
+            VK(vkCreateGraphicsPipelines(vk.dev,VK_NULL_HANDLE,1,&pi,nullptr,&meshPipeline));
+            vkDestroyShaderModule(vk.dev,meshVS,nullptr);
+        }
         vkDestroyShaderModule(vk.dev,vs,nullptr);vkDestroyShaderModule(vk.dev,fs,nullptr);
     }
     void run(const Frame &f) {
@@ -151,18 +166,22 @@ struct Pass {
         info.renderPass=render;info.framebuffer=fb;info.renderArea.extent=extent;
         info.clearValueCount=stage==Stage::World?2:1;info.pClearValues=clear;
         vkCmdBeginRenderPass(vk.cmd,&info,VK_SUBPASS_CONTENTS_INLINE);
-        vkCmdBindPipeline(vk.cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
-        VkDeviceSize offset=0;
-        vkCmdBindVertexBuffers(vk.cmd,0,1,&streams.vertex.buf,&offset);
         if(stage!=Stage::Shadow){
             vkCmdPushConstants(vk.cmd,targets.layout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(Camera),&f.camera);
             vkCmdBindDescriptorSets(vk.cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,targets.layout,0,1,&targets.set,0,nullptr);
         }
         const bool ui=stage==Stage::UI;
+        if(!ui) meshes.draw(f,meshPipeline,stage==Stage::Shadow?MeshBuffers::Shadow:MeshBuffers::Color);
+        vkCmdBindPipeline(vk.cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
+        VkDeviceSize offset=0;
+        vkCmdBindVertexBuffers(vk.cmd,0,1,&streams.vertex.buf,&offset);
         vkCmdDraw(vk.cmd,ui?f.count-f.split:f.split,1,ui?f.split:0,0);
+        // Transparent blockers blend over both the playing pieces and the aim guide.
+        if(stage==Stage::World) meshes.draw(f,meshPipeline,MeshBuffers::Late);
         vkCmdEndRenderPass(vk.cmd);
     }
     void destroy() {
+        vkDestroyPipeline(vk.dev,meshPipeline,nullptr);
         vkDestroyPipeline(vk.dev,pipeline,nullptr); vkDestroyFramebuffer(vk.dev,fb,nullptr); vkDestroyRenderPass(vk.dev,render,nullptr);
     }
 };
@@ -216,8 +235,8 @@ void setupPasses() {
     VkPipelineLayoutCreateInfo li{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     li.setLayoutCount=1;li.pSetLayouts=&targets.dsl;li.pushConstantRangeCount=1;li.pPushConstantRanges=&range;
     VK(vkCreatePipelineLayout(vk.dev,&li,nullptr,&targets.layout));
-    passes.shadowPass.init(Stage::Shadow,module(shadow_vert),VK_NULL_HANDLE);
-    passes.geometry.init(Stage::World,module(world_vert),module(world_frag));
+    passes.shadowPass.init(Stage::Shadow,module(shadow_vert),VK_NULL_HANDLE,module(mesh_shadow_vert));
+    passes.geometry.init(Stage::World,module(world_vert),module(world_frag),module(mesh_world_vert));
     passes.composite.init(Stage::UI,module(ui_vert),module(ui_frag));
 }
 // A following tile copy or blit can overlap this clear.
@@ -228,6 +247,7 @@ void clearBeforeCopy(VkImage image,VkClearColorValue color) {
 }
 void drawPasses(const Frame &f,VkImage image,bool capture) {
     if(f.split>f.count || f.count>maxVertices)throw std::runtime_error("Invalid frame vertex ranges");
+    meshes.update(f);
     if(targets.paintPending) {
         barrier(targets.paint.image,VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                 0,VK_ACCESS_TRANSFER_WRITE_BIT,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT);
@@ -260,7 +280,13 @@ void drawPasses(const Frame &f,VkImage image,bool capture) {
         barrier(targets.font.image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,VK_ACCESS_TRANSFER_WRITE_BIT,
                 VK_ACCESS_SHADER_READ_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
     }
+#ifdef SHARDS_TEST
+    gpuClock.begin(f);
+#endif
     passes.shadowPass.run(f);passes.geometry.run(f);passes.composite.run(f);
+#ifdef SHARDS_TEST
+    gpuClock.end();
+#endif
     const auto &[w,h,cropW,cropH,dw,dh,x,y]=vk.display;
     VkImageBlit blit{};
     blit.srcSubresource=blit.dstSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
