@@ -3,6 +3,13 @@ const art = @import("art.zig");
 const layout = @import("layout.zig");
 const d = @import("draw.zig");
 
+// One cup, one handle. The innkeeper releases the barrel side just as
+// the visitor closes a hand on the opposite side.
+pub fn handoff(sit: f32) d.T {
+    const reach = d.ease((sit - 0.12) / 0.72);
+    return layout.bar.move(-0.81 + 0.27 * reach, 0.766 + 0.048 * @sin(reach * d.pi), -0.258 + 0.676 * reach).yaw(-0.28 - 0.27 * reach);
+}
+
 pub fn service() void {
     const rack = layout.rack;
     d.shadow(rack.move(0, 0.003, 0), 1.18, 0.45, 160);

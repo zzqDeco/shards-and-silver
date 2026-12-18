@@ -1406,7 +1406,7 @@ fn testRanked() !void {
     g = .{ .phase = .welcome, .inn = .{ .mode = .gift, .profile = .{ .status = .ready, .period = 17 } } };
     step(&g, click(ui.checkIn));
     step(&g, click(ui.checkIn));
-    if (g.inn.profile.status != .claim or g.inn.profile.claimed or g.inn.mode != .gift) return error.OptimisticGrant;
+    if (g.inn.profile.status != .claim or g.inn.profile.claimed or g.inn.mode != .gift or g.inn.reply != 0) return error.OptimisticGrant;
     var packet: [@import("wire.zig").accountBytes]u8 = @splat(0);
     packet[1] = 1;
     packet[2] = 17;
@@ -1415,7 +1415,7 @@ fn testRanked() !void {
     packet[74] = '5';
     g.inn.profile.receive(&packet);
     step(&g, click(ui.checkIn));
-    if (g.inn.profile.status != .ready or !g.inn.profile.claimed or g.inn.profile.canClaim()) return error.DuplicateGrant;
+    if (g.inn.profile.status != .ready or !g.inn.profile.claimed or g.inn.profile.canClaim() or g.inn.reply != 1) return error.DuplicateGrant;
     @memset(packet[2..10], 0xff);
     g.inn.profile.receive(&packet);
     if (g.inn.profile.status != .unavailable or g.inn.profile.canClaim()) return error.AcceptedInvalidPeriod;
