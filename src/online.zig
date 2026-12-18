@@ -523,6 +523,7 @@ fn eastSeat(g: *r.Game, b: *const [east.bytes]u8) bool {
     if (g.phase == .wait) beginEast(g);
     if (g.net.rejoin == .awaiting_snapshot) {
         g.mahjong.acted = false;
+        g.mahjong.motion = .{};
         g.net.rejoin = .none;
         g.net.backoff = 0.5;
         g.net.elapsed = 0;
@@ -644,6 +645,7 @@ fn eastUpdate(g: *r.Game, in: d.Input) void {
     if (ranked and (g.net.rejoin == .backoff or g.net.rejoin == .connecting)) return reconnect(g, in);
     const m = &g.mahjong;
     m.tick(in.dt);
+    if (!g.net.paused) m.motion.step(in.dt, g.localPlayer(), r.sound);
     const serial = m.serial;
     if (dealer) eastHost(g, in.dt) else eastRead(g, in.dt);
     if (g.phase != .aim or muted or !g.net.live or m.serial != serial) return;
@@ -653,7 +655,6 @@ fn eastUpdate(g: *r.Game, in: d.Input) void {
             if (east_apply(0, &cmd) == 0) return leave(g, .invalid_table);
         } else write(g, 0, &cmd, cmd.len, false);
         m.acted = true;
-        r.sound(3, 0.25);
     }
 }
 

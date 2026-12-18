@@ -170,6 +170,7 @@ const Motion = struct {
     lift: f32 = 0,
     sword: T = .{},
     pinch: f32 = 0,
+    play: f32 = 0,
 };
 fn localPoint(base: T, p: V) V {
     const a = p - base.p;
@@ -217,6 +218,14 @@ fn arm(base: T, body: T, id: usize, side: f32, a: Motion) void {
         hand += v(-0.09, 0.146, 0.175) * s(guide);
         forward = d.norm(d.mix(forward, base.dir(sight), guide));
     }
+    if (side < 0 and a.play > 0) {
+        const aim_at = a.finger - v(0, -0.16, 0.39);
+        const delta = aim_at - shoulder;
+        const target = shoulder + delta * s(@min(1, 1.92 / @max(0.001, length(delta))));
+        hand = d.mix(hand, target, a.play);
+        elbow = d.mix(elbow, (shoulder + hand) * s(0.5) + v(-0.37, 0.02, -0.13), a.play);
+        forward = d.norm(d.mix(forward, base.dir(d.norm(v(a.finger[0] - hand[0], 0, @max(0.24, a.finger[2] - hand[2])))), a.play));
+    }
     const pinch = if (side < 0) a.pinch else 0;
     if (pinch > 0) {
         hand = d.mix(hand, localPoint(base, a.sword.p), pinch);
@@ -235,7 +244,7 @@ fn arm(base: T, body: T, id: usize, side: f32, a: Motion) void {
     art.tinted(limb(base, hand, elbow), .knight_bracer, steel);
     const palm = T{ .p = base.at(hand), .x = d.cross(d.Y, forward), .y = base.y, .z = forward };
     const bend = 1.1 * (1 - a.sit) + angle * point - 0.74 * cheer;
-    var pose = palm.pitch(bend).roll(roll);
+    var pose = palm.pitch(bend + (if (side < 0) 0.31 * a.play else 0)).roll(roll);
     if (pinch > 0) pose = rig.blend(pose, a.sword, pinch);
     gauntlet(pose, id, side, a.windup, cheer, if (side < 0) a.coil else 0, pinch);
 }
@@ -418,6 +427,14 @@ pub fn actors(g: *r.Game, dt: f32) void {
         };
         if (arriving and !g.riichi()) staging.wear(id, base.move(0, hipHeight - hipDrop * sit, 0), 1 - sit);
         respond(g, id, base, length(local), &motion);
+        if (g.riichi() and !g.net.paused) {
+            if (@import("riichi_tiles.zig").reach(&g.mahjong, id, g.localPlayer())) |play| {
+                motion.play = play.amount;
+                motion.finger = localPoint(base, stage.at(play.point));
+                motion.lean += 0.13 * play.amount;
+                motion.nod += 0.11 * play.amount;
+            }
+        }
         figure(base, id, g.clock, motion);
         if (age < 0.39) materialize(first, base, id, age);
     }

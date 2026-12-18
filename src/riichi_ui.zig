@@ -125,6 +125,7 @@ pub fn pick(g: *const r.Game, in: d.Input) ?usize {
     // Test the lifted copy first and keep its old footprint for the second tap.
     if (m.selected) |i| if (faces.face(m, id, i).contains(point, in.touch != 0)) return i;
     for (0..m.counts[id]) |i| {
+        if (faces.arriving(m, id, i)) continue;
         if (faces.face(m, id, i).contains(point, in.touch != 0)) return i;
     }
     return null;
@@ -253,6 +254,7 @@ fn hand(g: *const r.Game, in: d.Input) void {
     const mine = m.phase == 'd' and m.actor == id and !m.acted;
     const hover = if (mine and in.touch == 0) pick(g, in) else null;
     for (m.tiles[0..m.counts[id]], 0..) |tile_id, i| {
+        if (faces.arriving(m, id, i)) continue;
         const face = faces.face(m, id, i);
         const ok = mine and discard(m, i) != null;
         const x = face.centre.x;
@@ -346,6 +348,32 @@ fn sidebar(g: *const r.Game) void {
     }
 }
 
+fn callNotice(g: *const r.Game) void {
+    const b = g.mahjong.motion.call orelse return;
+    const side = (b.who + 4 - g.localPlayer()) % 4;
+    const word = switch (b.kind) {
+        'a' => say(g, "Closed kan", "暗杠"),
+        '+' => say(g, "Added kan", "加杠"),
+        'k' => say(g, "Open kan", "明杠"),
+        'p' => say(g, "Pon", "碰"),
+        'c' => say(g, "Chi", "吃"),
+        else => return,
+    };
+    // Keep the river and the decision column clear. The owner's crest
+    // remains visible for a beat after the exposed tiles land.
+    const accent = r.colors[b.who];
+    const fade = d.ease((b.age - 0.94) / 0.18);
+    const pop = d.ease(b.age / 0.13);
+    const x = ([4]f32{ 640, 947, 640, 333 })[side];
+    const y = ([4]f32{ 502, 250, 130, 250 })[side] + 10 * (1 - pop) - 14 * fade;
+    const w: f32 = if (g.locale() == .en) 187 else 132;
+    cut(x, y, w + 4, 50, accent, 240);
+    cut(x, y, w, 46, ink, 245);
+    hud.icon(x - w / 2 + 23, y, b.who, 2.3 + 0.6 * pop, accent);
+    fitted(x + 17, y, 26 + 3 * pop, w - 51, gold, word);
+    fill(x - w / 2 + 7, y + 20, (w - 14) * (1 - b.age / 1.12), 2, accent, 255);
+}
+
 fn better(g: *const r.Game, a: usize, b: usize) bool {
     if (g.forfeited(a) != g.forfeited(b)) return g.forfeited(b);
     return !g.forfeited(a) and g.mahjong.scores[a] > g.mahjong.scores[b];
@@ -424,6 +452,7 @@ pub fn draw(g: *const r.Game, in: d.Input) void {
     hand(g, in);
     actions(g, in);
     sidebar(g);
+    callNotice(g);
 }
 
 fn press(area: ui.Rect, touch: bool) d.Input {

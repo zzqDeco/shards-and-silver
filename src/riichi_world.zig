@@ -13,6 +13,7 @@ const brass = 0xc68c49;
 const gold = 0xffda87;
 const lacquer = 0x252032;
 const mat = tiles.mat;
+const motion = @import("riichi_motion.zig");
 const seat = tiles.seat;
 pub fn view(g: *const r.Game) View {
     // Leave the full near rail in frame for direct tile picking.
@@ -95,43 +96,46 @@ fn wall(m: *const game.State, back: u32) void {
     // replacement draws. Consume the far end of the live wall in pairs.
     for (0..14 + @as(usize, m.remaining)) |i| {
         const stack = i / 2;
-        const t = seat((m.dealer + stack / 17) % 4);
-        const p = t.move((fl(stack % 17) - 8) * tiles.step, 0.008 + fl(i % 2) * tiles.depth, 5.254);
+        const p = tiles.wallPose(m.dealer, i);
         const exposed = i >= 5 and i < 14 and i % 2 == 1 and m.dora[stack - 2] < 34;
         tiles.draw(p, if (exposed) m.dora[stack - 2] else null, back);
     }
 }
 
-fn river(t: T, m: *const game.State, id: usize, back: u32) void {
-    var visible: usize = 0;
-    for (m.rivers[id], m.called[id]) |tile, taken| {
-        if (tile < 34 and !taken) visible += 1;
-    }
-    var count: usize = 0;
-    var extra: f32 = 0;
+fn river(m: *const game.State, id: usize, back: u32) void {
     for (m.rivers[id], m.called[id], 0..) |tile, taken, i| {
         if (taken or tile >= 34) continue;
-        const turn_tile = i == m.ready_at[id];
-        // Keep the first three rows at six. Centre long final rows between walls.
-        const row: usize = @min(count / 6, 3);
-        const col = count - row * 6;
-        if (col == 0) extra = 0;
-        const columns = if (row == 3) @max(visible - 18, 6) else 6;
-        const offset: f32 = if (turn_tile) tiles.length - tiles.width else 0;
-        const x = (fl(col) + 0.5 - 0.5 * fl(columns)) * tiles.step + extra + offset / 2;
-        const p = t.move(x, 0.008, 2.11 + fl(row) * 0.706).yaw(if (turn_tile) d.pi / 2 else 0);
-        count += 1;
-        if (count == visible and id == m.actor and m.phase == 'r' and (m.offer == 'r' or m.offer == 'd')) {
-            panel(p.move(0, tiles.depth - 0.003, 0), tiles.width + 0.053, tiles.length + 0.067, gold, .lit);
+        const p = tiles.discardPose(m, id, i);
+        const offering = id == m.actor and m.phase == 'r' and (m.offer == 'r' or m.offer == 'd') and i + 1 == tiles.riverLength(m, id);
+        const landing = if (m.motion.thrown) |b| b.who == id and b.index == i and b.age >= motion.discard_contact else false;
+        if (landing or offering) {
+            const pulse = if (landing) 0.075 * (1 - d.ease((m.motion.thrown.?.age - motion.discard_contact) / 0.46)) else 0;
+            panel(p.move(0, 0.015, 0), tiles.width + 0.058 + pulse, tiles.length + 0.067 + pulse, gold, .lit);
         }
         tiles.draw(p, tile, back);
-        extra += offset;
     }
+}
+
+fn expose(m: *const game.State, id: usize, slot: usize, i: usize, sideways: usize, rest: T) T {
+    const b = m.motion.call orelse return rest;
+    if (b.who != id or b.index != slot or b.age >= 0.87) return rest;
+    const added = b.kind == '+';
+    const source = if (b.kind == 'c') m.melds[id][slot].tile + i == b.taken else i == sideways;
+    const claimed = !added and b.kind != 'a' and source;
+    const origin = if (claimed) b.start else rest.move(0, 0.21, 0.46);
+    const delay: f32 = if (claimed) 0 else 0.073 + 0.038 * fl(i);
+    const slide = (b.age - delay) / (motion.meld_contact - delay);
+    const p = if (added and i != 3) rest else tiles.flight(origin, rest, slide, if (claimed) 1.24 else 0.39);
+    if (slide >= 1) {
+        const rim = 0.10 * (1 - d.ease((b.age - motion.meld_contact) / 0.56));
+        panel(p.move(0, 0.014, 0), tiles.width + rim, tiles.length + rim, gold, .lit);
+    }
+    return p;
 }
 
 fn rack(t: T, m: *const game.State, id: usize, own: bool, back: u32) void {
     var right: f32 = if (own) tiles.halfTray(m, id) else 4.785;
-    for (m.melds[id]) |meld| {
+    for (m.melds[id], 0..) |meld, slot| {
         if (meld.kind == 0) break;
         const closed = meld.kind == 'a';
         const n: usize = if (closed or meld.kind == 'k') 4 else 3;
@@ -145,7 +149,7 @@ fn rack(t: T, m: *const game.State, id: usize, own: bool, back: u32) void {
             const w = if (turn) tiles.length else tiles.width;
             const p = t.move(x + w / 2, if (own) 0.104 else 0.008, if (own) 6.62 else 6.284).yaw(if (turn) d.pi / 2 else 0);
             const tile = if (meld.kind == 'c') meld.tile + @as(u8, @intCast(i)) else meld.tile;
-            tiles.draw(p, if (closed and (i == 0 or i == 3)) null else tile, back);
+            tiles.draw(expose(m, id, slot, i, sideways, p), if (closed and (i == 0 or i == 3)) null else tile, back);
             x += w + tiles.step - tiles.width;
         }
         right -= 0.17;
@@ -158,18 +162,33 @@ fn rack(t: T, m: *const game.State, id: usize, own: bool, back: u32) void {
         d.rect(t, 0, 0.112, 7.087, 13.88, 0.044, 0.049, brass, .brass);
         for (m.tiles[0..n], 0..) |tile, i| {
             const raised = m.selected == i;
-            const p = tiles.standing(m, id, i, raised);
+            const p = tiles.handPose(m, id, i, true);
             if (raised) panel(p.move(0, tiles.depth - 0.042, 0), tiles.width + 0.029, tiles.length + 0.026, gold, .lit);
             tiles.draw(p, tile, back);
         }
         return;
     }
-    const left = @min(-fl(n) * tiles.step / 2, right - fl(n) * tiles.step - 0.17);
-    for (0..n) |i| {
-        const split: f32 = if (i + 1 == n and n % 3 == 2) 0.116 else 0;
-        const p = t.move(left + (fl(i) + 0.5) * tiles.step + split, 0.008 + tiles.length / 2, 6.49);
-        tiles.draw(p.pitch(-d.pi / 2), null, back);
-    }
+    for (0..n) |i| tiles.draw(tiles.handPose(m, id, i, false), null, back);
+}
+
+fn localHand(g: *const r.Game) void {
+    const id = g.localPlayer();
+    const grip = tiles.reach(&g.mahjong, id, id) orelse return;
+    if (grip.amount <= 0 or g.net.paused) return;
+    const hands = @import("hands.zig");
+    const home = seat(id);
+    const side: f32 = if (grip.left) -1 else 1;
+    const rest = home.move(3.26 * side, 0.62, 9.12).p;
+    const pose = hands.Pose{ .curl = 0.19 * grip.amount };
+    var palm = home;
+    palm.z = -home.z;
+    var wrist = palm.yaw(-side * 0.32).pitch(0.14).roll(-side * 0.16).scale(2.58);
+    var tip = pose.fingertip();
+    tip[0] *= side;
+    const point = grip.point + home.z * d.s(@max(0, 4.84 - d.dot(grip.point - home.p, home.z)));
+    const contact = point + home.dir(d.v(0, 0.055, 0.04)) - wrist.dir(tip);
+    wrist.p = d.mix(rest, contact, grip.amount);
+    hands.hand(wrist, home.move(side * 3.91, 0.4, 10.7).p, side, pose);
 }
 
 pub fn draw(g: *const r.Game) void {
@@ -185,9 +204,10 @@ pub fn draw(g: *const r.Game) void {
     for (0..4) |i| {
         const t = seat(i);
         compass(t, m, i, g.clock);
-        river(t, m, i, c.back);
+        river(m, i, c.back);
         rack(t, m, i, i == g.localPlayer(), c.back);
     }
+    localHand(g);
 }
 
 test "scene riichi public faces stay clear of the HUD from all four seats" {
