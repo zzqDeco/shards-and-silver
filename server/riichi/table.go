@@ -8,6 +8,8 @@ import (
 const (
 	MoveBytes  = 44
 	FrameBytes = 512
+	turnWindow = 20 * time.Second
+	callWindow = 10 * time.Second
 )
 
 var le = binary.LittleEndian
@@ -25,7 +27,7 @@ type Table struct {
 
 func Deal(key byte, now time.Time) *Table {
 	t := &Table{key: key, Game: New(), readyAt: now, Completed: [4]int32{25000, 25000, 25000, 25000}, Dirty: true}
-	t.deadline = now.Add(20 * time.Second)
+	t.deadline = now.Add(turnWindow)
 	return t
 }
 
@@ -45,9 +47,9 @@ func (t *Table) changed(serial, result uint32, now time.Time) {
 			t.readyAt = now.Add(3 * time.Second)
 		}
 	}
-	window := 20 * time.Second
+	window := turnWindow
 	if g.Phase == 'r' {
-		window = 6 * time.Second
+		window = callWindow
 	}
 	t.deadline = t.readyAt.Add(window)
 }
@@ -136,6 +138,9 @@ func (t *Table) Packet(i int, final bool, now time.Time) []byte {
 		le.PutUint16(b[24:], tenths(t.readyAt.Sub(now)))
 	} else {
 		le.PutUint16(b[18:], tenths(t.deadline.Sub(now)))
+		if g.Phase == 'r' {
+			b[26] = byte(callWindow / time.Second) // Full scale for the recipient's timer, even on reconnect.
+		}
 		for n, a := range g.Actions(i) {
 			b[288+2*n], b[289+2*n] = a.Kind, a.Tile
 		}

@@ -18,6 +18,7 @@ pub const State = struct {
     draw: u8 = 255,
     furiten: bool = false,
     seconds: f32 = 0,
+    call_seconds: f32 = 6, // MJ1 dealers before the extension leave byte 26 zero.
     scores: [4]i32 = @splat(25000),
     ready: [4]bool = @splat(false),
     ready_at: [4]u8 = @splat(255),
@@ -59,6 +60,7 @@ pub const State = struct {
             .draw = b[16],
             .furiten = b[17] == 1,
             .seconds = tenths(b[18..20]),
+            .call_seconds = if (b[26] == 0) 6 else @floatFromInt(b[26]),
             .result = b[21],
             .winners = b[22],
             .offer = b[23],
@@ -144,12 +146,17 @@ test "a private East snapshot is bound to seat and map, choices expire by serial
     var s: State = .{};
     try std.testing.expect(!s.accept(&b, 3, 1) and !s.accept(&b, 2, 2));
     try std.testing.expect(s.accept(&b, 2, 1));
+    try std.testing.expectEqual(@as(f32, 6), s.call_seconds);
     s.selected = 0;
     const m = s.command(2, 1, s.choices[0]);
     try std.testing.expect(m[0] == 1 and m[4] == 2 and m[12] == 1 and m[16] == 'd');
     try std.testing.expect(s.accept(&b, 2, 1) and s.selected == 0);
     b[4] = 2;
+    b[8] = 'r';
+    b[26] = 10;
+    b[18] = 75;
     try std.testing.expect(s.accept(&b, 2, 1) and s.selected == null);
+    try std.testing.expect(s.seconds == 7.5 and s.call_seconds == 10);
     b[84] = 34;
     try std.testing.expect(!s.accept(&b, 2, 1));
 }

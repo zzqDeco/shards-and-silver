@@ -32,7 +32,7 @@ Both courts play a four-player East round with 136 tiles, 25,000 starting points
 
 The house uses open tanyao, a 1,000-point riichi deposit, a minimum of four live draws to declare and a 3,000-point noten pool on an exhaustive draw. A winning or tenpai dealer repeats. East 4 ends on dealer rotation. There is no bankruptcy stop, abortive draw or South extension. Remaining deposits go to the highest score, breaking a tie by seat order for the deposit only. Equal final points still share a place. These are house choices. The [engine and tests](../server/riichi/) specify scoring.
 
-Players get 20 seconds to discard and six seconds to respond to a call. Timeout passes or discards the draw, with a legal discard after a call. Ranked seats can reconnect to their private hand. A missing player gets at most five seconds when a decision falls to them. See [ranked play](../server/RANKED.md#play-and-progression) for the 120-second limit, early finishes and payouts.
+Players get 20 seconds to discard and ten seconds to respond to a call. Timeout passes or discards the draw, with a legal discard after a call. Ranked seats can reconnect to their private hand. A missing player gets at most five seconds when a decision falls to them. See [ranked play](../server/RANKED.md#play-and-progression) for the 120-second limit, early finishes and payouts.
 
 ## Updating a release
 
