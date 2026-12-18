@@ -36,6 +36,16 @@ The 256 × 256 atlas uses sixteen 64-pixel tiles. Color supplies the base paint 
 
 [pack_art.py](../scripts/pack_art.py) accepts the uncompressed glTF 2.0 subset produced by [export.py](export.py). It validates the shared image and writes platform-local mesh data, a Zig index and one texture for Vulkan. Jolt uses separate [gameplay shapes](../src/shapes.zig). Changing the art cannot resize a collider.
 
+### Close-up paint
+
+The exported UVs keep their 4 × 4 tile arrangement. During packing, the
+environment uses the reference sheet, tabletop objects use
+[the goldsmith sheet](../src/art/goldsmith.png) and hands and people use
+[the tailor sheet](../src/art/tailor.png). Each close-up tile has 128 pixels
+per side. Keep a two-pixel gutter on the larger sheets. They are original RGB
+pixel patterns, with neutral paint at 204. The game combines all three sheets
+into a single sampled image and attenuates detail at a distance.
+
 ## Pose a character
 
 The two armatures use rigid parts. For the hand, keep parts parented to their bones and edit the named poses at 24 fps.

@@ -1,3 +1,4 @@
+export const artPixels = @import("collection").pixels;
 const d = @import("draw.zig");
 const r = @import("rules.zig");
 const routing = @import("game_input.zig");

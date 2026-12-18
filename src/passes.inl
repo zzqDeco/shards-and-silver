@@ -1,8 +1,7 @@
 // Vulkan 1.1. Fixed light-space depth, shaded world, then contact shading and UI.
 #include "spirv.h"
 #include "art_pixels.h"
-constexpr uint32_t paintSide=256;
-static_assert(sizeof(artPixels)==paintSide*paintSide*4);
+static_assert(sizeof(artPixels)==paintWidth*paintHeight*4);
 // Glyphs occupy the front of the staging buffer. The fixed RGBA atlas follows.
 constexpr VkDeviceSize paintOffset=ui_font::width*ui_font::width;
 struct Texture {
@@ -178,7 +177,7 @@ void setupPasses() {
     targets.finalImage.make(W,H,rgba,VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
     constexpr auto width=ui_font::width;
     targets.font.make(width,width,VK_FORMAT_R8_UNORM,VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_SAMPLED_BIT);
-    targets.paint.make(paintSide,paintSide,rgba,VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_SAMPLED_BIT);
+    targets.paint.make(paintWidth,paintHeight,rgba,VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_SAMPLED_BIT);
     targets.atlas.make(paintOffset+sizeof(artPixels),VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
     ui_font::open(targets.atlas.data);
     memcpy(static_cast<uint8_t*>(targets.atlas.data)+paintOffset,artPixels,sizeof(artPixels));
@@ -235,7 +234,7 @@ void drawPasses(const Frame &f,VkImage image,bool capture) {
         VkBufferImageCopy cp{};
         cp.bufferOffset=paintOffset;
         cp.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
-        cp.imageExtent={paintSide,paintSide,1};
+        cp.imageExtent={paintWidth,paintHeight,1};
         vkCmdCopyBufferToImage(vk.cmd,targets.atlas.buf,targets.paint.image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,&cp);
         barrier(targets.paint.image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                 VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
