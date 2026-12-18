@@ -128,8 +128,7 @@ pub const State = struct {
         self.mode = switch (self.mode) {
             .floor => .menu,
             .menu => .floor,
-            .stool, .sitting, .rising, .online, .lan, .gift => .rising,
-            .entry => .online,
+            .stool, .sitting, .rising, .online, .entry, .lan, .gift => .rising,
         };
     }
     fn interact(self: *State, seat: Seat) void {
@@ -266,33 +265,36 @@ pub fn tick(g: *r.Game, in: d.Input) void {
                 } else if (self.profile.status == .unavailable) self.profile.status = .query;
             }
         },
-        .entry => {
-            if (!press or !ui.confirmRanked.hot(in) or self.profile.loading()) return;
-            self.mode = .online;
-            self.ranked = true;
-            g.net = .{ .offer = if (self.profile.canQueue()) self.profile.offer else 0 };
-            g.role = 0;
-            // Only the practice board is local. The ranked deal is server-owned.
-            g.reset(0);
-        },
-        .online, .lan => {
-            const lan = self.mode == .lan;
-            const pickGame = (if (lan) ui.lanGame else ui.gameChoice).hot(in);
-            if (press and (pickGame or (if (lan) ui.layout else ui.mapChoice).hot(in))) {
-                const selected = if (lan) &g.nextTable else &g.choice;
-                selected.* = nextChoice(selected.*, pickGame, lan);
+        .online, .entry => {
+            if (!press) return;
+            const ranked = self.mode == .entry;
+            if (ranked and ui.casualTab.hot(in)) {
+                self.mode = .online;
+                self.profile = .{};
                 return;
             }
-            if (self.mode == .online) {
-                if (press and ui.join.hot(in)) {
-                    self.mode = .entry;
-                    self.profile = .{ .status = .query };
-                } else if (press and ui.host.hot(in)) {
-                    self.ranked = false;
-                    g.net = .{};
-                    g.role = 0;
-                    g.reset(if (catalog.isRiichi(g.choice)) 0 else catalog.builtinKey(g.choice).?);
-                }
+            if (!ranked and ui.rankedTab.hot(in)) {
+                self.mode = .entry;
+                self.profile = .{ .status = .query };
+                return;
+            }
+            const pickGame = ui.gameChoice.hot(in);
+            if (!ranked and (pickGame or ui.mapChoice.hot(in))) {
+                g.choice = nextChoice(g.choice, pickGame, false);
+                return;
+            }
+            if (!ui.startMatch.hot(in) or (ranked and self.profile.loading())) return;
+            self.mode = .online;
+            self.ranked = ranked;
+            g.net = .{ .offer = if (ranked and self.profile.canQueue()) self.profile.offer else 0 };
+            g.role = 0;
+            // Ranked starts on a practice board. Only the server chooses its game and map.
+            g.reset(if (ranked or catalog.isRiichi(g.choice)) 0 else catalog.builtinKey(g.choice).?);
+        },
+        .lan => {
+            const pickGame = ui.lanGame.hot(in);
+            if (press and (pickGame or ui.layout.hot(in))) {
+                g.nextTable = nextChoice(g.nextTable, pickGame, true);
                 return;
             }
             if (press and g.net.foundCount > 4 and ui.page.hot(in)) {

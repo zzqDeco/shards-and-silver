@@ -121,10 +121,6 @@ fn stamp(x: f32, y: f32, rows: [11]u16, size: f32, c: u32) void {
 pub fn icon(x: f32, y: f32, id: usize, size: f32, c: u32) void {
     stamp(x, y, m.emblems[id], size, c);
 }
-const layouts = [_][11]u16{
-    .{ 0, 0b10100000101, 0b11101010111, 0b11101110111, 0b11111111111, 0b11011111011, 0b11110001111, 0b11100000111, 0b11100000111, 0b11100000111, 0 },
-    .{ 0, 0, 0b10000100001, 0b11111111111, 0b01010101010, 0b11111111111, 0b11001110011, 0b10000100001, 0b10000100001, 0b11001110011, 0 },
-};
 // Nine-row carved lettering designed for the tavern sign.
 fn letter(ch: u8) [9]u8 {
     return switch (ch) {
@@ -334,64 +330,104 @@ fn welcome(g: *const r.Game, in: d.Input) void {
             if (a.mode == .gift) calendar(g, in);
             button(in, ui.stand, w.stand);
         },
-        .entry => {
-            const profile = &a.profile;
-            folio(365, 756, 462);
-            closeTable(in, w.back);
-            text(view.cx, 200, 33, honey, w.ranked);
-            filigree(view.cx, 243, 252);
-            var buf: [128]u8 = undefined;
-            if (profile.status == .ready) {
-                fitted(view.cx, 290, 29, 600, paper, profile.rank.label(w, &buf));
-                fitted(view.cx, 357, 23, 650, honey, format(&buf, "{s}  {s}       {s}  {s}", .{ w.balance, profile.amount(0), w.entryFee, profile.amount(2) }) catch unreachable);
-                fitted(view.cx, 423, 20, 637, faded, if (profile.canQueue()) w.searchInfo else w.ineligible);
-            } else fitted(view.cx, 348, 23, 625, paper, if (profile.loading()) w.dialing else w.noRank);
-            if (!profile.loading()) button(in, ui.confirmRanked, if (profile.canQueue()) w.confirmRanked else w.practice);
-        },
-        .online, .lan => {
-            const lan = a.mode == .lan;
+        .online, .entry => onlineTable(g, in),
+        .lan => {
             folio(365, 756, 462);
             closeTable(in, w.close);
-            text(view.cx, 200, 33, honey, if (lan) w.tableTwo else w.tableOne);
-            if (lan) {
-                fitted(view.cx, 265, 22, 437, paper, w.nearby);
-                if (g.net.foundCount > 4) {
-                    const page = ui.page;
-                    plaque(page.x, page.y, page.w, page.h, if (page.hot(in)) honey else brass);
-                    num(page.x - 22, page.y, 19, honey, g.net.offset / 4 + 1);
-                    text(page.x, page.y, 19, faded, "/");
-                    num(page.x + 22, page.y, 19, honey, (g.net.foundCount + 3) / 4);
-                }
-                if (g.net.foundCount == 0) fitted(view.cx, 340, 21, 640, faded, if (g.net.discoveryFailed) w.useCode else w.looking);
-                for (g.net.visibleTables(), 0..) |code, i| {
-                    const area = ui.found(i);
-                    plaque(area.x, area.y, area.w, area.h, if (area.hot(in)) honey else bronze);
-                    var n = code;
-                    for (0..9) |j| {
-                        num(area.x + 80 - fl(j) * 18 - fl(j / 3) * 8, area.y, 22, honey, n % 10);
-                        n /= 10;
-                    }
-                }
-                const zh = g.locale() == .zh;
-                choice(in, ui.lanGame, catalog.gameTitle(g.nextTable, zh));
-                choice(in, ui.layout, catalog.title(g.nextTable, zh));
-            } else {
-                const zh = g.locale() == .zh;
-                const installed = @import("online.zig").configured();
-                fitted(view.cx, 251, 19, 620, faded, if (installed) (if (zh) "四人对局" else "FOUR SEATS") else w.offline);
-                line(view.cx, 287, view.cx, 469, 1, bronze, 160);
-                diamond(view.cx, 376, 4, honey);
-                choice(in, ui.gameChoice, catalog.gameTitle(g.choice, zh));
-                choice(in, ui.mapChoice, catalog.title(g.choice, zh));
-                stamp(ui.join.x - 29, 334, layouts[0], 2.8, brass);
-                stamp(ui.join.x + 29, 334, layouts[1], 2.8, brass);
-                fitted(ui.join.x, 390, 23, 270, paper, if (zh) "随机玩法 · 随机地图" else "Random game and map");
-                fitted(ui.join.x, 428, 18, 264, faded, if (zh) "按实力匹配" else "Matched by skill");
+            text(view.cx, 200, 33, honey, w.tableTwo);
+            fitted(view.cx, 265, 22, 437, paper, w.nearby);
+            if (g.net.foundCount > 4) {
+                const page = ui.page;
+                plaque(page.x, page.y, page.w, page.h, if (page.hot(in)) honey else brass);
+                num(page.x - 22, page.y, 19, honey, g.net.offset / 4 + 1);
+                text(page.x, page.y, 19, faded, "/");
+                num(page.x + 22, page.y, 19, honey, (g.net.foundCount + 3) / 4);
             }
-            button(in, ui.host, if (lan) w.host else w.casual);
-            button(in, ui.join, if (lan) w.manual else w.ranked);
+            if (g.net.foundCount == 0) fitted(view.cx, 340, 21, 640, faded, if (g.net.discoveryFailed) w.useCode else w.looking);
+            for (g.net.visibleTables(), 0..) |code, i| {
+                const area = ui.found(i);
+                plaque(area.x, area.y, area.w, area.h, if (area.hot(in)) honey else bronze);
+                var n = code;
+                for (0..9) |j| {
+                    num(area.x + 80 - fl(j) * 18 - fl(j / 3) * 8, area.y, 22, honey, n % 10);
+                    n /= 10;
+                }
+            }
+            const zh = g.locale() == .zh;
+            choice(in, ui.lanGame, catalog.gameTitle(g.nextTable, zh));
+            choice(in, ui.layout, catalog.title(g.nextTable, zh));
+            button(in, ui.host, w.host);
+            button(in, ui.join, w.manual);
         },
     }
+}
+
+const jade = 0x94dfc9;
+const die = [11]u16{
+    0,             0b01111111110, 0b01000000010, 0b01010001010, 0b01000000010,
+    0b01000100010, 0b01000000010, 0b01010001010, 0b01000000010, 0b01111111110,
+    0,
+};
+const crown = [11]u16{
+    0,             0b00000100000, 0b10001110001, 0b11001110011, 0b11111111111,
+    0b01111111110, 0b01101110110, 0b00111111100, 0,             0b00111111100,
+    0,
+};
+
+fn modeTab(in: d.Input, tab: enum { casual, ranked }, title: []const u8, active: bool) void {
+    const ranked = tab == .ranked;
+    const area = if (ranked) ui.rankedTab else ui.casualTab;
+    const accent: u32 = if (ranked) honey else jade;
+    const edge = if (active) accent else if (area.hot(in)) paper else bronze;
+    const bottom = area.y + area.h / 2;
+    cut(area.x, area.y, area.w, area.h, edge, if (active) 230 else 163);
+    cut(area.x, area.y, area.w - 4, area.h - 4, if (!active) ink else if (ranked) 0x51301f else 0x1f4142, 255);
+    const label = if (active) paper else if (area.hot(in)) honey else faded;
+    stamp(area.x - textWidth(27, title) / 2 - 10, area.y, if (ranked) crown else die, 3, if (active) accent else label);
+    text(area.x + 23, area.y, 27, label, title);
+    if (active) {
+        fill(area.x - area.w / 2 + 8, bottom - 4, area.w - 16, 4, accent, 255);
+        diamond(area.x, bottom, 3, accent);
+        diamond(area.x, bottom, 1.4, ink);
+    }
+}
+
+fn onlineTable(g: *const r.Game, in: d.Input) void {
+    const w = g.words();
+    const ranked = g.inn.mode == .entry;
+    folio(369, 756, 492);
+    closeTable(in, w.close);
+    text(view.cx, ui.closeTable.y, 30, honey, w.tableOne);
+    modeTab(in, .casual, w.casual, !ranked);
+    modeTab(in, .ranked, w.ranked, ranked);
+
+    if (!ranked) {
+        const zh = g.locale() == .zh;
+        const configured = @import("online.zig").configured();
+        text(420, ui.gameChoice.y, 23, jade, w.gameLabel);
+        text(420, ui.mapChoice.y, 23, jade, w.mapLabel);
+        choice(in, ui.gameChoice, catalog.gameTitle(g.choice, zh));
+        choice(in, ui.mapChoice, catalog.title(g.choice, zh));
+        const preview = !configured and catalog.isRiichi(g.choice);
+        fitted(view.cx, 481, 21, 636, paper, if (configured) w.matchmaking else if (preview) w.door.offline else w.offline);
+        button(in, ui.startMatch, if (configured) w.casualStart else if (preview) w.previewCourt else w.practice);
+        return;
+    }
+
+    const p = &g.inn.profile;
+    if (p.loading()) {
+        text(view.cx, 393, 24, faded, w.dialing);
+        return;
+    }
+    if (p.status == .ready) {
+        var buf: [128]u8 = undefined;
+        fitted(view.cx, 361, 29, 612, paper, p.rank.label(w, &buf));
+        diamond(view.cx, 422, 2, brass);
+        fitted(ui.casualTab.x, 422, 23, 285, faded, format(&buf, "{s}  {s}", .{ w.balance, p.amount(0) }) catch unreachable);
+        fitted(ui.rankedTab.x, 422, 23, 285, honey, format(&buf, "{s}  {s}", .{ w.entryFee, p.amount(2) }) catch unreachable);
+        fitted(view.cx, 481, 21, 636, paper, if (p.canQueue()) w.searchInfo else w.ineligible);
+    } else fitted(view.cx, 393, 23, 620, faded, w.noRank);
+    button(in, ui.startMatch, if (p.canQueue()) w.confirmRanked else w.practice);
 }
 
 fn choice(in: d.Input, area: ui.Rect, title: []const u8) void {
@@ -693,9 +729,16 @@ fn guide(g: *const r.Game, touch: bool) void {
 fn queue(g: *const r.Game) void {
     const w = g.words();
     plaque(view.cx, 55, 503, 55, brass);
-    text(506, 54, 21, honey, if (g.inn.ranked) w.ranked else w.casual);
+    if (g.net.queue == .off) {
+        fitted(view.cx, 54, 21, 455, paper, if (g.riichi()) w.door.offline else w.solo);
+        return;
+    }
+    const ranked = g.inn.ranked;
+    const accent: u32 = if (ranked) honey else jade;
+    stamp(430, 54, if (ranked) crown else die, 2, accent);
+    text(513, 54, 21, accent, if (ranked) w.ranked else w.casual);
     switch (g.net.queue) {
-        .off => fitted(722, 54, 21, 255, paper, if (g.riichi()) w.door.offline else w.solo),
+        .off => unreachable,
         .connecting => fitted(722, 54, 21, 255, paper, w.dialing),
         .unavailable => fitted(722, 54, 21, 277, paper, if (g.riichi()) w.door.offline else w.unavailable),
         .waiting => {

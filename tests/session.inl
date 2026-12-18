@@ -297,9 +297,9 @@ struct Session {
             }
             if(age==at(9.1f)){
                 if(f.inn!=5)throw std::runtime_error("Route to online table blocked");
-                click(ui::join);
+                click(ui::rankedTab);
             }
-            if(age==at(10.f))click(ui::confirmRanked);
+            if(age==at(10.f))click(ui::startMatch);
         }
         if(f.state==Wait && f.range<0)throw std::runtime_error("Local table exposed the LAN lobby");
         if(f.state==Wait && f.range==Aim){
@@ -365,11 +365,11 @@ struct Session {
                     if(f.inn!=(lanEast?6:5))throw std::runtime_error("East selector not ready");
                     click(lanEast?ui::lanGame:ui::gameChoice);
                 }else if(second && age==at(9.04f))click(lanEast?ui::layout:ui::mapChoice);
-                else if(age==at(9.44f))click(ui::host);
+                else if(age==at(9.44f))click(lanEast?ui::host:ui::startMatch);
             }
             else if(age==at(8.63f)&&(host||relay)&&second)click(relay?ui::mapChoice:ui::layout);
-            else if(age==at(8.8f)&&!discover)click((host||relay)&&!ranked?ui::host:ui::join);
-            else if(ranked&&age==at(9.8f))click(ui::confirmRanked);
+            else if(age==at(8.8f)&&!discover)click(relay?(ranked?ui::rankedTab:ui::startMatch):(host?ui::host:ui::join));
+            else if(ranked&&age==at(9.8f))click(ui::startMatch);
             else if(discover&&age>=at(8.8f)&&f.rooms>0)click(ui::tables[0]);
             if(age==at(7.75f))printf("Approach x=%.2f z=%.2f\n",f.eyeX,f.eyeZ);
             if(age==at(9.5f))printf("Floor mode=%d rooms=%d\n",f.inn,f.rooms);
@@ -435,7 +435,7 @@ struct Session {
     }
     const char* snapshot(const ObservedFrame &f) {
         if(east){
-            if(f.state==Bar && age==at(ranked?8.68f:9.28f))return "east-menu";
+            if(f.state==Bar && age==at(ranked?9.6f:9.28f))return "east-menu";
             if(f.state==Aim && f.shots && !seenDeal){seenDeal=true;return "east-deal";}
             if(f.state==Aim && f.shots>=42 && !seenMid){seenMid=true;return "east-mid";}
             if(f.state==Aim && f.round==1 && !seenNext){seenNext=true;return "east-next";}

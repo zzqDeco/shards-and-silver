@@ -340,12 +340,11 @@ fn testFloor() !void {
         const before = d.scene.front;
         step(&g, look);
         if (d.dot(before, d.scene.front) < 0.9999) return error.LookInMenu;
-        if (desk == 0) {
-            step(&g, click(ui.join));
-            step(&g, click(ui.closeTable));
-            if (g.inn.mode != .online) return error.RankBack;
+        if (desk == 0 and side % 2 == 0) {
+            step(&g, click(ui.rankedTab));
+            if (g.inn.mode != .entry) return error.NoRankPreview;
         }
-        step(&g, if (side == 0) click(ui.closeTable) else keyboard(1));
+        step(&g, if (side < 2) click(ui.closeTable) else keyboard(1));
         rest(&g, 41);
         if (g.inn.mode != .floor or g.inn.seat != null or @reduce(.Or, standing != g.inn.pos)) return error.StuckAtTable;
         const pitch = g.inn.pitch;
@@ -1304,11 +1303,11 @@ fn testTables() !void {
         if (g.inn.pos[2] > inn.entrance[2] - 1.3) return error.TouchStick;
         try sitAt(&g, 0, table, true);
         if (g.inn.mode != .online) return error.OnlineDesk;
-        step(&g, click(if (table == 1) ui.join else ui.host));
+        step(&g, click(if (table == 1) ui.rankedTab else ui.startMatch));
         if (table == 1) {
             if (g.inn.mode != .entry or !g.inn.profile.loading()) return error.NoRankPreview;
             g.inn.profile = .{};
-            step(&g, click(ui.confirmRanked));
+            step(&g, click(ui.startMatch));
         }
         if (g.inn.ranked != (table == 1) or g.phase != .walk or g.net.mode != .solo or g.role != 0) return error.FalseMatch;
         try finishPhase(&g, .walk, r.walkSeconds, .wait);
@@ -1373,18 +1372,19 @@ fn testRanked() !void {
     const below = rank.Rank{ .lp = 1499, .played = 6 };
     if (!std.mem.eql(u8, below.label(en, &buf), "Diamond I   99 LP")) return error.WrongDivision;
     var g = r.Game{ .phase = .welcome, .inn = .{ .mode = .online } };
-    step(&g, click(ui.join));
+    step(&g, click(ui.rankedTab));
     if (g.inn.mode != .entry) return error.SkipConfirmation;
-    step(&g, click(ui.confirmRanked));
+    step(&g, click(ui.startMatch));
     if (g.phase != .welcome) return error.NotReady;
     g.inn.profile = .{ .status = .ready, .offer = 19, .eligible = true };
-    step(&g, click(ui.closeTable));
-    step(&g, click(ui.host));
+    step(&g, click(ui.casualTab));
+    if (g.inn.mode != .online or g.inn.profile.offer != 0) return error.LeakedOffer;
+    step(&g, click(ui.startMatch));
     if (g.inn.ranked or g.net.offer != 0 or g.phase != .walk) return error.CasualOffer;
     g = .{ .phase = .welcome, .inn = .{ .mode = .entry, .profile = .{ .status = .ready, .offer = 19, .eligible = true } } };
     step(&g, click(ui.host));
     if (g.inn.mode != .entry) return error.StaleRankButton;
-    step(&g, click(ui.confirmRanked));
+    step(&g, click(ui.startMatch));
     if (!g.inn.ranked or g.net.offer != 19 or g.phase != .walk) return error.MissingOffer;
     g = .{ .phase = .welcome, .inn = .{ .mode = .gift, .profile = .{ .status = .ready, .period = 17 } } };
     step(&g, click(ui.checkIn));

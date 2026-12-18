@@ -43,13 +43,15 @@ pub const less = area(456, 106, 62, 60).padded(3, 9);
 pub const powerBar = area(d.viewport.cx, 106, 296, 62);
 pub const more = area(824, 106, 62, 60).padded(3, 9);
 pub const flick = area(954, 102, 156, 76).padded(10, 10);
-pub const mapChoice = area(494, 425, 264, 64).padded(10, 9);
-pub const gameChoice = area(494, 342, 264, 64).padded(10, 9);
+pub const casualTab = area(480, 278, 302, 64).padded(8, 7);
+pub const rankedTab = area(800, 278, 302, 64).padded(8, 7);
+pub const gameChoice = area(709, 357, 396, 60).padded(12, 6);
+pub const mapChoice = area(gameChoice.x, 431, gameChoice.w, gameChoice.h).padded(12, 6);
+pub const startMatch = area(d.viewport.cx, 544, 264, 70).padded(12, 12);
 pub const lanGame = area(494, 441, 264, 54).padded(10, 4);
 pub const layout = area(786, 441, 264, 54).padded(10, 4);
 pub const host = area(494, 523, 264, 64).padded(12, 11);
 pub const join = area(786, 523, 264, 64).padded(12, 11);
-pub const confirmRanked = area(d.viewport.cx, 523, 264, 64).padded(12, 11);
 pub const duo = area(1106, 640, 244, 62).padded(12, 11);
 pub const next = area(d.viewport.cx, 541, 310, 72).padded(12, 11);
 pub const rematch = area(d.viewport.cx, 520, 320, 70).padded(12, 6);
@@ -91,7 +93,7 @@ test "mobile targets cover the button trim without widening mouse clicks" {
     try expect(!stand.contains(1024, 685, true));
     try expect(!help.contains(1181, 54, true) and mute.contains(1181, 54, true));
     try expect(!host.contains(640, 523, true) and !join.contains(640, 523, true));
-    try expect(confirmRanked.contains(640, 523, false) and !confirmRanked.contains(host.x, host.y, true));
+    try expect(startMatch.contains(640, 523, false) and !startMatch.contains(host.x, host.y, true));
 }
 
 fn separated(a: Rect, b: Rect) bool {
@@ -102,11 +104,14 @@ fn separated(a: Rect, b: Rect) bool {
 test "neighboring mobile actions do not overlap" {
     const expect = @import("std").testing.expect;
     for ([_][2]Rect{
-        .{ account, quit },    .{ language, help },      .{ help, mute },
-        .{ closeTable, page }, .{ found(2), lanGame },   .{ found(3), layout },
-        .{ lanGame, layout },  .{ lanGame, host },       .{ layout, join },
-        .{ join, host },       .{ resumeWalk, account }, .{ leave, rematch },
-        .{ less, powerBar },   .{ powerBar, more },      .{ more, flick },
+        .{ account, quit },         .{ language, help },        .{ help, mute },
+        .{ closeTable, page },      .{ found(2), lanGame },     .{ found(3), layout },
+        .{ lanGame, layout },       .{ lanGame, host },         .{ layout, join },
+        .{ join, host },            .{ resumeWalk, account },   .{ leave, rematch },
+        .{ less, powerBar },        .{ powerBar, more },        .{ more, flick },
+        .{ closeTable, rankedTab }, .{ casualTab, rankedTab },  .{ casualTab, gameChoice },
+        .{ rankedTab, mapChoice },  .{ gameChoice, mapChoice }, .{ startMatch, gameChoice },
+        .{ startMatch, mapChoice }, .{ rankedTab, gameChoice },
     }) |pair| try expect(separated(pair[0], pair[1]));
     for (0..12) |i| {
         for (0..i) |j| try expect(separated(key(i), key(j)));

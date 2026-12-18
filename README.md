@@ -22,12 +22,12 @@ Ask the host for the game address before you start. A [Mac release](https://gith
 
 **At the door** · Sign in or choose **Register**. Pick a username of 3–32 letters (A–Z), digits, hyphens or underscores and a unique password of 15–128 characters. Keep both lines of the recovery code together in a safe place. The game shows it once. Confirm that you saved it to enter the tavern.
 
-Walk up to a stool and sit down. On Table I, the two selectors on the left belong to Casual. Choose a game first, then its map. Ranked draws both after four players match. Leave the table after play to stand up in the same aisle.
+Sit at Table I and choose **Casual** or **Ranked**. Casual opens first. You can switch tabs without joining a queue or losing your Casual picks. After a match, leave the table to stand up in the same aisle.
 
 | Where to sit | What happens there |
 | --- | --- |
-| **I · Casual** | Four players choose the same game and map. Entry is free. Practise on a fresh Crest board or wait at your chosen Riichi court. |
-| **I · Ranked** | One skill queue for four players. Check your rank and entry cost before confirming. The server picks an official game and map. |
+| **I · Casual** | Choose a game and map, then select **Play free**. Four players with the same picks share a table. You can practise Crest or wait at your chosen Riichi court. |
+| **I · Ranked** | Check your rank, balance and entry fee, then select **Join ranked**. Once four players match by skill, the server randomly picks an official game and map. |
 | **II · LAN** | Choose a game and map to host on the same Wi-Fi. Friends can join by nearby table or nine-digit code. Crest can start with two or three. Both games start automatically at four. |
 | **At the bar** | Open the calendar and select **Check in**. A tick marks your daily gift once the server confirms it. Stand up to explore again. |
 
