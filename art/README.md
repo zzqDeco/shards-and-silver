@@ -46,5 +46,17 @@ The two armatures use rigid parts. For the hand, keep parts parented to their bo
 | 9 | Flat | Palm against the door |
 | 17 | Point | Index pad on the crest rim |
 | 25 | Grip | Fingers around the tankard handle |
+| 33 | Cocked | Index arched against the rim at full power, other fingers tucked |
+| 41 | Extended | Index straight and thumb clear after release |
+
+The last two keys are the extremes of the flick. [The hand rig](../src/hands.zig)
+blends them using shot power and elapsed time from launch. Keep the index pad
+at 0.116 along the last bone's local Z axis. The wrist follows this point to
+hold the strike location fixed as the finger curls.
+
+![Three precision shots at 20, 55 and 100 percent power](../docs/crest-flick.webp)
+
+Mac practice table at one-eighth speed. Each shot uses the same contact and
+direction. The index straightens before the wrist follows through.
 
 The people file uses a six-second loop from frame 0 to 144. Match the first and last frames. The exporter samples breathing and glances every third frame. [The motion reader](../scripts/poses.py) resolves the hand bind offsets, and [the game](../src/rig.zig) interpolates the resulting local transforms. Arm reach, seating, the tray and cloth motion still respond to the game state. Inspect hand contact in the entry, the first drink and a pull before submitting a new pose.
