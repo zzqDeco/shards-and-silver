@@ -14,15 +14,16 @@ export fn referee_start(table: u32) c_int {
     return 0;
 }
 
-export fn referee_tick(input: *const wire.Move, out: *wire.Snapshot) c_int {
+export fn referee_tick(input: ?*const wire.Move, out: *wire.Snapshot) c_int {
+    if (input == null and g.phase != .aim) return -1;
     const dt = 1.0 / 20.0;
     g.contactCount = 0;
     g.time += dt;
     g.hit = @max(0, g.hit - 3 * dt);
     g.drop = @max(0, g.drop - dt);
     switch (g.phase) {
-        .aim => {
-            const m = input.*;
+        .aim => if (input) |move| {
+            const m = move.*;
             if (m.role == g.player + 1 and m.phase == @backingInt(r.State.aim) and
                 m.table == g.table and m.round == g.round and m.serial == g.totalShots and m.valid())
             {
@@ -33,6 +34,12 @@ export fn referee_tick(input: *const wire.Move, out: *wire.Snapshot) c_int {
                     g.net.launchSpin = body_spin(g.bodies[g.player].id);
                 }
             }
+        } else {
+            // Consume the turn without launching a body. Advance the serial
+            // so retries for this seat cannot fire on a later turn.
+            g.shots[g.player] += 1;
+            g.totalShots += 1;
+            g.advance();
         },
         .rolling => g.move(dt),
         // Leave four full seconds to read the awards after the reveal.

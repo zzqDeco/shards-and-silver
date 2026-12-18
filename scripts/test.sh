@@ -50,4 +50,4 @@ cd server
 go build -buildvcs=false -o "$SHARDS_SERVICE" .
 # The noninteractive release gate checks the player transport, one ranked
 # timeout, and both sides of a journal rollover with disposable accounts.
-go test -count=1 -v -run '^(TestProcessLedger|TestRankedTimeoutCommitAndReplay|TestPublishedStateSurvivesDirectorySyncError|TestJournal.*|TestPortableJournalWithPendingEntry|TestPrivateAuthority)$' .
+go test -count=1 -v -run '^(TestProcessLedger|TestRankedTimeoutCommitAndReplay|TestRankedMissedTurnAndReturn|TestRollingReconnect|TestPublishedStateSurvivesDirectorySyncError|TestJournal.*|TestPortableJournalWithPendingEntry|TestPrivateAuthority)$' .

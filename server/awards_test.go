@@ -114,7 +114,7 @@ func TestRankedReauthenticationAndTimeout(t *testing.T) {
 	s.sessions[1] = device.Session
 	c, id := s.seat(0)
 	c[1].CloseNow()
-	s.until(c[0], 'P')
+	s.waitMissing(1)
 	login := accountRequest(t, router, "login", device.Device, nil, 200)
 	if login.Active == nil || login.Active.Role != 2 || login.Active.Match != id || login.Active.Layout != 0 {
 		t.Fatal("no original seat after login")
@@ -124,14 +124,12 @@ func TestRankedReauthenticationAndTimeout(t *testing.T) {
 	}
 	s.sessions[1] = login.Session
 	c[1] = s.open(1, 'U', 0, id)
-	if s.until(c[1], 'S')[1] != 2 || s.until(c[0], 'P')[1] != 0 {
+	if s.until(c[1], 'S')[1] != 2 {
 		t.Fatal("wrong seat")
 	}
 	balances(t, a.book, ids, [seats]int64{5, 5, 5, 5})
 	c[1].CloseNow()
-	if s.until(c[0], 'P')[1] != 1 {
-		t.Fatal("missing pause")
-	}
+	s.waitMissing(1)
 	l.mu.Lock()
 	l.active.missingSince[1] = time.Now().Add(-l.grace)
 	l.mu.Unlock()

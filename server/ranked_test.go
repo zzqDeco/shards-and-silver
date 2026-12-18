@@ -224,6 +224,25 @@ func (s *arena) seat(layout byte) ([seats]*websocket.Conn, uint64) {
 	}
 	return c, id
 }
+
+// An observing player can now leave without broadcasting a pause. Synchronize
+// on the server seeing that specific socket close, not a timer on the client.
+func (s *arena) waitMissing(i int) {
+	s.Helper()
+	until := time.Now().Add(3 * time.Second)
+	for time.Now().Before(until) {
+		s.l.mu.Lock()
+		g := s.l.active
+		gone := g != nil && g.peers[i] == nil && !g.missingSince[i].IsZero()
+		s.l.mu.Unlock()
+		if gone {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	s.Fatalf("seat %d did not disconnect", i+1)
+}
+
 func TestRankedNativeMatch(t *testing.T) {
 	for layout := byte(0); layout < 2; layout++ {
 		s := withWorker(t)
@@ -233,17 +252,12 @@ func TestRankedNativeMatch(t *testing.T) {
 		bad[28] = 7
 		bad[64] = 18
 		s.send(c[0], bad)
-		s.until(c[1], 'P')
-		s.until(c[2], 'P')
-		s.until(c[3], 'P')
+		s.waitMissing(0)
 		if s.read(s.open(seats, 'U', layout, id))[0] != 'X' || s.read(s.open(0, 'U', layout, id+1))[0] != 'X' {
 			t.Fatal("seat stolen")
 		}
 		c[0] = s.open(0, 'U', layout, id)
 		s.until(c[0], 'S')
-		for _, p := range c {
-			s.until(p, 'P')
-		}
 		for i, p := range c {
 			move := make([]byte, moveBytes)
 			move[0], move[4], move[8] = byte(i+1), layout, 4
@@ -352,10 +366,19 @@ func TestLegacyTimeout(t *testing.T) {
 	s := withWorker(t)
 	s.l.grace = 50 * time.Millisecond
 	c, id := s.seat(0)
+	for i, p := range c {
+		move := make([]byte, moveBytes)
+		move[0], move[8] = byte(i+1), 4
+		s.send(p, move)
+	}
+	s.until(c[0], seats)
+	// Seat one must play inside the accelerated 50 ms aim clock. Otherwise
+	// its own timeout wins the race with seat two's disconnect budget.
+	s.send(c[0], openingShot())
 	c[1].CloseNow()
 	s.until(c[0], 'D')
 	if s.read(s.open(1, 'U', 0, id))[0] != 'X' || s.l.book.Receipts[id].Forfeits != 2 {
-		t.Fatal("timeout not final")
+		t.Fatalf("timeout not final, forfeits=%04b", s.l.book.Receipts[id].Forfeits)
 	}
 }
 
@@ -403,9 +426,9 @@ func TestRankedSlowSeat(t *testing.T) {
 		}
 	}
 	s.l.leave(slow)
-	for _, p := range c {
-		if s.until(p, 'P')[1] != 1 {
-			t.Fatal("disconnect did not pause")
+	for i, p := range c {
+		if b := s.read(p); len(b) != snapshotBytes || b[roleOffset] != byte(i+1) || b[28] != 4 {
+			t.Fatal("a missing observer stalled the table")
 		}
 	}
 	back := s.open(3, 'U', 0, id)
@@ -413,13 +436,67 @@ func TestRankedSlowSeat(t *testing.T) {
 		t.Fatal("resumed a different seat or table")
 	}
 	for _, p := range []*websocket.Conn{c[0], c[1], c[2], back} {
-		if s.until(p, 'P')[1] != 0 || len(s.read(p)) != snapshotBytes {
-			t.Fatal("did not resume physics")
+		if len(s.read(p)) != snapshotBytes {
+			t.Fatal("interrupted physics at rejoin")
 		}
 	}
 	if s.a.admissions != 1 {
 		t.Fatal("charged again")
 	}
+}
+
+func TestRankedMissedTurnAndReturn(t *testing.T) {
+	s := withWorker(t)
+	c, id := s.seat(0)
+	c[0].CloseNow()
+	s.waitMissing(0)
+	for i := 1; i < seats; i++ {
+		ready := make([]byte, moveBytes)
+		ready[0], ready[8] = byte(i+1), 4
+		s.send(c[i], ready)
+	}
+	first := s.until(c[1], seats)
+	if first[12] != 0 || first[28] != 4 || s.until(c[1], 'P')[1] != 1 {
+		t.Fatal("did not wait for the first seat")
+	}
+	start := time.Now()
+	ctx, cancel := context.WithTimeout(s.ctx, 7*time.Second)
+	defer cancel()
+	_, msg, err := c[1].Read(ctx)
+	if err != nil || !bytes.Equal(msg, []byte{'P', 0}) {
+		t.Fatal("turn did not resume", err)
+	}
+	elapsed := time.Since(start)
+	if elapsed < 4900*time.Millisecond || elapsed > 6*time.Second {
+		t.Fatalf("expected a five-second wait, got %v", elapsed)
+	}
+	second := s.read(c[1])
+	if len(second) != snapshotBytes || second[28] != 4 || second[12] != 1 ||
+		le.Uint32(second[32:]) != 1 || le.Uint32(second[80:]) != 1 ||
+		!bytes.Equal(first[132:snapshotBytes-8*36-4], second[132:snapshotBytes-8*36-4]) {
+		t.Fatal("missed turn launched a crest or failed to consume exactly one shot")
+	}
+	c[0] = s.open(0, 'U', 0, id)
+	if msg := s.until(c[0], 'S'); msg[1] != 1 || le.Uint64(msg[2:]) != id {
+		t.Fatal("seat was not reserved")
+	}
+	s.send(c[0], openingShot()) // stale release for the missed turn
+	next := openingShot()
+	next[0], next[12] = 2, 1
+	s.send(c[1], next)
+	for {
+		b := s.read(c[0])
+		if len(b) != snapshotBytes || b[12] != 1 || b[80] != 1 {
+			t.Fatal("stale release stole the turn")
+		}
+		if b[28] == 5 {
+			if b[32] != 2 || b[84] != 1 || s.a.admissions != 1 {
+				t.Fatal("incorrect shot or admission count")
+			}
+			break
+		}
+	}
+	t.Logf("missed turn after %v, original seat returned on serial 1", elapsed)
 }
 
 func TestRankedBacklogKeepsControlOrder(t *testing.T) {
@@ -551,6 +628,15 @@ func TestMacReplay(t *testing.T) {
 	t.Log(string(data))
 }
 
+func openingShot() []byte {
+	move := make([]byte, moveBytes)
+	move[0], move[8], move[40] = 1, 4, 1
+	le.PutUint32(move[20:], math.Float32bits(1))
+	le.PutUint32(move[28:], math.Float32bits(.36))
+	le.PutUint32(move[36:], math.Float32bits(.55))
+	return move
+}
+
 func TestRollingReconnect(t *testing.T) {
 	s := withWorker(t)
 	s.l.tick = 10 * time.Millisecond
@@ -561,52 +647,50 @@ func TestRollingReconnect(t *testing.T) {
 		s.send(p, move)
 	}
 	s.until(c[0], seats)
-	move := make([]byte, moveBytes)
-	move[0], move[8], move[40] = 1, 4, 1
-	le.PutUint32(move[20:], math.Float32bits(1))
-	le.PutUint32(move[28:], math.Float32bits(.36))
-	le.PutUint32(move[36:], math.Float32bits(.55))
-	s.send(c[0], move)
+	s.send(c[0], openingShot())
 	for {
 		if s.read(c[0])[28] == 5 {
 			break
 		}
 	}
 	c[1].CloseNow()
-	if s.until(c[0], 'P')[1] != 1 {
-		t.Fatal("not paused")
-	}
+	s.waitMissing(1)
 	if s.read(s.open(1, 'U', 1, id))[0] != 'X' || s.read(s.open(0, 'U', 0, id))[0] != 'U' {
 		t.Fatal("wrong layout or occupied seat")
 	}
-	snapshot := func() []byte {
-		s.l.mu.Lock()
-		defer s.l.mu.Unlock()
-		return bytes.Clone(s.l.active.frame)
-	}
-	time.Sleep(30 * time.Millisecond)
-	before := snapshot()
-	time.Sleep(50 * time.Millisecond)
-	if !bytes.Equal(before, snapshot()) || before[28] != 5 || before[32] != 1 {
-		t.Fatal("physics advanced while disconnected")
+	before := s.read(c[0])
+	after := s.read(c[0])
+	if len(before) != snapshotBytes || len(after) != snapshotBytes || before[28] != 5 || after[28] != 5 ||
+		after[32] != 1 || le.Uint32(after[116:]) <= le.Uint32(before[116:]) {
+		t.Fatal("rolling stopped or repeated when the observer dropped")
 	}
 	c[1] = s.open(1, 'U', 0, id)
 	msg := s.until(c[1], 'S')
-	if msg[1] != 2 || le.Uint64(msg[2:]) != id || s.until(c[1], 'P')[1] != 0 {
+	if msg[1] != 2 || le.Uint64(msg[2:]) != id {
 		t.Fatal("wrong rejoin")
 	}
-	before[roleOffset] = 2
-	if !bytes.Equal(s.read(c[1]), before) {
-		t.Fatal("lost exact pose")
+	current := s.read(c[1])
+	if len(current) != snapshotBytes || current[roleOffset] != 2 || current[32] != 1 ||
+		le.Uint32(current[116:]) < le.Uint32(after[116:]) {
+		t.Fatal("returning observer received a stale frame")
 	}
-	if b := s.read(c[1]); bytes.Equal(b, before) || b[32] != 1 {
-		t.Fatal("clock did not resume or shot repeated")
+	current[roleOffset] = 1
+	for !bytes.Equal(current, after) {
+		after = s.read(c[0])
+		if len(after) != snapshotBytes || le.Uint32(after[116:]) > le.Uint32(current[116:]) {
+			t.Fatal("rejoined seat diverged from the active player")
+		}
 	}
 }
 
 // Same identity, ledger and referee used by -players, with only the clock
 // accelerated. Exercise a cancelled match followed by a completed one.
 func TestPaidTable(t *testing.T) {
+	t.Run("connected", func(t *testing.T) { paidTable(t, false) })
+	t.Run("away-at-finish", func(t *testing.T) { paidTable(t, true) })
+}
+
+func paidTable(t *testing.T, awayAtFinish bool) {
 	path := os.Getenv("SHARDS_REFEREE")
 	if path == "" {
 		t.Skip("set SHARDS_REFEREE")
@@ -667,6 +751,10 @@ func TestPaidTable(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 	balances(t, a.book, ids, [seats]int64{10, 10, 10, 10})
+	// The shortened disconnect deadline only speeds up the empty-table refund.
+	l.mu.Lock()
+	l.grace = 120 * time.Second
+	l.mu.Unlock()
 	c, id := s.seat(0)
 	for i, client := range c {
 		m := make([]byte, moveBytes)
@@ -674,6 +762,7 @@ func TestPaidTable(t *testing.T) {
 		s.send(client, m)
 	}
 	var serial uint32
+	away := false
 	for {
 		b := s.read(c[0])
 		if b[0] == 'T' {
@@ -681,8 +770,16 @@ func TestPaidTable(t *testing.T) {
 				t.Fatal("placement missing")
 			}
 			for i, client := range c {
+				if away && i == 3 {
+					client = s.open(i, 'U', 0, id)
+					if s.until(client, 'S')[1] != 4 {
+						t.Fatal("unable to collect the original result")
+					}
+				}
 				if i != 0 {
-					s.until(client, 'T')
+					if receipt := s.until(client, 'T'); receipt[13] != 0 || le.Uint32(receipt[9:]) != 1 {
+						t.Fatal("an unexpired disconnect changed the result")
+					}
 				}
 				if s.read(client)[28] != 7 {
 					t.Fatal("no final")
@@ -690,8 +787,15 @@ func TestPaidTable(t *testing.T) {
 			}
 			break
 		}
-		for _, p := range c[1:] {
-			s.read(p)
+		for i := 1; i < seats; i++ {
+			if !away || i != 3 {
+				s.read(c[i])
+			}
+		}
+		if awayAtFinish && !away && b[28] == 6 && b[36] == 2 {
+			c[3].CloseNow()
+			s.waitMissing(3)
+			away = true
 		}
 		if b[28] != 4 || le.Uint32(b[32:]) != serial {
 			continue
@@ -705,6 +809,9 @@ func TestPaidTable(t *testing.T) {
 		serial++
 	}
 	entry := a.book.Receipts[id]
+	if awayAtFinish != away || entry.Forfeits != 0 {
+		t.Fatal("finish did not preserve all non-expired seats")
+	}
 	want := prizes(id, 5, entry.Result.Scores, 0)
 	for i := range want {
 		want[i] += 5

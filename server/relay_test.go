@@ -25,7 +25,7 @@ func TestRankedHandshakeIsolation(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	l := newLeague(ctx, a, a.book, "")
 	now := time.Now()
-	l.active = &contest{id: 12, ids: [seats]string{owner, "b", "c", "d"}, pausedAt: now}
+	l.active = &contest{id: 12, ids: [seats]string{owner, "b", "c", "d"}}
 	l.active.missingSince[0] = now
 	mux := tableRoutes(ctx, &floor{}, l)
 	h := httptest.NewServer(mux)

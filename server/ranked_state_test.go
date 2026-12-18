@@ -49,24 +49,20 @@ func TestRankedReleaseAndDeadline(t *testing.T) {
 	}
 }
 
-func TestRankedPauseAndIndependentBudget(t *testing.T) {
+func TestRankedSpectatorDropAndIndependentBudget(t *testing.T) {
 	l, c := aimingTable()
 	var shot [moveBytes]byte
 	shot[0], shot[8], shot[40] = 1, 4, 1
 	l.move(c.peers[0], shot[:])
 	l.leave(c.peers[1])
-	l.move(c.peers[0], shot[:])
-	if c.pending != [seats][moveBytes]byte{} {
-		t.Fatal("gesture crossed a pause")
+	if tick, ok := l.nextTick(c); !ok || tick == nil || tick.move != shot || len(c.peers[0].out) != 0 {
+		t.Fatal("observer loss erased a release or paused the aiming seat")
 	}
-	// Spend most of seat two's budget, then reconnect. Only the turn
-	// clock should get that time back.
-	c.pausedAt = time.Now().Add(-110 * time.Second)
-	c.missingSince[1] = c.pausedAt
+	c.missingSince[1] = time.Now().Add(-110 * time.Second)
 	old := c.deadline
 	back := rankedPeer(c.ids[1], 51)
-	if joined, retry := l.resume(back, 0, c.id); !joined || retry || c.deadline.Sub(old) < 110*time.Second {
-		t.Fatal("wrong seat or aim clock after resume")
+	if joined, retry := l.resume(back, 0, c.id); !joined || retry || c.deadline != old {
+		t.Fatal("observer rejoin changed the active turn clock")
 	}
 	if tick, ok := l.nextTick(c); !ok || tick == nil || tick.move != [moveBytes]byte{} {
 		t.Fatal("resume fired a discarded shot")
@@ -76,6 +72,64 @@ func TestRankedPauseAndIndependentBudget(t *testing.T) {
 	c.missingSince[1] = time.Now().Add(-11 * time.Second)
 	if tick, ok := l.nextTick(c); !ok || tick == nil || tick.lost != 1<<1 {
 		t.Fatal("rejoin reset the first seat's budget or penalized the recent dropout")
+	}
+}
+
+func TestRankedWaitBelongsToAimingSeat(t *testing.T) {
+	l, c := aimingTable()
+	l.leave(c.peers[1])
+	c.missingSince[1] = time.Now().Add(-40 * time.Second)
+	if tick, ok := l.nextTick(c); !ok || tick == nil || tick.skip {
+		t.Fatal("missing spectator held up turn one")
+	}
+	c.frame[12] = 1
+	if tick, ok := l.nextTick(c); !ok || tick != nil || c.pausedAt.IsZero() {
+		t.Fatal("did not start a fresh five-second wait on turn two")
+	}
+	if b := rankedPacket(t, c.peers[0], 'P'); b[1] != 1 {
+		t.Fatal("no turn wait notice")
+	}
+	l.leave(c.peers[2])
+	c.pausedAt = time.Now().Add(-4 * time.Second)
+	if tick, ok := l.nextTick(c); !ok || tick != nil {
+		t.Fatal("skipped early")
+	}
+	if joined, _ := l.resume(rankedPeer(c.ids[1], 51), 0, c.id); !joined || !c.pausedAt.IsZero() {
+		t.Fatal("other missing seat prevented the owner from resuming")
+	}
+	if b := rankedPacket(t, c.peers[0], 'P'); b[1] != 0 {
+		t.Fatal("missing resume notice")
+	}
+	if tick, ok := l.nextTick(c); !ok || tick == nil || tick.skip {
+		t.Fatal("skipped a player who returned in time")
+	}
+	l.leave(c.peers[1])
+	l.nextTick(c)
+	c.pausedAt = time.Now().Add(-5 * time.Second)
+	if joined, _ := l.resume(rankedPeer(c.ids[1], 51), 0, c.id); !joined {
+		t.Fatal("missed turn must not end the seat's reconnect window")
+	}
+	if tick, ok := l.nextTick(c); !ok || tick == nil || !tick.skip || tick.lost != 0 {
+		t.Fatal("a late rejoin reclaimed an expired turn")
+	}
+}
+
+func TestRankedReadyAndCommittedReleaseSurviveLoss(t *testing.T) {
+	l, c := aimingTable()
+	frame := c.frame
+	c.frame = nil
+	c.ready[1] = false
+	l.leave(c.peers[1])
+	if tick, ok := l.nextTick(c); !ok || tick == nil {
+		t.Fatal("the connected seats were ready")
+	}
+	l.publish(c, frame)
+	var shot [moveBytes]byte
+	shot[0], shot[8], shot[40] = 1, 4, 1
+	l.move(c.peers[0], shot[:])
+	l.leave(c.peers[0])
+	if tick, ok := l.nextTick(c); !ok || tick == nil || tick.move != shot || tick.skip {
+		t.Fatal("launch committed before the shooter disconnected was lost")
 	}
 }
 

@@ -127,7 +127,9 @@ func TestProcessLedger(t *testing.T) {
 	}
 	s.until(c[0], seats)
 	c[1].CloseNow()
-	s.until(c[0], 'P')
+	if frame := s.read(c[0]); len(frame) != snapshotBytes || frame[28] != 4 {
+		t.Fatal("disconnect paused the active seat")
+	}
 	if probe(2, 'U', id)[0] != 'U' {
 		t.Fatal("occupied seat was not retryable")
 	}
