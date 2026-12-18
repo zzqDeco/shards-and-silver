@@ -38,7 +38,7 @@ void key(SDL_Keycode code){
     if(SDL_PushEvent(&e)<0)throw std::runtime_error(SDL_GetError());
 }
 
-enum Phase { Bar, Code, Walk, Sit, Aim, Roll, Round, Final, Pay, Wait, Door, Return, Setting };
+enum Phase { Bar, Code, Walk, Sit, Aim, Roll, Round, Final, Wait=9, Door, Return, Setting };
 // Host elapsed times only. vk_begin includes the previous fence and image
 // acquisition. vk_frame records, submits and presents without waiting for a
 // readback. Neither interval measures GPU execution or display cadence.
@@ -58,7 +58,7 @@ struct HostProfile {
     }
     static const char *phase(const ObservedFrame &f){
         static constexpr const char *names[]={
-            "bar","code","walk","sit","aim","roll","round","final","pay","wait","door","return","setting"
+            "bar","code","walk","sit","aim","roll","round","final","reserved","wait","door","return","setting"
         };
         if(f.state==Wait){
             if(f.range==Setting)return "practice_setup";
@@ -413,20 +413,9 @@ struct Session {
             if(age==at(2.35f))return "09-ready";
             if(age==at(3.21f))return "09-practice";
             break;
-        case Pay:
-            if(age==at(1.04f))return "06-coin";
-            if(age==at(2.25f))return "06-grip";
-            if(age==at(2.34f))return "06-pass";
-            if(age==at(2.62f))return "06-receive";
-            if(age==at(3.25f))return "06-lift";
-            break;
         case Walk:
-            if(age==at(.78f))return "07-rise";
-            if(age==at(1.63f))return "07-turn";
-            if(age==at(1.92f))return "07-aisle";
-            if(age==at(2.42f))return "07-table";
-            if(age==at(2.91f))return "08-place";
-            if(age==at(3.21f))return "08-seated";
+            if(age==at(.20f))return "07-table";
+            if(age==at(.63f))return "08-seated";
             break;
         case Sit:
             if(age==at(.23f))return "10-arrive";
