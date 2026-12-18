@@ -210,6 +210,19 @@ fn command(g: *const r.Game, a: game.Action) label {
 fn actions(g: *const r.Game, in: d.Input) void {
     const m = &g.mahjong;
     const menu = Menu.make(m);
+    if (m.phase == 'r' and menu.count != 0) {
+        // Keep the remaining time next to the choices, even with three chi lines.
+        const top = menu.area(0);
+        const y = top.y - top.h / 2 - 12;
+        const accent: u32 = if (m.seconds < 4) red else jade;
+        fill(top.x - 111, y, 222, 6, ink, 242);
+        fill(top.x - 111, y, 222 * d.clamp(m.seconds / m.call_seconds), 6, accent, 255);
+        if (y > 128) {
+            var buf: [32]u8 = undefined;
+            cut(top.x, y - 19, 222, 34, ink, 230);
+            text(top.x, y - 19, 21, accent, fmt(&buf, "{s}   {d}", .{ say(g, "Call", "鸣牌"), @as(u32, @intFromFloat(@ceil(m.seconds))) }) catch unreachable);
+        }
+    }
     for (menu.rows[0..menu.count], 0..) |a, i| {
         const target = menu.area(i);
         const x = target.x;
@@ -302,7 +315,7 @@ fn sidebar(g: *const r.Game) void {
     fitted(111, 140, 22, 124, paper, title);
     text(206, 139, 30, accent, fmt(&buf, "{d}", .{@as(u32, @intFromFloat(@ceil(remaining)))}) catch unreachable);
     fill(52, 168, 178, 4, 0x58443f, 255);
-    fill(52, 168, 178 * d.clamp(remaining / (if (reacting) @as(f32, 6) else 20)), 4, accent, 255);
+    fill(52, 168, 178 * d.clamp(remaining / (if (reacting) m.call_seconds else 20)), 4, accent, 255);
 
     const n = std.mem.findScalar(u8, &m.dora, 255) orelse m.dora.len;
     if (n != 0) {

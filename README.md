@@ -49,7 +49,7 @@ Use the same protocol 11 build on a trusted private IPv4 subnet with access to T
 Choose **Riichi East** and either **Jade Court** or **Ember Court** on Table I for a casual match or Table II to host on LAN. For LAN, all four players need 0.3.1 or later. The two courts use the same rules. Your hand is at the bottom. The center shows the four winds. Only you can see your concealed tiles.
 
 1. On your turn, select a tile. Tap it again or choose **Discard**. To declare riichi, choose **Riichi** first, then select a legal discard.
-2. When another player discards, the right side shows your legal calls. Choose a sequence, a set, a winning claim or **Pass**. You have six seconds to respond.
+2. When another player discards, the right side shows your legal calls. Choose a sequence, a set, a winning claim or **Pass**. You have ten seconds to respond.
 3. Start with 25,000 points each. Play through East 4, including dealer repeats. Highest final points win. The [house rules](docs/table-games.md#riichi-east) cover payments, draws and disconnects.
 
 Use matching builds of the client and the online service. Older ranked queues accepting a map choice cannot seat this client.
