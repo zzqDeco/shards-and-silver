@@ -6,6 +6,7 @@ const r = @import("rules.zig");
 const m = @import("models.zig");
 const gesture = @import("controls.zig");
 const catalog = @import("table_catalog.zig");
+const nextChoice = @import("inn.zig").nextChoice;
 const view = d.viewport;
 const fl = d.fl;
 const fill = d.fill;
@@ -355,7 +356,11 @@ fn welcome(g: *const r.Game, in: d.Input) void {
             }
             const zh = g.locale() == .zh;
             choice(in, ui.lanGame, catalog.gameTitle(g.nextTable, zh));
-            choice(in, ui.layout, catalog.title(g.nextTable, zh));
+            if (nextChoice(g.nextTable, .map, .lan) != null) {
+                choice(in, ui.layout, catalog.title(g.nextTable, zh));
+            } else if (catalog.isRiichi(g.nextTable)) {
+                fitted(ui.layout.x, ui.layout.y, 21, ui.layout.w, paper, w.eastSetup);
+            }
             button(in, ui.host, w.host);
             button(in, ui.join, w.manual);
         },
@@ -405,9 +410,13 @@ fn onlineTable(g: *const r.Game, in: d.Input) void {
         const zh = g.locale() == .zh;
         const configured = @import("online.zig").configured();
         text(420, ui.gameChoice.y, 23, jade, w.gameLabel);
-        text(420, ui.mapChoice.y, 23, jade, w.mapLabel);
         choice(in, ui.gameChoice, catalog.gameTitle(g.choice, zh));
-        choice(in, ui.mapChoice, catalog.title(g.choice, zh));
+        if (nextChoice(g.choice, .map, .casual) != null) {
+            text(420, ui.mapChoice.y, 23, jade, w.mapLabel);
+            choice(in, ui.mapChoice, catalog.title(g.choice, zh));
+        } else if (catalog.isRiichi(g.choice)) {
+            fitted(view.cx, ui.mapChoice.y, 22, 636, honey, w.eastPoints);
+        }
         const preview = !configured and catalog.isRiichi(g.choice);
         fitted(view.cx, 481, 21, 636, paper, if (configured) w.matchmaking else if (preview) w.door.offline else w.offline);
         button(in, ui.startMatch, if (configured) w.casualStart else if (preview) w.previewCourt else w.practice);
@@ -785,9 +794,8 @@ pub fn draw(g: *const r.Game, in: d.Input) void {
         back(in, g.words().tavern);
         mute(g, in);
         const zh = g.locale() == .zh;
-        plaque(view.cx, 622, 640, 54, brass);
-        fitted(505, 621, 22, 306, honey, catalog.gameTitle(g.tableKey(), zh));
-        fitted(780, 621, 22, 188, paper, catalog.title(g.tableKey(), zh));
+        plaque(view.cx, 622, 340, 54, brass);
+        fitted(view.cx, 621, 22, 306, honey, catalog.gameTitle(g.tableKey(), zh));
         return;
     }
     if (g.riichi() and g.phase != .returning) return @import("riichi_ui.zig").draw(g, in);

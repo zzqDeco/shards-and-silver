@@ -55,8 +55,6 @@ func TestNativeEast(t *testing.T) {
 				}
 				if mode == "ranked" {
 					args = append(args, "--ranked")
-				} else {
-					args = append(args, "--second")
 				}
 				cmd := exec.CommandContext(ctx, "../build/macosx/Shards-test", args...)
 				cmd.Env = append(os.Environ(), "SHARDS_ONLINE_URL="+strings.Replace(listener.URL, "http:", "ws:", 1)+playPath)
@@ -79,10 +77,7 @@ func TestNativeEast(t *testing.T) {
 			if t.Failed() {
 				return
 			}
-			key := 2
-			if mode == "casual" {
-				key = 3
-			}
+			const key = 2
 			var seated [seats]bool
 			for _, name := range []string{"east", "south", "west", "north"} {
 				p := filepath.Join(root, mode, name)

@@ -11,16 +11,16 @@ const randomTable byte = 255
 const tableCount = 4
 
 type tableEntry struct {
-	gameID, mapID, source, rules string
-	ruleVersion, builtin         byte
-	lan, casual, ranked          bool
+	gameID, mapID, source, rules   string
+	ruleVersion, builtin, matchKey byte
+	lan, casual, ranked            bool
 }
 
 var tableCatalog = [tableCount]tableEntry{
-	{"crest", "gatehouse", "official", "crest_three_rounds", 1, 0, true, true, true},
-	{"crest", "twin_span", "official", "crest_three_rounds", 1, 1, true, true, true},
-	{"riichi", "jade_court", "official", "riichi_east", 1, 2, true, true, true},
-	{"riichi", "ember_court", "official", "riichi_east", 1, 3, true, true, true},
+	{"crest", "gatehouse", "official", "crest_three_rounds", 1, 0, 0, true, true, true},
+	{"crest", "twin_span", "official", "crest_three_rounds", 1, 1, 1, true, true, true},
+	{"riichi", "jade_court", "official", "riichi_east", 1, 2, 2, true, true, true},
+	{"riichi", "ember_court", "official", "riichi_east", 1, 2, 2, true, true, true},
 }
 
 func tableInfo(key byte) tableEntry {
@@ -45,7 +45,7 @@ func rankedTable(key byte) bool {
 // Give each game equal weight even when their map counts differ.
 var rankedPools = [...][]byte{
 	{0, 1}, // crest
-	{2, 3}, // riichi
+	{2},    // riichi
 }
 
 func pickRankedTable() byte {

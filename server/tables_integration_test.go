@@ -16,7 +16,7 @@ import (
 // table's encoder. No test player gets to inspect the referee's hand or wall.
 type eastTable struct {
 	*arena
-	key      byte
+	keys     [seats]byte
 	clients  [seats]*websocket.Conn
 	views    [seats][]byte
 	receipts [seats][]byte
@@ -41,8 +41,8 @@ func (g *eastTable) next(i int, serial uint32) []byte {
 			}
 			g.receipts[i] = b
 			continue
-		case len(b) != 512 || string(b[:3]) != "MJ\x01" || b[3] != g.key || b[20] != byte(i+1):
-			g.Fatalf("map %d seat %d: unexpected packet (%d bytes)", g.key, i+1, len(b))
+		case len(b) != 512 || string(b[:3]) != "MJ\x01" || b[3] != g.keys[i] || b[20] != byte(i+1):
+			g.Fatalf("map %d seat %d: unexpected packet (%d bytes)", g.keys[i], i+1, len(b))
 		}
 		seq := le.Uint32(b[4:])
 		if seq+1 == serial || (b[8] != 'e' && le.Uint16(b[24:]) > 0) {
@@ -101,7 +101,7 @@ func (g *eastTable) play() {
 			continue
 		}
 		move := make([]byte, moveBytes)
-		move[0], move[4], move[8] = byte(i+1), g.key, 'J'
+		move[0], move[4], move[8] = byte(i+1), g.keys[i], 'J'
 		copy(move[12:16], b[4:8])
 		// Take a legal win, call or declaration in preference to a discard.
 		const priority = "twpckardx"
@@ -180,6 +180,9 @@ func TestEastCutoff(t *testing.T) {
 func TestCasualLastSeatAtCapacity(t *testing.T) {
 	s := isolated(t, "")
 	for key := range byte(tableCount) {
+		if tableInfo(key).matchKey != key || !casualTable(key) {
+			continue
+		}
 		var waiting []*websocket.Conn
 		for i := range seats - 1 {
 			waiting = append(waiting, s.open(i, 'S', key, 0))
@@ -197,22 +200,20 @@ func TestCasualLastSeatAtCapacity(t *testing.T) {
 
 func TestEastCasualTables(t *testing.T) {
 	s := isolated(t, "")
-	games := []eastTable{{arena: s, key: 2}, {arena: s, key: 3}}
-	for i := 0; i < seats-1; i++ {
-		for k := range games {
-			g := &games[k]
-			g.clients[i] = s.open(i, 'S', g.key, 0)
-			for _, c := range g.clients[:i+1] {
-				if b := s.read(c); !bytes.Equal(b, []byte{'W', byte(i + 1)}) {
-					t.Fatalf("casual map %d mixed queues: %v", g.key, b)
+	// Both wire keys occupy the same four places. Exercise each key as
+	// the last arrival, plus complete tables of unmodified clients.
+	for _, keys := range [][seats]byte{{2, 3, 2, 3}, {3, 2, 3, 2}, {2, 2, 2, 2}, {3, 3, 3, 3}} {
+		g := &eastTable{arena: s, keys: keys}
+		for i, key := range keys {
+			g.clients[i] = s.open(i, 'S', key, 0)
+			if i < seats-1 {
+				for _, c := range g.clients[:i+1] {
+					if b := s.read(c); !bytes.Equal(b, []byte{'W', byte(i + 1)}) {
+						t.Fatalf("Riichi players split across queues for %v: %v", keys, b)
+					}
 				}
 			}
 		}
-	}
-	// Both queues can wait concurrently. The server has one live table.
-	for k := range games {
-		g := &games[k]
-		g.clients[seats-1] = s.open(seats-1, 'S', g.key, 0)
 		for i, c := range g.clients {
 			if b := s.read(c); !bytes.Equal(b, []byte{'S', byte(i + 1)}) {
 				t.Fatal("casual seat", i+1, b)
@@ -278,7 +279,7 @@ func TestRankedEastMatch(t *testing.T) {
 	}
 	const key byte = 3
 	clients, id := s.seat(key)
-	g := eastTable{arena: s, key: key, clients: clients}
+	g := eastTable{arena: s, keys: [seats]byte{key, key, key, key}, clients: clients}
 	g.receive(1)
 	// Disconnect the dealer before the first discard. Only the original
 	// table key can reclaim the same private hand and action list.

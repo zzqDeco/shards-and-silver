@@ -54,17 +54,7 @@
       "game": "riichi",
       "rule_version": 1,
       "builtin": "riichi_jade",
-      "title": {"en": "Jade Court", "zh": "青玉庭"},
-      "modes": ["lan", "casual", "ranked"]
-    },
-    {
-      "key": 3,
-      "id": "ember_court",
-      "source": "official",
-      "game": "riichi",
-      "rule_version": 1,
-      "builtin": "riichi_ember",
-      "title": {"en": "Ember Court", "zh": "赤枫庭"},
+      "title": {"en": "Tavern Table", "zh": "酒馆木桌"},
       "modes": ["lan", "casual", "ranked"]
     }
   ]
