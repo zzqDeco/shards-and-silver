@@ -44,11 +44,11 @@ Use the same protocol 11 build on a trusted private IPv4 subnet with access to T
 
 ## Riichi East
 
-![A player's view of the tile rack, discards and calls on Jade Court](docs/riichi.webp)
+![Tiles standing on the felt at Jade Court, with a chance to call Pon](docs/riichi.webp)
 
-Choose **Riichi East** and either **Jade Court** or **Ember Court** on Table I for a casual match or Table II to host on LAN. For LAN, all four players need 0.3.1 or later. The two courts use the same rules. Tap your concealed tiles directly on the near edge of the table. The center shows the four winds. Only you can see your concealed tiles.
+Choose **Riichi East** on Table I for a casual match or Table II to host on LAN. **Jade Court** and **Ember Court** use the same rules. For LAN, all four players need 0.3.1 or later. Your hand stands on the felt facing you. Other players see the backs.
 
-1. On your turn, select a tile. Tap it again or choose **Discard**. To declare riichi, choose **Riichi** first, then select a legal discard.
+1. On your turn, tap a tile on its face or top edge. It slides toward you. Tap it again or choose **Discard** to play it. To declare riichi, choose **Riichi** first, then select a legal discard.
 2. A chime tells you when you can claim a tile. Choose a call or **Pass** on the right within ten seconds. The caller’s crest appears once the referee resolves all claims. Follow the tile from the river to the exposed set.
 3. Start with 25,000 points each. Play through East 4, including dealer repeats. Highest final points win. The [house rules](docs/table-games.md#riichi-east) cover payments, draws and disconnects.
 
