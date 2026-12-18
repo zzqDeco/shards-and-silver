@@ -19,7 +19,7 @@ high. The hand, wall and discards all use this scale.
 I used [a seated view of a game](https://ameblo.jp/1976111323/entry-12806278646.html)
 and [a close view of a call](https://note.com/y8t2r/n/nff403362cb4b)
 to judge the spacing, the narrow band of colour on the back and the size
-of the tiles against a finger. The 3.2 mm amber layer, 0.14 mm gap and
+of the tiles against a finger. The 3.2 mm jade green back, 0.14 mm gap and
 0.32 mm recess are modelling choices. The photos are references only.
 
 The [Blender file](ivory.blend) contains the shell, a flush cap for hidden
