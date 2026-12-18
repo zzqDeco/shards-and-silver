@@ -2,6 +2,7 @@ const layout = @import("layout.zig");
 // South entrance to the Argent Hart. The exterior faces +Z. The door and
 // the traveller's hand share the same hinge in journey.zig.
 const d = @import("draw.zig");
+const art = @import("art.zig");
 const m = @import("models.zig");
 const r = @import("rules.zig");
 const journey = @import("journey.zig");
@@ -14,69 +15,8 @@ const pi = d.pi;
 const black = 0x201729;
 const iron = 0x344156;
 const brass = 0xbc7637;
-const gold = 0xedb35d;
 const timber = 0x492321;
 const stone = [_]u32{ 0x685a62, 0x64525a, 0x685258, 0x756468, 0x786368, 0x605366 };
-
-fn hinge(t: T, length: f32) void {
-    rect(t, length * 0.5, 0, 0, length, 0.17, 0.057, iron, .metal);
-    rect(t, length * 0.5, 0.066, 0.029, length - 0.027, 0.021, 0.013, 0x7c8695, .metal);
-    box(t.move(length, 0, 0).roll(pi / 4), 0.222, 0.222, 0.069, iron, .metal);
-    for ([_]f32{ 0.176, 0.72, length }) |x|
-        box(t.move(x, 0, 0.046).roll(pi / 4), 0.071, 0.071, 0.049, gold, .brass);
-    for (r.sides) |s| {
-        box(t.move(0.421, 0.137 * s, 0).roll(0.514 * s), 0.593, 0.078, 0.053, iron, .metal);
-        box(t.move(0.732, 0.283 * s, 0).roll(pi / 4), 0.112, 0.112, 0.066, iron, .metal);
-        rect(t, 0.732, 0.283 * s, 0.041, 0.055, 0.055, 0.027, brass, .brass);
-    }
-}
-
-fn latch(t: T) void {
-    box(t.roll(pi / 4), 0.408, 0.408, 0.062, iron, .metal);
-    cyl(t.move(0, 0, 0.044).pitch(pi / 2), 0.173, 0.076, 10, brass, .brass);
-    cyl(t.move(0, 0, 0.093).pitch(pi / 2), 0.112, 0.084, 8, gold, .brass);
-    const ring = t.move(0, -0.219, 0.123).pitch(pi / 2);
-    for (0..12) |i| {
-        const link = ring.yaw(fl(i) * pi / 6);
-        box(link.move(0.212, 0, 0), 0.061, 0.073, 0.124, brass, .brass);
-    }
-    rect(t, 0, -0.39, 0.002, 0.139, 0.515, 0.035, iron, .metal);
-    rect(t, 0, -0.547, 0.029, 0.027, 0.109, 0.023, black, .flat);
-}
-
-fn leaf(t: T) void {
-    // The outer face of the boards lies .11 from the pivot. The free
-    // palm meets bare wood above the latch, below the grille.
-    rect(t, 1.65, 2.91, 0, 3.281, 5.764, 0.171, black, .wood);
-    const oak = [_]u32{ 0x955232, 0x864324, 0x8e4929, 0xa05a32, 0x90462a };
-    for (0..10) |i| {
-        const stave = t.move((fl(i) + 0.5) * 0.33, 2.91, 0);
-        box(stave, 0.321, 5.754, 0.22, oak[i % oak.len], .beam);
-        rect(stave, -0.152, 0, 0.108, 0.013, 5.746, 0.009, 0xc27844, .beam);
-    }
-    for ([_]f32{ 0.688, 2.51, 5.006 }, 0..) |y, i| {
-        cyl(t.move(0, y, 0), 0.124, 0.625, 8, iron, .metal);
-        for (r.sides) |s| cyl(t.move(0, y + s * 0.271, 0), 0.136, 0.073, 8, brass, .brass);
-        hinge(t.move(0, y, 0.133), if (i == 1) 1.279 else 2.345);
-        rect(t, 1.65, y, -0.161, 3.25, 0.254, 0.121, timber, .wood);
-        for (0..5) |k| rect(t, 0.188 + fl(k) * 0.721, y, -0.225, 0.075, 0.075, 0.035, brass, .brass);
-    }
-    box(t.move(1.65, 1.59, -0.155).roll(0.474), 3.293, 0.225, 0.103, timber, .wood);
-    for (r.sides) |s| {
-        const face = t.move(1.65, 4.367, 0.116 * s).yaw(if (s < 0) pi else 0);
-        box(face, 1.649, 0.832, 0.059, iron, .metal);
-        rect(face, 0, 0, 0.042, 1.532, 0.704, 0.031, brass, .brass);
-        rect(face, 0, 0, 0.061, 1.408, 0.567, 0.023, if (s > 0) 0xffa13d else 0x385f7f, .lit);
-        for (0..5) |i| {
-            const x = fl(i) * 0.296 - 0.592;
-            for (r.sides) |sign| box(face.move(x, 0, 0.084).roll(sign * 0.426), 0.038, 0.662, 0.047, black, .metal);
-        }
-        for (r.sides) |side| rect(face, 0.759 * side, 0, 0.073, 0.082, 0.807, 0.052, iron, .metal);
-        latch(t.move(2.80, 2.85, s * 0.134).yaw(if (s < 0) pi else 0));
-    }
-    rect(t, 1.65, 0.183, 0, 3.268, 0.282, 0.25, iron, .metal);
-    for (0..7) |i| rect(t, 0.208 + fl(i) * 0.48, 0.196, 0.14, 0.046, 0.045, 0.034, brass, .brass);
-}
 
 // Small leaded windows are cut into the cellar frontage. Heavy shutters
 // leave just enough amber light to find the sign from the lane.
@@ -115,7 +55,7 @@ fn innSign(t: T, time: f32) void {
 
 fn street(g: *const r.Game) void {
     const wall = layout.facade;
-    // Rain-dark cobbles, broken rows and slivers of reflected window light.
+    // Snowmelt catches the light of the inn on the clear path between drifts.
     rect(wall, 0, -2.587, 4.4, 22, 0.217, 9.81, black, .stone);
     for (0..14) |row| for (0..18) |i| {
         const n = row * 18 + i;
@@ -145,15 +85,6 @@ fn street(g: *const r.Game) void {
         const scale: f32 = if (s < 0) 0.711 else 0.845;
         m.lamp(lamp.scale(scale), g.clock);
         rect(lamp, 0, 2.814 * scale, -0.291, 0.118, 0.115, 1.33, iron, .metal);
-        for (0..9) |i| {
-            const p = wall.move(1.886 * s, fl(i) * 0.659 - 2.141, 0.016);
-            box(p, 0.477 + 0.108 * fl(i % 2), 0.626, 0.545, stone[i % stone.len], .stone);
-        }
-        for (0..6) |i| {
-            const a = (fl(i) + 0.5) * pi / 12;
-            const p = wall.move(2.044 * s * @cos(a), 3.146 + 1.204 * @sin(a), 0.164).roll(s * a);
-            box(p, 0.578, 0.503, 0.667, stone[(i + 2) % stone.len], .stone);
-        }
     }
     rect(wall, 0, 4.653, 0.344, 22, 0.432, 0.791, timber, .wood);
     rect(wall, 0, 5.724, 0.619, 22, 1.873, 0.437, 0x554553, .plaster);
@@ -162,11 +93,13 @@ fn street(g: *const r.Game) void {
         rect(wall, x, 4.739, 0.976, 0.176, 0.434, 1.11, 0x362434, .beam);
         rect(wall, x, 5.66, 0.778, 0.142, 1.711, 0.187, timber, .beam);
     }
-    box(wall.move(0, 5.369, 1.317).pitch(0.382), 22, 0.256, 3.05, 0x363448, .wood);
+    art.draw(wall, .house_winter);
+    art.draw(wall, .house_wain);
     innSign(wall.move(-3.888, 1.394, 1.127).scale(0.693), g.clock);
-    for ([_]d.V{ d.v(-4.364, -2.435, 1.94), d.v(-5.466, -2.433, 1.14), d.v(4.046, -2.443, 1.294) }) |p| m.barrel(wall.move(p[0], p[1], p[2]));
+    m.barrel(wall.move(-4.582, -2.435, 1.94));
+    m.barrel(wall.move(-5.496, -2.433, 1.14));
     // The alley turns on each side. A roof and two returns fill the outer
-    // corners of the wide phone frame and stop the rain at the eaves.
+    // corners of the wide phone frame and protect the entrance from the snow.
     for (r.sides) |s| {
         const side = wall.move(6.88 * s, 0, 5.783).yaw(-s * 1.35);
         box(side, 6.91, 12.8, 0.413, 0x373145, .stone);
@@ -175,12 +108,15 @@ fn street(g: *const r.Game) void {
         rect(side, 0, 0.822, 0.401, 6.98, 0.24, 0.423, timber, .wood);
     }
     rect(wall, 0, 7.145, 0, 25, 2.679, 0.743, 0x1c2234, .stone);
+    // Snow drifts across the end of the awning, outside the hinge sweep.
     for (0..112) |i| {
         const k = d.rand(17 * i);
-        const y = @mod(7.09 * d.rand(5 * i) + g.clock * (6.66 + 1.93 * k), 7.09);
-        const rain = wall.move((d.rand(i * 7) - 0.5) * 12.73 - y * 0.167, 4.67 - y, 2.363 + d.rand(11 * i) * 3.916);
-        if (d.dot(rain.p - d.scene.eye, d.scene.front) > 1.1)
-            box(rain.roll(-0.166), 0.013, 0.142 + k * 0.172, 0.011, 0x4e6781, .lit);
+        const y = @mod(7.09 * d.rand(5 * i) + g.clock * (1.04 + 0.68 * k), 7.09);
+        const wind = 0.187 * @sin(0.86 * g.clock + 7.1 * k) + 0.069 * @sin(3.14 * y);
+        const snow = wall.move((d.rand(i * 7) - 0.5) * 12.73 - y * 0.153 + wind, 4.67 - y, 2.94 + d.rand(11 * i) * 3.34);
+        if (d.dot(snow.p - d.scene.eye, d.scene.front) <= 1.1) continue;
+        const size = 0.014 + k * 0.022;
+        box(snow.roll(0.61 * y + k), size, size, 0.62 * size, if (k > 0.6) 0xc1d8ec else 0x859dbe, .lit);
     }
 }
 
@@ -194,6 +130,6 @@ pub fn door(g: *const r.Game) void {
         rect(frame, 1.694 * s, 0.531, 0.195, 0.103, 5.982, 0.149, black, .beam);
         for ([_]f32{ -1.94, 0.19, 2.324 }) |y| rect(frame, 1.89 * s, y, -0.057, 0.465, 0.182, 0.705, iron, .metal);
     }
-    leaf(journey.door(g));
+    art.draw(journey.door(g), .house_mainleaf);
     if (g.phase == .opening and d.scene.eye[2] > layout.south - 0.42) street(g);
 }

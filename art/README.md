@@ -1,0 +1,35 @@
+# Editing the tavern
+
+The game reads the exported [GLBs and shared pixel atlas](../src/art/) at build time.
+A normal Mac or iPhone build needs no Blender installation.
+
+| Source | Contents |
+| --- | --- |
+| [pieces](pieces.blend) | One- and three-point silver, four reliefs, the die and the tankard |
+| [relic](relic.blend) | Broken sword, guard and splintered wood at the point of impact |
+| [timber](timber.blend) | The piers, arch and bridge span for both tables |
+| [furniture](furniture.blend) | Oak tables, stools, the L-shaped counter, taps, bottles and cup rack |
+| [house](house.blend) | Entrance, winter cart, roof trusses, windows, hearth and hanging lights |
+| [dressings](dressings.blend) | Casks, candles, carved posts and banners |
+
+## Change a model
+
+1. Open a source file in Blender 4.5. Select a mesh in the Outliner and use **Frame Selected**. Overlays are hidden for the initial view. Use the viewport Overlays control to show them.
+2. Edit vertices in local space. The pivot locates the mesh on its hinge, table, body or hand. The editor arranges static objects for inspection. Only the mesh coordinates travel to the game.
+3. Save the source and run the exporter from the repository root. For example, to change the tankard, run the following commands.
+
+```sh
+blender --background art/pieces.blend --python-exit-code 1 --python art/export.py
+scripts/build.sh test
+python3 scripts/replay.py --duo
+```
+
+Review the close-ups at the bar and during a shot. Run `scripts/test.sh` to check the blade, handles and moving pieces against their gameplay coordinates. Commit the source and its matching GLB together.
+
+## Geometry and paint
+
+Mesh names become Zig identifiers. Keep them unique and use lower-case letters, digits and underscores. The exporter maps Blender Z up to game Y up. Apply rotation and scale before rigging. Each face needs a flat normal, one vertex color across the face and a UV map into [patina.png](../src/art/patina.png).
+
+The 256 × 256 atlas uses sixteen 64-pixel tiles. Color supplies the base paint and the atlas adds grain, thread or wear. A material name matches a surface in [draw.zig](../src/draw.zig). The `@` prefix lets the game tint that material for a house or a light. The zero UV pair is reserved for untextured geometry. Each Blender file packs its own copy of the atlas. After changing the PNG, replace the packed image in each source, save it and re-export every pack.
+
+[pack_art.py](../scripts/pack_art.py) accepts the uncompressed glTF 2.0 subset produced by [export.py](export.py). It validates the shared image and writes platform-local mesh data, a Zig index and one texture for Vulkan. Jolt uses separate [gameplay shapes](../src/shapes.zig). Changing the art cannot resize a collider.

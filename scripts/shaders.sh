@@ -4,6 +4,7 @@ cd "$(dirname "$0")/.."
 d=build/${1:-macosx}
 mkdir -p "$d"
 scripts/generate.sh "$d"
+python3 -B scripts/pack_art.py "$d"
 shaders=(shadow.vert world.vert world.frag ui.vert ui.frag)
 for f in "${shaders[@]}"; do
   if [[ "shaders/$f" -nt "$d/$f.spv" || "$d/layout.glsl" -nt "$d/$f.spv" ||

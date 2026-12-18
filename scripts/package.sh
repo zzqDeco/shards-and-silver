@@ -25,6 +25,8 @@ mv "$work/mac.zip" "$out/Shards-$version-macOS-arm64.zip"
 python3 - "$out/Shards-$version-iOS-source.zip" <<'PY'
 import sys,zipfile,pathlib
 roots=['src','scripts','shaders','ios','tests','macos','docs','Shards.xcodeproj','project.yml','LICENSE','ThirdPartyNotices.txt','README.md','CONTRIBUTING.md','Play.command']
+# Keep the editable sources next to the GLBs without including Blender backups.
+roots.extend(['art/README.md', 'art/export.py', *sorted(pathlib.Path('art').glob('*.blend'))])
 with zipfile.ZipFile(sys.argv[1],'w',zipfile.ZIP_DEFLATED) as out:
     for name in roots:
         node=pathlib.Path(name)

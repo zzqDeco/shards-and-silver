@@ -5,8 +5,10 @@ layout(location=0) in vec3 pos;
 layout(location=1) in vec3 n;
 layout(location=2) in vec4 tint;
 layout(location=3) flat in float mat;
+layout(location=4) in vec2 atlasUV;
 layout(push_constant) uniform Scene {vec4 eye,right,up,front,key,fill;} c;
 layout(binding=2) uniform sampler2D sun;
+layout(binding=4) uniform sampler2D paint;
 layout(location=0) out vec4 outColor;
 
 float hash(vec2 p) {
@@ -122,6 +124,9 @@ void main(){
     float dist=length(V);
     vec3 view=V/dist;
     vec3 rgb=tint.rgb;
+    // Painted grain stays attached to moving pieces. The neutral swatch is 204.
+    bool painted=any(notEqual(atlasUV,vec2(0.)));
+    if(painted) rgb*=textureLod(paint,atlasUV,0.).rgb/.8;
     float t=c.eye.w;
     // The street has its own lighting, but the air between eye and glass
     // carries the same mist and lantern glow as the surrounding frame.
@@ -139,7 +144,7 @@ void main(){
         outColor=vec4(mix(tint.rgb,vec3(1.,.76,.32),.12),tint.a);
         return;
     } else if(mat!=LIT){
-        vec3 base=surface(pos,tint.rgb,span);
+        vec3 base=painted?rgb:surface(pos,tint.rgb,span);
         float fire=lantern(firePoint-pos)*(4.8+.16*sin(t*6.)+.09*sin(t*11.));
         float bar=0.;
         for(int i=0;i<backLights.length();i++)bar+=lantern(backLights[i]-pos);

@@ -1,5 +1,10 @@
 // Vulkan 1.1. Fixed light-space depth, shaded world, then contact shading and UI.
 #include "spirv.h"
+#include "art_pixels.h"
+constexpr uint32_t paintSide=256;
+static_assert(sizeof(artPixels)==paintSide*paintSide*4);
+// Glyphs occupy the front of the staging buffer. The fixed RGBA atlas follows.
+constexpr VkDeviceSize paintOffset=ui_font::width*ui_font::width;
 struct Texture {
     VkImage image;
     VkDeviceMemory mem;
@@ -24,8 +29,9 @@ struct Texture {
     }
 };
 struct Attachments {
-    Texture scene,depth,sunDepth,finalImage,font;
+    Texture scene,depth,sunDepth,finalImage,font,paint;
     Buffer atlas;
+    bool paintPending;
     VkSampler sampler;
     VkPipelineLayout layout;
     VkDescriptorSetLayout dsl;
@@ -100,11 +106,12 @@ struct Pass {
         stages[1]=stages[0];stages[1].stage=VK_SHADER_STAGE_FRAGMENT_BIT;stages[1].module=fs;
         VkVertexInputBindingDescription binding{0,sizeof(Vertex),VK_VERTEX_INPUT_RATE_VERTEX};
         VkVertexInputAttributeDescription attr[]={
-            {0,0,VK_FORMAT_R32G32B32_SFLOAT,0},{1,0,VK_FORMAT_R32G32B32_SFLOAT,12},
-            {2,0,VK_FORMAT_R8G8B8A8_UNORM,24},{3,0,VK_FORMAT_R32_SFLOAT,28}};
+            {0,0,VK_FORMAT_R32G32B32_SFLOAT,offsetof(Vertex,p)},{1,0,VK_FORMAT_R32G32B32_SFLOAT,offsetof(Vertex,n)},
+            {2,0,VK_FORMAT_R8G8B8A8_UNORM,offsetof(Vertex,rgba)},{3,0,VK_FORMAT_R32_SFLOAT,offsetof(Vertex,kind)},
+            {4,0,VK_FORMAT_R16G16_UNORM,offsetof(Vertex,uv)}};
         VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
         vi.vertexBindingDescriptionCount=1;vi.pVertexBindingDescriptions=&binding;
-        vi.vertexAttributeDescriptionCount=4;vi.pVertexAttributeDescriptions=attr;
+        vi.vertexAttributeDescriptionCount=world?5:4;vi.pVertexAttributeDescriptions=attr;
         VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
         ia.topology=VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
         VkViewport vp{0,0,float(extent.width),float(extent.height),0,1};
@@ -171,30 +178,39 @@ void setupPasses() {
     targets.finalImage.make(W,H,rgba,VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
     constexpr auto width=ui_font::width;
     targets.font.make(width,width,VK_FORMAT_R8_UNORM,VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_SAMPLED_BIT);
-    targets.atlas.make(width*width,VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+    targets.paint.make(paintSide,paintSide,rgba,VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_SAMPLED_BIT);
+    targets.atlas.make(paintOffset+sizeof(artPixels),VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
     ui_font::open(targets.atlas.data);
+    memcpy(static_cast<uint8_t*>(targets.atlas.data)+paintOffset,artPixels,sizeof(artPixels));
+    targets.paintPending=true;
     VkSamplerCreateInfo s{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     s.magFilter=s.minFilter=VK_FILTER_NEAREST;
     s.addressModeU=s.addressModeV=s.addressModeW=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     VK(vkCreateSampler(vk.dev,&s,nullptr,&targets.sampler));
-    VkDescriptorSetLayoutBinding bindings[4]{};
-    for(int i=0;i<4;i++) bindings[i]={uint32_t(i),VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_FRAGMENT_BIT,nullptr};
+    const VkDescriptorImageInfo sources[]={
+        {targets.sampler,targets.scene.view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+        {targets.sampler,targets.font.view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+        {targets.sampler,targets.sunDepth.view,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL},
+        {targets.sampler,targets.depth.view,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL},
+        {targets.sampler,targets.paint.view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+    };
+    constexpr uint32_t count=sizeof(sources)/sizeof(*sources);
+    VkDescriptorSetLayoutBinding bindings[count]{};
+    for(uint32_t i=0;i<count;i++) bindings[i]={i,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_FRAGMENT_BIT,nullptr};
     VkDescriptorSetLayoutCreateInfo d{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    d.bindingCount=4;d.pBindings=bindings;
+    d.bindingCount=count;d.pBindings=bindings;
     VK(vkCreateDescriptorSetLayout(vk.dev,&d,nullptr,&targets.dsl));
-    VkDescriptorPoolSize ps{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,4};
+    VkDescriptorPoolSize ps{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,count};
     VkDescriptorPoolCreateInfo dp{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     dp.maxSets=1;dp.poolSizeCount=1;dp.pPoolSizes=&ps;
     VK(vkCreateDescriptorPool(vk.dev,&dp,nullptr,&targets.descriptors));
     VkDescriptorSetAllocateInfo sa{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
     sa.descriptorPool=targets.descriptors;sa.descriptorSetCount=1;sa.pSetLayouts=&targets.dsl;
     VK(vkAllocateDescriptorSets(vk.dev,&sa,&targets.set));
-    VkImageView sources[]={targets.scene.view,targets.font.view,targets.sunDepth.view,targets.depth.view};
-    for(int i=0;i<4;i++){
-        VkDescriptorImageInfo img{targets.sampler,sources[i],i<2?VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+    for(uint32_t i=0;i<count;i++){
         VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
         write.dstSet=targets.set;write.dstBinding=i;write.descriptorCount=1;
-        write.descriptorType=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;write.pImageInfo=&img;
+        write.descriptorType=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;write.pImageInfo=&sources[i];
         vkUpdateDescriptorSets(vk.dev,1,&write,0,nullptr);
     }
     VkPushConstantRange range{VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(Camera)};
@@ -213,6 +229,18 @@ void clearBeforeCopy(VkImage image,VkClearColorValue color) {
 }
 void drawPasses(const Frame &f,VkImage image,bool capture) {
     if(f.split>f.count || f.count>maxVertices)throw std::runtime_error("Invalid frame vertex ranges");
+    if(targets.paintPending) {
+        barrier(targets.paint.image,VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                0,VK_ACCESS_TRANSFER_WRITE_BIT,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT);
+        VkBufferImageCopy cp{};
+        cp.bufferOffset=paintOffset;
+        cp.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
+        cp.imageExtent={paintSide,paintSide,1};
+        vkCmdCopyBufferToImage(vk.cmd,targets.atlas.buf,targets.paint.image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,&cp);
+        barrier(targets.paint.image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+        targets.paintPending=false;
+    }
     auto &tiles=ui_font::atlas;
     if(tiles.uploaded!=tiles.used) {
         const bool initial=tiles.uploaded==0;
@@ -252,5 +280,5 @@ void freePasses(){
     vkDestroyPipelineLayout(vk.dev,targets.layout,nullptr); vkDestroyDescriptorPool(vk.dev,targets.descriptors,nullptr);
     vkDestroyDescriptorSetLayout(vk.dev,targets.dsl,nullptr); vkDestroySampler(vk.dev,targets.sampler,nullptr);
     ui_font::close();
-    targets.atlas.destroy();targets.font.destroy();targets.sunDepth.destroy();targets.depth.destroy();targets.scene.destroy();targets.finalImage.destroy();
+    targets.atlas.destroy();targets.paint.destroy();targets.font.destroy();targets.sunDepth.destroy();targets.depth.destroy();targets.scene.destroy();targets.finalImage.destroy();
 }

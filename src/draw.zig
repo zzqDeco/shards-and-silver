@@ -9,7 +9,14 @@ pub const X: V = .{ 1, 0, 0 };
 pub const Y: V = .{ 0, 1, 0 };
 pub const Z: V = .{ 0, 0, 1 };
 pub const vertexLimit = 1200000;
-pub const Vertex = extern struct { p: [3]f32, n: [3]f32, rgba: u32, kind: f32 };
+pub const Vertex = extern struct {
+    p: [3]f32,
+    n: [3]f32,
+    rgba: u32,
+    kind: f32,
+    // (0, 0) selects the procedural surface. The UI keeps glyph UVs in n.
+    uv: [2]u16 = .{ 0, 0 },
+};
 pub const Camera = extern struct { eye: [4]f32, right: [4]f32, up: [4]f32, front: [4]f32, key: [4]f32, fill: [4]f32 };
 pub const Frame = extern struct {
     vertices: [*]Vertex,
@@ -370,15 +377,17 @@ pub fn line(x: f32, y: f32, x2: f32, y2: f32, width: f32, c: u32, alpha: u32) vo
     quadN(a - d, b - d, b + d, a + d, zero, c, .flat, alpha);
 }
 
-test "a new camera clears the previous frame's UI split" {
+test "procedural and UI vertices clear model UVs and the next frame clears the UI split" {
     const std = @import("std");
     defer scene = .{};
     var vertices: [12]Vertex = undefined;
+    for (&vertices) |*vert| vert.uv = .{ 123, 456 };
     var frame: Frame = .{ .vertices = &vertices, .count = 0, .split = 0, .camera = undefined, .quit = 0 };
     cameraRoll(&frame, zero, Z, 1, 0, 0, 0, zero, X);
     quad(zero, X, X + Y, Y, 0xffffff, .pane);
     ui();
     try std.testing.expect(frame.split == 6 and frame.count == 12);
+    for (vertices) |vert| try std.testing.expect(vert.uv[0] == 0 and vert.uv[1] == 0);
     cameraRoll(&frame, zero, Z, 1, 0, 0, 0, zero, X);
     try std.testing.expect(frame.split == 0 and frame.count == 0);
 }

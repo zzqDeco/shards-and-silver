@@ -4,7 +4,9 @@ The [MIT license](../LICENSE) covers original Shards & Silver code, shaders, doc
 
 ## Where the art comes from
 
-The game draws its tavern, characters, crests and table pieces in code. The shaders supply the surface detail. [The mixer](../src/audio.mm) synthesizes the sound effects. The hearth and conversation tracks use two CC0 field recordings. [Third-party notices](../ThirdPartyNotices.txt) identify the authors, sources and edits. The screenshots in this guide are game captures. [The icon script](../scripts/icon.py) draws the pixel art used for both the iPhone PNG and the Mac icon set. Run it and use `iconutil -c icns build/Crest.iconset` on a Mac to reproduce the files.
+The original [Blender sources](../art/), [exported models and pixel atlas](../src/art/) share the game's MIT license. The renderer combines these assets with procedural details such as falling snow, flame and beer foam.
+
+[The mixer](../src/audio.mm) synthesizes the sound effects. The hearth and conversation tracks use two CC0 field recordings. [Third-party notices](../ThirdPartyNotices.txt) identify the authors, sources and edits. The screenshots in this guide are game captures. [The icon script](../scripts/icon.py) draws the pixel art used for both the iPhone PNG and the Mac icon set. Run it and use `iconutil -c icns build/Crest.iconset` on a Mac to reproduce the files.
 
 [Core Text](../src/font.cpp) rasterizes installed system fonts at runtime. The project ships no font files. Apple platforms, SDKs and typography retain their own terms.
 
