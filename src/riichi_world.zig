@@ -16,9 +16,9 @@ const mat = tiles.mat;
 const motion = @import("riichi_motion.zig");
 const seat = tiles.seat;
 pub fn view(g: *const r.Game) View {
-    // Leave the full near rail in frame for direct tile picking.
+    // See the felt in front of the standing row as well as the far river.
     const home = seat(g.localPlayer());
-    return View.toward(home.move(0, 9.6 - mat.p[1], 11.2).p, home.move(0, 0, 1.42).p, 1.936);
+    return View.toward(home.move(0, 7.58 - mat.p[1], 11.13).p, home.move(0, 0, 0.84).p, 1.74);
 }
 
 const Court = struct { field: u32, border: u32, inlay: u32, back: u32, thread: u32 };
@@ -133,8 +133,8 @@ fn expose(m: *const game.State, id: usize, slot: usize, i: usize, sideways: usiz
     return p;
 }
 
-fn rack(t: T, m: *const game.State, id: usize, own: bool, back: u32) void {
-    var right: f32 = if (own) tiles.halfTray(m, id) else 4.785;
+fn hand(t: T, m: *const game.State, id: usize, own: bool, back: u32) void {
+    var right = tiles.row(m, id).right;
     for (m.melds[id], 0..) |meld, slot| {
         if (meld.kind == 0) break;
         const closed = meld.kind == 'a';
@@ -147,7 +147,7 @@ fn rack(t: T, m: *const game.State, id: usize, own: bool, back: u32) void {
         for (0..n) |i| {
             const turn = !closed and i == sideways;
             const w = if (turn) tiles.length else tiles.width;
-            const p = t.move(x + w / 2, if (own) 0.104 else 0.008, if (own) 6.62 else 6.284).yaw(if (turn) d.pi / 2 else 0);
+            const p = t.move(x + w / 2, tiles.felt, tiles.meld_row).yaw(if (turn) d.pi / 2 else 0);
             const tile = if (meld.kind == 'c') meld.tile + @as(u8, @intCast(i)) else meld.tile;
             tiles.draw(expose(m, id, slot, i, sideways, p), if (closed and (i == 0 or i == 3)) null else tile, back);
             x += w + tiles.step - tiles.width;
@@ -155,20 +155,21 @@ fn rack(t: T, m: *const game.State, id: usize, own: bool, back: u32) void {
         right -= 0.17;
     }
     const n = m.counts[id];
-    if (own) {
-        // Dark oak, inset felt and a low brass lip, all inside the table.
-        d.rect(t, 0, 0.047, 6.67, 13.96, 0.087, 0.87, 0x452725, .oak);
-        panel(t.move(0, 0.096, 6.64), 13.77, 0.776, 0x252132, .cloth);
-        d.rect(t, 0, 0.112, 7.087, 13.88, 0.044, 0.049, brass, .brass);
-        for (m.tiles[0..n], 0..) |tile, i| {
-            const raised = m.selected == i;
-            const p = tiles.handPose(m, id, i, true);
-            if (raised) panel(p.move(0, tiles.depth - 0.042, 0), tiles.width + 0.029, tiles.length + 0.026, gold, .lit);
-            tiles.draw(p, tile, back);
+    for (0..n) |i| {
+        const p = tiles.handPose(m, id, i, own);
+        const heel = p.move(0, tiles.depth / 2, tiles.length / 2).p;
+        const planted = d.clamp(1 - (heel[1] - mat.p[1]) * 2);
+        if (planted > 0) {
+            var base = t;
+            base.p = d.v(heel[0], mat.p[1] + tiles.felt + 0.003, heel[2]);
+            d.shadow(base.move(0, 0, -0.04), 0.37, 0.255, @intFromFloat(52 * planted));
+            d.shadow(base.move(0, 0.002, -0.06), 0.32, 0.217, @intFromFloat(111 * planted));
+            if (own and m.selected == i) {
+                panel(base.move(0, 0.003, 0.241), tiles.width, 0.045, gold, .lit);
+            }
         }
-        return;
+        if (own) tiles.draw(p, m.tiles[i], back) else art.tinted(p, .riichi_bone, back);
     }
-    for (0..n) |i| tiles.draw(tiles.handPose(m, id, i, false), null, back);
 }
 
 fn localHand(g: *const r.Game) void {
@@ -205,7 +206,7 @@ pub fn draw(g: *const r.Game) void {
         const t = seat(i);
         compass(t, m, i, g.clock);
         river(m, i, c.back);
-        rack(t, m, i, i == g.localPlayer(), c.back);
+        hand(t, m, i, i == g.localPlayer(), c.back);
     }
     localHand(g);
 }
@@ -258,13 +259,19 @@ test "scene riichi public faces stay clear of the HUD from all four seats" {
         }
         for (buffer[0..frame.count]) |vertex| {
             if (vertex.kind != fl(@backingInt(d.Mat.ink)) and vertex.kind != fl(@backingInt(d.Mat.lit))) continue;
+            // Translucent contact shadows belong under each tile, not on the dial.
+            if (vertex.rgba >> 24 < 255) {
+                try expect(@abs(vertex.p[0]) < 7 and @abs(vertex.p[2]) < 7);
+                try expect(@abs(vertex.p[1] - mat.p[1] - tiles.felt) < 0.01);
+                continue;
+            }
             const p = d.project(vertex.p);
             try expect(p.x > 246 and p.x < 1012 and p.y > 81 and p.y < 556);
         }
     }
 }
 
-test "scene riichi concealed racks expose no faces or hand glyphs" {
+test "scene riichi concealed hands expose no faces or hand glyphs" {
     const std = @import("std");
     var buffer: [12000]d.Vertex = undefined;
     var frame = d.Frame{ .vertices = &buffer, .count = 0, .split = 0, .camera = undefined, .quit = 0 };
@@ -274,10 +281,33 @@ test "scene riichi concealed racks expose no faces or hand glyphs" {
     var g = r.Game{ .role = 1 };
     view(&g).show(&g, &frame);
     art.begin();
-    rack(seat(1), &m, 1, false, 0x128874);
+    hand(seat(1), &m, 1, false, 0x128874);
     art.finish(&frame);
     // All fourteen are shell instances. No private face mesh enters a batch.
     try std.testing.expect(frame.instanceCount == 14);
     const shell = @import("collection").catalog[@backingInt(art.Id.riichi_bone)];
     for (frame.batches.?[0..frame.batchCount]) |batch| try std.testing.expectEqual(shell.start, batch.firstIndex);
+}
+
+test "scene riichi hands share wall dimensions and rest on the cloth through selection" {
+    const check = @import("std").testing.expectApproxEqAbs;
+    const shell = @import("collection").catalog[@backingInt(art.Id.riichi_bone)];
+    try check(tiles.width, 2 * shell.half[0], 0.0002);
+    try check(tiles.depth, 2 * shell.half[1], 0.0002);
+    try check(tiles.length, 2 * shell.half[2], 0.0002);
+    var m = game.State{ .counts = @splat(14) };
+    const bottom = mat.p[1] + tiles.felt;
+    for (0..4) |id| {
+        const first_stack = tiles.wallPose(id, 0);
+        try check(bottom, first_stack.p[1], 0.00001);
+        try check(bottom + tiles.depth, tiles.wallPose(id, 1).p[1], 0.00001);
+        for (0..14) |i| for ([_]bool{ false, true }) |selected| {
+            m.selected = if (selected) i else null;
+            const p = tiles.handPose(&m, id, i, true);
+            try check(bottom, p.move(0, tiles.back_bevel, tiles.length / 2).p[1], 0.00001);
+            for ([_]d.V{ p.x, p.y, p.z }) |axis| try check(@as(f32, 1), d.dot(axis, axis), 0.00001);
+            const to_wall = d.dot(p.move(0, 0, -tiles.length / 2).p - first_stack.p, seat(id).z);
+            try @import("std").testing.expect(to_wall > tiles.length / 2 and d.dot(p.y, seat(id).z) > 0.95);
+        };
+    }
 }

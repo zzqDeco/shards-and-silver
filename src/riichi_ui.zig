@@ -1,5 +1,5 @@
 // The referee sends every legal action. Rendering and picking share one menu
-// and one rack, including the raised tile and the gap before a fresh draw.
+// and one row, including the selected tile and the gap before a fresh draw.
 const std = @import("std");
 const fmt = std.fmt.bufPrint;
 const r = @import("rules.zig");
@@ -112,7 +112,7 @@ fn available(m: *const game.State, kind: u8, id: u8) ?game.Action {
 }
 
 fn discard(m: *const game.State, i: usize) ?game.Action {
-    // Once riichi is locked only the new draw may leave, even if the rack
+    // Once riichi is locked only the new draw may leave, even if the hand
     // contains an earlier copy of the same tile.
     if (m.ready[m.actor] and i + 1 != m.counts[m.actor]) return null;
     return available(m, if (m.declaring) 'r' else 'd', m.tiles[i]);
@@ -122,11 +122,31 @@ pub fn pick(g: *const r.Game, in: d.Input) ?usize {
     const m = &g.mahjong;
     const id = g.localPlayer();
     const point = if (in.pressed != 0) d.Point{ .x = in.pressX, .y = in.pressY } else d.Point{ .x = in.x, .y = in.y };
-    // Test the lifted copy first and keep its old footprint for the second tap.
-    if (m.selected) |i| if (faces.face(m, id, i).contains(point, in.touch != 0)) return i;
+    const ray = d.ray(point);
+    var picked: ?usize = null;
+    var closest = std.math.inf(f32);
     for (0..m.counts[id]) |i| {
         if (faces.arriving(m, id, i)) continue;
-        if (faces.face(m, id, i).contains(point, in.touch != 0)) return i;
+        if (faces.hit(faces.handPose(m, id, i, true), ray)) |distance| {
+            if (distance < closest) {
+                closest = distance;
+                picked = i;
+            }
+        }
+    }
+    if (picked != null) return picked;
+    // A second press may land at the tile's old footprint. Finger taps
+    // also get a narrow margin above the cap or along the felt.
+    if (m.selected) |i| {
+        if (faces.hit(faces.handPose(m, id, i, false), ray) != null) return i;
+    }
+    if (in.touch != 0) {
+        for (0..m.counts[id]) |i| {
+            if (faces.arriving(m, id, i)) continue;
+            const f = faces.face(m, id, i);
+            const y = std.math.clamp(point.y, f.top + 2, f.bottom - 2);
+            if (@abs(point.y - y) <= 13 and faces.hit(f.pose, d.ray(.{ .x = point.x, .y = y })) != null) return i;
+        }
     }
     return null;
 }
@@ -247,7 +267,7 @@ fn actions(g: *const r.Game, in: d.Input) void {
     }
 }
 
-// Only hints are screen-space. The rack itself is in the world pass.
+// Only hints are screen-space. The tiles are in the world pass.
 fn hand(g: *const r.Game, in: d.Input) void {
     const m = &g.mahjong;
     const id = g.localPlayer();
@@ -263,7 +283,7 @@ fn hand(g: *const r.Game, in: d.Input) void {
         }
         if (mine and !ok) {
             fill(x - 18, face.bottom + 6, 36, 4, red, 230);
-        } else if (g.locale() == .en) {
+        } else if (g.locale() == .en and (hover == i or m.selected == i)) {
             var buf: [8]u8 = undefined;
             const code = if (tile_id >= 27) letters[tile_id - 27] else fmt(&buf, "{d}{c}", .{ tile_id % 9 + 1, "mps"[tile_id / 9] }) catch unreachable;
             cut(x, face.bottom + 18, 40, 24, ink, 224);
@@ -551,7 +571,7 @@ test "riichi scores preserve ties and order forfeits after every finisher" {
     try std.testing.expect(better(&g, 2, 0) and better(&g, 0, 3));
 }
 
-test "riichi table pick covers the face and lift from every seat, with a draw and up to four melds" {
+test "riichi table pick covers the face and selection from every seat, with a draw and up to four melds" {
     var frame: d.Frame = undefined;
     defer d.scene = .{};
     for (0..4) |seat| {
@@ -567,11 +587,21 @@ test "riichi table pick covers the face and lift from every seat, with a draw an
                 m.tiles[j] = @intCast(j);
                 m.choices[j] = .{ .kind = 'd', .tile = @intCast(j) };
             }
-            try std.testing.expect(faces.halfTray(m, seat) < 7);
+            const row = faces.row(m, seat);
+            try std.testing.expect(row.left > -7 and row.right < 7);
             for (0..n) |j| {
                 const face = faces.face(m, seat, j);
                 try std.testing.expect(face.top > 549 and face.bottom < 688);
                 for ([_]bool{ false, true }) |touch| {
+                    // A shallow table view exposes the cap as well as the face.
+                    const cap = d.project(face.pose.move(0, faces.depth / 2, -faces.length / 2).p);
+                    const cap_tap = press(ui.area(cap.x, cap.y, 0, 0), touch);
+                    try std.testing.expect(input(&g, cap_tap) == null and m.selected == j);
+                    const moved = faces.face(m, seat, j);
+                    try std.testing.expect(moved.centre.y > face.centre.y and moved.bottom < 688);
+                    const repeat = input(&g, cap_tap) orelse return error.MissedCap;
+                    try std.testing.expect(repeat.kind == 'd' and repeat.tile == j);
+                    m.selected = null;
                     for ([_]f32{ -0.19, 0.19 }) |x| for ([_]f32{ -0.26, 0.26 }) |z| {
                         const p = d.project(face.pose.move(x, faces.depth, z).p);
                         const tap = press(ui.area(p.x, p.y, 0, 0), touch);
@@ -587,4 +617,26 @@ test "riichi table pick covers the face and lift from every seat, with a draw an
             try std.testing.expect(pick(&g, press(ui.area(640, 350, 0, 0), true)) == null);
         }
     }
+}
+
+test "riichi picking follows sliding tiles and excludes the draw in flight" {
+    var frame: d.Frame = undefined;
+    defer d.scene = .{};
+    var g = r.Game{ .phase = .aim, .role = 1, .variant = 2 };
+    @import("riichi_world.zig").view(&g).show(&g, &frame);
+    const m = &g.mahjong;
+    m.counts[0] = 14;
+    m.draw = 9;
+    const before = faces.row(m, 0);
+    const click = tilePress(&g, 7, false);
+    m.counts[0] = 13;
+    m.draw = 255;
+    m.motion.thrown = .{ .who = 0, .slot = 3, .index = 0, .kind = 'd', .start = faces.seat(0), .left = before.left, .age = 0.10 };
+    try std.testing.expect(pick(&g, click) == 6);
+    m.motion.thrown = null;
+    const last = tilePress(&g, 12, true);
+    m.motion.drawn = .{ .who = 0, .index = 12, .kind = 'd', .start = faces.wallPose(0, 0) };
+    try std.testing.expect(pick(&g, last) == null);
+    m.motion.drawn.?.age = @import("riichi_motion.zig").draw_contact;
+    try std.testing.expect(pick(&g, last) == 12);
 }
