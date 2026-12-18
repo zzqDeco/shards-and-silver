@@ -138,7 +138,7 @@ func (g *eastTable) play() {
 func TestEastCutoff(t *testing.T) {
 	now := time.Now()
 	table := dealTiles(2, now)
-	g := table.g
+	g := table.Game
 	serial := g.Serial
 	var peers [seats]*player
 	for i := range peers {
@@ -163,13 +163,13 @@ func TestEastCutoff(t *testing.T) {
 	if g.Serial != serial+1 {
 		t.Fatal("missing turn did not advance exactly once")
 	}
-	table.completed = [seats]int32{-1000, 27000, 31000, 42000}
+	table.Completed = [seats]int32{-1000, 27000, 31000, 42000}
 	g.LastResult.Kind, g.LastResult.Winners, g.LastResult.Delta[0] = 't', 1, 2000
-	b := table.packet(0, true, now)
+	b := table.Packet(0, true, now)
 	if b[8] != 'e' || b[21] != 0 || b[22] != 0 || le.Uint32(b[48:]) != 0 || int32(le.Uint32(b[32:])) != -1000 {
 		t.Fatal("cutoff leaked a previous win or in-progress scores")
 	}
-	if validEastPoints(table.completed, 0) || !validEastPoints(table.completed, 1<<i) {
+	if validEastPoints(table.Completed, 0) || !validEastPoints(table.Completed, 1<<i) {
 		t.Fatal("unclaimed riichi stake is only allowed on cutoff")
 	}
 	if validEastPoints([seats]int32{20001, 19999, 30000, 30000}, 0) {

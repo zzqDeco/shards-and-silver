@@ -82,11 +82,12 @@ fn distance2(p: d.V, q: d.V) f32 {
 
 // Cycle the installed catalog rather than treating the next table index
 // as a game ID. Reviewed variants stay in the casual selector.
-pub fn nextChoice(current: usize, changeGame: bool) usize {
+fn nextChoice(current: usize, changeGame: bool, lan: bool) usize {
     const id = catalog.tableInfo(current).?.game;
     for (1..catalog.table_count + 1) |step| {
         const key = (current + step) % catalog.table_count;
-        if (catalog.casual(key) and (catalog.tableInfo(key).?.game != id) == changeGame) return key;
+        const supported = if (lan) catalog.lan(key) else catalog.casual(key);
+        if (supported and (catalog.tableInfo(key).?.game != id) == changeGame) return key;
     }
     return current;
 }
@@ -275,12 +276,11 @@ pub fn tick(g: *r.Game, in: d.Input) void {
             g.reset(0);
         },
         .online, .lan => {
-            if (press and self.mode == .online and ui.gameChoice.hot(in)) {
-                g.choice = nextChoice(g.choice, true);
-                return;
-            }
-            if (press and (if (self.mode == .online) ui.mapChoice.hot(in) else ui.layout.hot(in))) {
-                if (self.mode == .lan) g.nextTable = 1 - g.nextTable else g.choice = nextChoice(g.choice, false);
+            const lan = self.mode == .lan;
+            const pickGame = (if (lan) ui.lanGame else ui.gameChoice).hot(in);
+            if (press and (pickGame or (if (lan) ui.layout else ui.mapChoice).hot(in))) {
+                const selected = if (lan) &g.nextTable else &g.choice;
+                selected.* = nextChoice(selected.*, pickGame, lan);
                 return;
             }
             if (self.mode == .online) {

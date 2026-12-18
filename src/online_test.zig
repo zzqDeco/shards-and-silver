@@ -22,6 +22,7 @@ const Fixture = struct {
     board: ?Snapshot = null,
     incoming: ?Move = null,
     outgoing: ?Move = null,
+    welcome: c_int = 2,
     opens: usize = 0,
     closes: usize = 0,
     writes: usize = 0,
@@ -71,7 +72,7 @@ export fn relay_read(slot: c_int, dst: *anyopaque, size: u32) c_int {
 }
 export fn relay_write(src: *const anyopaque, size: u32) void {
     if (size == @sizeOf(Move)) {
-        const action: *const Move = @ptrCast(@alignCast(src));
+        const action: *align(1) const Move = @ptrCast(src);
         f.outgoing = action.*;
     }
     f.writes += 1;
@@ -85,14 +86,14 @@ export fn account_logout() void {
 export fn net_browse(_: [*]u32, _: c_int) c_int {
     unreachable;
 }
-export fn net_open(_: c_int, _: u32) c_int {
+export fn net_open(_: c_int, _: u32, _: u8) c_int {
     unreachable;
 }
 export fn net_accept() c_int {
     unreachable;
 }
 export fn net_status(slot: c_int) c_int {
-    return if (slot == 0) 2 else 0;
+    return if (slot == 0) f.welcome else 0;
 }
 export fn net_read(slot: c_int, dst: *anyopaque, size: u32) c_int {
     if (slot == 0 and size == @sizeOf(Move)) {
@@ -572,5 +573,28 @@ test "a cancelled pull sends a neutral preview without losing the local strike" 
             g.enter(.rolling);
             try expect(online.snapshot(&g, null).gesture.ox == r.radius);
         }
+    }
+}
+
+test "LAN East advertises both courts and heartbeats never count as discards" {
+    var menu = r.Game{ .phase = .welcome, .inn = .{ .mode = .lan } };
+    r.update(&menu, tap(ui.lanGame));
+    try expect(menu.nextTable == 2 and menu.choice == 0);
+    r.update(&menu, tap(ui.layout));
+    try expect(menu.nextTable == 3);
+    r.update(&menu, tap(ui.lanGame));
+    try expect(menu.nextTable == 0);
+    for (2..4) |key| {
+        f = .{ .welcome = @intCast(key * 256 + 2) };
+        var g = r.Game{ .phase = .choose, .inn = .{ .mode = .lan }, .net = .{ .mode = .joining }, .joining = true };
+        var input = std.mem.zeroes(d.Input);
+        input.dt = 0.016;
+        online.update(&g, input);
+        try expect(g.phase == .wait and g.tableKey() == key and g.role == 2);
+        f.welcome = 2;
+        online.update(&g, input);
+        try expect(!g.net.canStartShort and !g.net.live and !g.mahjong.acted);
+        const ping = f.outgoing.?;
+        try expect(ping.role == 2 and ping.table == key and ping.phase == 'H' and f.opens == 0);
     }
 }

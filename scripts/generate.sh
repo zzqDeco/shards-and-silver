@@ -22,8 +22,8 @@ for name,code in [('layout.glsl',glsl),('scene_limits.h',limits),('abi.h',abi),
     if not path.exists() or path.read_text()!=code:
         path.write_text(code)
 # Go-only builds use the checked-in file without installing Zig.
-# The downloadable client source archive omits the server entirely.
+# The downloadable client source archive includes only the LAN dealer.
 server=Path('server/wire.go')
-if server.parent.is_dir() and (not server.exists() or server.read_text()!=wire):
+if Path('server/main.go').is_file() and (not server.exists() or server.read_text()!=wire):
     sys.exit(f"Outdated server/wire.go. Review the protocol change and copy {root/'wire.go'} to {server}.")
 PY

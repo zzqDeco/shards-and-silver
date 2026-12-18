@@ -124,10 +124,10 @@ func (f *floor) forward(p *player, b []byte) bool {
 	}
 	if t := f.tiles; t != nil {
 		now := time.Now()
-		if !t.move(p.seat-1, b, now) {
+		if !t.Move(p.seat-1, b, now) {
 			return false
 		}
-		if t.dirty {
+		if t.Dirty {
 			t.publish(f.table, now)
 		}
 		return true

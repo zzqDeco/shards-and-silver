@@ -46,8 +46,19 @@ export fn observe(frame: *Probe, camera: *const d.Camera) void {
     }
 }
 
+// Public information only. Read each client's own result after the final packet.
+export fn east_lan_status(key: *c_int, points: *[4]i32) c_int {
+    const g = &core.game;
+    if (g.inn.mode != .lan or !g.riichi() or g.net.matchID != 0) return -1;
+    if (g.phase == .finish and g.mahjong.phase != 'e') return -1;
+    key.* = @intCast(g.tableKey());
+    points.* = g.mahjong.scores;
+    return @intCast(g.net.connected);
+}
+
 // Only the capture binary gets the UI driver. Observe this seat's own
 // rendered buttons and supply one SDL click, never a protocol action.
+// Return 1 for a hand selection or the public button kind for a decision.
 export fn east_click(x: *f32, y: *f32) c_int {
     const g = &core.game;
     if (!g.riichi()) return -1;
@@ -57,6 +68,8 @@ export fn east_click(x: *f32, y: *f32) c_int {
     const menu = gui.Menu.make(m);
     for (menu.rows[0..menu.count], 0..) |a, i| {
         if (a.kind == 'R') continue;
+        // Exercise both passing and calling on LAN without reading other hands.
+        if (g.inn.mode == .lan and m.phase == 'r' and m.serial % 2 == 0 and a.kind != 'w' and a.kind != 'x') continue;
         if (a.kind == 'D' and m.selected == null) {
             const n = m.counts[g.localPlayer()];
             for (0..n) |j| {
@@ -73,7 +86,7 @@ export fn east_click(x: *f32, y: *f32) c_int {
         const rect = menu.area(i);
         x.* = rect.x;
         y.* = rect.y;
-        return 2;
+        return a.kind;
     }
     return 0;
 }

@@ -372,10 +372,9 @@ fn welcome(g: *const r.Game, in: d.Input) void {
                         n /= 10;
                     }
                 }
-                const sel = ui.layout.hot(in);
-                plaque(ui.layout.x, ui.layout.y, ui.layout.w, ui.layout.h - 5, if (sel) honey else bronze);
-                stamp(ui.layout.x - 69, ui.layout.y, layouts[g.nextTable], 2.5, honey);
-                fitted(ui.layout.x + 19, ui.layout.y, 21, 142, if (sel) honey else paper, w.layouts[g.nextTable]);
+                const zh = g.locale() == .zh;
+                choice(in, ui.lanGame, catalog.gameTitle(g.nextTable, zh));
+                choice(in, ui.layout, catalog.title(g.nextTable, zh));
             } else {
                 const zh = g.locale() == .zh;
                 const installed = @import("online.zig").configured();
@@ -713,13 +712,7 @@ fn practice(g: *const r.Game, in: d.Input) void {
         if (g.inn.mode == .online) {
             queue(g);
         } else {
-            plaque(view.cx, 54, 636, 57, brass);
-            fitted(445, 53, 21, 218, honey, w.warmup);
-            for (g.net.digits, 0..) |ch, i| {
-                if (codeDigit(ch)) |value| num(583 + fl(i) * 29 + fl(i / 3) * 12, 53, 28, paper, value);
-            }
-            num(891, 53, 23, honey, g.net.connected);
-            text(916, 53, 21, faded, "/4");
+            roomCode(g, w.warmup);
         }
         if (!g.drag) {
             if (g.net.canStartShort) button(in, ui.duo, if (g.net.connected == 3) w.trio else w.duo);
@@ -730,10 +723,22 @@ fn practice(g: *const r.Game, in: d.Input) void {
     controls(g, in);
 }
 
+fn roomCode(g: *const r.Game, heading: []const u8) void {
+    plaque(view.cx, 54, 636, 57, brass);
+    fitted(445, 53, 21, 218, honey, heading);
+    for (g.net.digits, 0..) |ch, i| {
+        if (codeDigit(ch)) |value| num(583 + fl(i) * 29 + fl(i / 3) * 12, 53, 28, paper, value);
+    }
+    num(891, 53, 23, honey, g.net.connected);
+    text(916, 53, 21, faded, "/4");
+}
+
 pub fn draw(g: *const r.Game, in: d.Input) void {
     if (g.riichi() and g.phase == .wait) {
         d.ui();
-        queue(g);
+        if (g.inn.mode == .lan) {
+            roomCode(g, if (g.locale() == .zh) "局域网桌号" else "ROOM CODE");
+        } else queue(g);
         back(in, g.words().tavern);
         mute(g, in);
         const zh = g.locale() == .zh;
