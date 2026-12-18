@@ -32,6 +32,7 @@ void push(float x,float y,int state){
 void click(float x,float y){push(x,y,1);push(x,y,2);}
 void click(ui::Point p){click(p.x,p.y);}
 extern "C" int east_click(float *,float *);
+extern "C" int east_lan_status(int *,int *);
 void key(SDL_Keycode code){
     SDL_Event e{};
     e.type=SDL_KEYDOWN;
@@ -91,7 +92,8 @@ struct Session {
     int fps=15,practiceAge=0,retryAge=0;
     uint64_t lastRelayStep=0;
     bool discover=false,tour=false,ranked=false,relay=false,loss=false;
-    bool east=false,seenDeal=false,seenMid=false,seenNext=false;
+    bool east=false,lanEast=false,seenDeal=false,seenMid=false,seenNext=false;
+    int eastSeats=0;
     float x=0,y=0,dx=0,dy=0;
     std::string dir;
     std::ofstream timeline,audio;
@@ -115,6 +117,7 @@ struct Session {
             else if(arg=="--second")second=true;
             else if(arg=="--duo")shortRoom=2;
             else if(arg=="--trio")shortRoom=3;
+            else if(arg=="--lan-east")east=lanEast=true;
             else if(arg=="--east"){
                 const char* url=getenv("SHARDS_ONLINE_URL");
                 if(!url||std::string(url).rfind("ws://127.0.0.1:",0)!=0)throw std::runtime_error("East replay requires loopback");
@@ -126,6 +129,8 @@ struct Session {
         }
         if(profile.enabled && (!replay || relay || ranked))
             throw std::runtime_error("--profile requires a tour or loopback replay");
+        if(lanEast && (!replay || relay || ranked || shortRoom || rematch || tour))
+            throw std::runtime_error("--lan-east requires a local four-seat replay");
         syntheticTouch=touch;
         if(replay)net_test_loopback();
         if(film)fps=30;
@@ -135,6 +140,8 @@ struct Session {
         // against an endpoint inherited from the environment or app bundle.
         if(profile.enabled && relay_configured())
             throw std::runtime_error("--profile requires an offline build and no SHARDS_ONLINE_URL");
+        if(lanEast && relay_configured())
+            throw std::runtime_error("--lan-east requires an offline build and no SHARDS_ONLINE_URL");
 #if TARGET_OS_IPHONE
         auto folder=SDL_GetPrefPath("Ember","Shards");
         if(!folder)throw std::runtime_error(SDL_GetError());
@@ -329,6 +336,20 @@ struct Session {
         age++;
         if(tour)return visit(f);
         syntheticTouch=touch || f.state==Bar;
+        if(lanEast && (f.state==Wait || f.state==Aim || f.state==Final)){
+            int map,points[4];
+            int seats=east_lan_status(&map,points);
+            if(seats<0 || f.shortRoom || (f.state!=Wait && seats!=4))
+                throw std::runtime_error("Wrong East table or seat count");
+            if(f.state==Wait && seats!=eastSeats){
+                if(f.live || f.shots)throw std::runtime_error("Dealt before seats locked");
+                eastSeats=seats;
+                printf("LAN East lobby seats=%d map=%d\n",seats,map);
+            }
+            if(f.state==Final && age==1)
+                printf("LAN East final seat=%d map=%d serial=%d scores=%d/%d/%d/%d\n",
+                       f.local,map,f.shots,points[0],points[1],points[2],points[3]);
+        }
         switch(f.state){
         case Bar:
             if(back){
@@ -338,12 +359,12 @@ struct Session {
                 }
             }else approach(relay);
             if(back)break;
-            if(east && !ranked){
+            if(east && !ranked && (host || relay)){
                 // Wait for the seat animation to finish before choosing a game.
                 if(age==at(8.72f)){
-                    if(f.inn!=5)throw std::runtime_error("Online selector not ready");
-                    click(ui::gameChoice);
-                }else if(second && age==at(9.04f))click(ui::mapChoice);
+                    if(f.inn!=(lanEast?6:5))throw std::runtime_error("East selector not ready");
+                    click(lanEast?ui::lanGame:ui::gameChoice);
+                }else if(second && age==at(9.04f))click(lanEast?ui::layout:ui::mapChoice);
                 else if(age==at(9.44f))click(ui::host);
             }
             else if(age==at(8.63f)&&(host||relay)&&second)click(relay?ui::mapChoice:ui::layout);
@@ -386,6 +407,7 @@ struct Session {
                 float px,py;
                 int step=east_click(&px,&py);
                 if(step<0)throw std::runtime_error("Wrong game assignment");
+                if(lanEast && step>1)printf("LAN East action seat=%d serial=%d kind=%c\n",f.local,f.shots,step);
                 if(step>0)click(px,py);
                 break;
             }

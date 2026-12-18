@@ -21,7 +21,7 @@ extern fn relay_read(slot: c_int, p: *anyopaque, n: u32) c_int;
 extern fn relay_write(p: *const anyopaque, n: u32) void;
 extern fn relay_close() void;
 extern fn net_browse(codes: [*]u32, capacity: c_int) c_int;
-extern fn net_open(server: c_int, code: u32) c_int;
+extern fn net_open(server: c_int, code: u32, court: u8) c_int;
 extern fn net_accept() c_int;
 extern fn net_status(slot: c_int) c_int;
 extern fn net_read(slot: c_int, p: *anyopaque, n: u32) c_int;
@@ -115,14 +115,16 @@ fn departure(g: *const r.Game, seat: u32) ?Notice {
 fn room(g: *r.Game) void {
     g.net.connected = @popCount(g.net.links);
     g.net.ready = @popCount(g.net.waiting);
-    g.net.canStartShort = !g.net.locked and g.net.links == g.net.waiting and (g.net.links == 3 or g.net.links == 7);
+    g.net.canStartShort = !g.riichi() and !g.net.locked and g.net.links == g.net.waiting and (g.net.links == 3 or g.net.links == 7);
 }
 fn leave(g: *r.Game, hint: ?Notice) void {
+    if (r.tracing() and g.riichi()) _ = printf("East leave at phase=%d reason=%d\n", @as(c_int, @backingInt(g.phase)), if (hint) |h| @as(c_int, @backingInt(h)) else @as(c_int, -1));
     if (g.phase == .choose and g.joining and hint != null) {
         net_close();
         g.net = .{ .mode = .entering, .length = g.net.length, .digits = g.net.digits, .errorHint = hint };
         return;
     }
+    if (g.riichi() and g.inn.mode == .lan and g.net.mode == .host) east_close();
     const noBoard = g.net.rejoin != .none and !g.net.live;
     if (g.inn.mode == .online) relay_close() else if (g.net.mode == .host) net_drain() else net_close();
     g.net = .{ .errorHint = hint, .mode = if (hint == null) .solo else .failed };
@@ -486,10 +488,149 @@ fn pollReceipt(g: *r.Game) void {
         .active, .paused => {},
     }
 }
-// Riichi is server-dealt on both paths. Never send a Crest heartbeat,
-// simulate another seat, or use an unseen state to interpret a tap.
-fn eastGuest(g: *r.Game, in: d.Input) void {
+// The dealer runs only on the LAN host. Each socket carries one private
+// 512-byte view and accepts only 44-byte commands for its assigned seat.
+extern fn east_deal(key: u8) void;
+extern fn east_close() void;
+extern fn east_apply(seat: u8, move: *const [wire.moveBytes]u8) c_int;
+extern fn east_poll(frames: *[r.maxPlayers][east.bytes]u8) c_int;
+
+fn waitEast(g: *r.Game, key: usize, role: u8) void {
+    g.role = role;
+    g.variant = key;
+    g.mahjong = .{};
+    g.net.links = 1;
+    g.net.waiting = 1;
+    room(g);
+    g.enter(.wait);
+}
+
+fn beginEast(g: *r.Game) void {
+    if (!g.inn.ranked) g.camera.fromRange = g.camera.previousView;
+    g.players = r.maxPlayers;
+    g.n = 0;
+    g.placed = r.fullMask;
+    g.net.locked = true;
+    g.net.links = r.fullMask;
+    g.net.waiting = r.fullMask;
+    room(g);
+    g.enter(.aim);
+    r.sound(5, 0.42);
+}
+
+fn eastSeat(g: *r.Game, b: *const [east.bytes]u8) bool {
+    if (!g.mahjong.accept(b, g.tableKey(), g.role)) return false;
+    if (g.phase == .wait) beginEast(g);
+    if (g.net.rejoin == .awaiting_snapshot) {
+        g.mahjong.acted = false;
+        g.net.rejoin = .none;
+        g.net.backoff = 0.5;
+        g.net.elapsed = 0;
+    }
+    g.net.paused = false;
+    g.net.live = true;
+    g.player = g.mahjong.actor;
+    if (g.mahjong.phase == 'e') {
+        g.enter(.finish);
+        g.camera.fromRange = null;
+        if (g.net.matchID != 0) pollReceipt(g);
+    }
+    return true;
+}
+
+fn eastReceive(g: *r.Game, slot: c_int, bit: u32) bool {
+    const role = net_status(slot);
+    if (role <= 0) return role == 0;
+    g.net.links |= bit;
+    for (0..16) |_| {
+        var cmd: [wire.moveBytes]u8 = undefined;
+        const got = net_read(slot, &cmd, cmd.len);
+        if (got <= 0) return got == 0;
+        if (cmd[0] != role or cmd[4] != g.tableKey()) return false;
+        if (cmd[8] == 'H') {
+            g.net.waiting |= bit;
+        } else if (!g.net.locked or east_apply(@intCast(role - 1), &cmd) == 0) return false;
+    }
+    return true;
+}
+
+fn eastHost(g: *r.Game, dt: f32) void {
+    if (!g.net.locked and net_accept() < 0) return leave(g, .accept_failed);
+    for (0..r.maxPlayers - 1) |i| {
+        const bit = @as(u32, 2) << @intCast(i);
+        if (!eastReceive(g, @intCast(i), bit)) {
+            if (g.net.locked) return leave(g, departure(g, @intCast(i + 1)));
+            net_drop(@intCast(i));
+            g.net.links &= ~bit;
+            g.net.waiting &= ~bit;
+        }
+    }
+    if (!g.net.locked) {
+        room(g);
+        if (g.net.waiting != r.fullMask or net_lock() == 0) {
+            g.net.heartbeat -= dt;
+            if (g.net.links == g.net.sentLinks and g.net.heartbeat > 0) return;
+            g.net.sentLinks = g.net.links;
+            g.net.heartbeat = 1;
+            // MJ0 is a lobby only. No wall exists until all four acknowledge.
+            var lobby: [east.bytes]u8 = @splat(0);
+            @memcpy(lobby[0..2], "MJ");
+            lobby[3] = @intCast(g.tableKey());
+            lobby[21] = @intCast(g.net.links);
+            for (1..r.maxPlayers) |seat| {
+                if (g.net.links & (@as(u32, 1) << @intCast(seat)) == 0) continue;
+                lobby[20] = @intCast(seat + 1);
+                net_write(@intCast(seat - 1), &lobby, lobby.len, 0);
+            }
+            return;
+        }
+        east_deal(@intCast(g.tableKey()));
+    }
+    var views: [r.maxPlayers][east.bytes]u8 = undefined;
+    if (east_poll(&views) == 0) return;
+    if (!eastSeat(g, &views[0])) return leave(g, .invalid_table);
+    for (1..r.maxPlayers) |seat| {
+        net_write(@intCast(seat - 1), &views[seat], east.bytes, @intFromBool(g.phase == .finish));
+    }
+}
+
+fn eastRead(g: *r.Game, dt: f32) void {
+    const lan = g.inn.mode == .lan;
+    if (lan and net_status(0) < 0) return leave(g, .host_left);
+    while (true) {
+        var b: [east.bytes]u8 = undefined;
+        const status = read(g, 0, &b, b.len);
+        if (status == 0) break;
+        if (status == -1 and g.net.matchID != 0) return interrupted(g);
+        if (status < 0) return leave(g, if (lan) .host_left else .disconnected);
+        if (lan and g.phase == .wait and b[0] == 'M' and b[1] == 'J' and b[2] == 0) {
+            const mask = b[21];
+            if (b[3] != g.tableKey() or b[20] != g.role or mask > r.fullMask or mask & 1 == 0 or mask & (@as(u8, 1) << @intCast(g.role - 1)) == 0) return leave(g, .invalid_table);
+            g.net.links = mask;
+            room(g);
+            continue;
+        }
+        if (!eastSeat(g, &b)) return leave(g, .invalid_table);
+        if (g.phase == .finish) return;
+    }
+    // Even a connected player who has no legal calls can be silent longer
+    // than the transport's idle limit. This never counts as a game action.
+    if (lan) {
+        g.net.heartbeat -= dt;
+        if (g.net.heartbeat <= 0) {
+            var ping: [wire.moveBytes]u8 = @splat(0);
+            ping[0] = g.role;
+            ping[4] = @intCast(g.tableKey());
+            ping[8] = 'H';
+            net_write(0, &ping, ping.len, 0);
+            g.net.heartbeat = 1;
+        }
+    }
+}
+
+fn eastUpdate(g: *r.Game, in: d.Input) void {
     const ranked = g.net.matchID != 0;
+    const dealer = g.inn.mode == .lan and g.net.mode == .host;
     g.clock += in.dt;
     g.time += in.dt;
     const muted = r.toolbar(g, in);
@@ -497,39 +638,20 @@ fn eastGuest(g: *r.Game, in: d.Input) void {
     if ((!ranked or done) and (in.keys & 1 != 0 or (in.pressed != 0 and (if (done) ui.leave.hot(in) else ui.back.hot(in))))) return leave(g, null);
     if (done) {
         if (ranked) pollReceipt(g);
+        if (dealer) net_drain();
         return;
     }
     if (ranked and (g.net.rejoin == .backoff or g.net.rejoin == .connecting)) return reconnect(g, in);
     const m = &g.mahjong;
     m.tick(in.dt);
     const serial = m.serial;
-    while (true) {
-        var b: [east.bytes]u8 = undefined;
-        const status = relay_read(0, &b, b.len);
-        if (status == 0) break;
-        if (status == -1 and ranked) return interrupted(g);
-        if (status < 0) return leave(g, .disconnected);
-        if (!m.accept(&b, g.tableKey(), g.role)) return leave(g, .invalid_table);
-        if (g.net.rejoin == .awaiting_snapshot) {
-            m.acted = false;
-            g.net.rejoin = .none;
-            g.net.backoff = 0.5;
-            g.net.elapsed = 0;
-        }
-        g.net.paused = false;
-        g.net.live = true;
-        g.player = m.actor;
-        if (m.phase == 'e') {
-            g.enter(.finish);
-            g.camera.fromRange = null;
-            if (ranked) pollReceipt(g);
-            return;
-        }
-    }
-    if (muted or !g.net.live or m.serial != serial) return;
+    if (dealer) eastHost(g, in.dt) else eastRead(g, in.dt);
+    if (g.phase != .aim or muted or !g.net.live or m.serial != serial) return;
     if (@import("riichi_ui.zig").input(g, in)) |action| {
         const cmd = m.command(g.tableKey(), g.role, action);
-        relay_write(&cmd, cmd.len);
+        if (dealer) {
+            if (east_apply(0, &cmd) == 0) return leave(g, .invalid_table);
+        } else write(g, 0, &cmd, cmd.len, false);
         m.acted = true;
         r.sound(3, 0.25);
     }
@@ -551,6 +673,13 @@ fn guest(g: *r.Game, in: d.Input) void {
     const status = if (g.inn.mode == .online) 1 else net_status(0);
     if (status < 0) return leave(g, if (g.net.mode == .joining) .rejected else if (g.phase == .finish) null else .disconnected);
     if (status == 0) return;
+    if (g.net.mode == .joining and status > 255) {
+        const reply: u32 = @intCast(status);
+        const key = reply >> 8;
+        if (!catalog.lan(key) or !catalog.isRiichi(key)) return leave(g, .invalid_table);
+        g.net.mode = .guest;
+        return waitEast(g, key, @truncate(reply));
+    }
     var p: Snapshot = undefined;
     while (true) {
         const got = read(g, 0, &p, @sizeOf(Snapshot));
@@ -796,7 +925,9 @@ fn open(g: *r.Game) void {
         @memset(&g.net.digits, ' ');
         return;
     }
-    const code = net_open(1, 0);
+    const key = g.nextTable;
+    if (!catalog.lan(key)) return leave(g, .invalid_table);
+    const code = net_open(1, 0, if (catalog.isRiichi(key)) @intCast(key) else 0);
     if (code < 0) return leave(g, .host_failed);
     var n: u32 = @intCast(code);
     for (0..9) |i| {
@@ -807,12 +938,13 @@ fn open(g: *r.Game) void {
     g.net.links = 1;
     room(g);
     g.role = 1;
-    g.reset(g.nextTable);
+    if (catalog.isRiichi(key)) return waitEast(g, key, 1);
+    g.reset(catalog.builtinKey(key).?);
     if (g.failure != null) return;
     if (r.tracing()) _ = printf("LAN table=%u bodies=%u role=1\n", @as(u32, @intCast(g.table)), @as(u32, @intCast(g.n)));
 }
 fn dial(g: *r.Game, code: u32) void {
-    if (net_open(0, code) < 0) return leave(g, .rejected);
+    if (net_open(0, code, 0) < 0) return leave(g, .rejected);
     g.net.mode = .joining;
 }
 fn enterCode(g: *r.Game, in: d.Input) void {
@@ -882,12 +1014,7 @@ fn enqueue(g: *r.Game, in: d.Input) void {
             g.net = .{ .matchID = if (g.inn.ranked) relay_match() else 0, .mode = if (hosted) .host else .guest, .links = r.fullMask, .waiting = r.fullMask, .locked = true };
             room(g);
             if (g.riichi()) {
-                if (!g.inn.ranked) g.camera.fromRange = g.camera.previousView;
-                g.players = r.maxPlayers;
-                g.n = 0;
-                g.placed = r.fullMask;
-                g.enter(.aim);
-                r.sound(5, 0.42);
+                beginEast(g);
             } else g.beginMatch(r.maxPlayers);
             if (r.tracing()) _ = printf("Online table=%u bodies=%u role=%d\n", @as(u32, @intCast(key)), @as(u32, @intCast(g.n)), @as(c_int, g.role));
         },
@@ -958,6 +1085,6 @@ pub fn update(g: *r.Game, in: d.Input) void {
         if (g.net.mode == .entering) return enterCode(g, in);
     }
     if (g.inn.mode == .online and g.net.mode == .solo) return enqueue(g, in);
-    if (g.riichi()) return eastGuest(g, in);
+    if (g.riichi()) return eastUpdate(g, in);
     if (g.net.mode == .host) host(g, in) else guest(g, in);
 }

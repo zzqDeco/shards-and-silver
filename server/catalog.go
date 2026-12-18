@@ -19,8 +19,8 @@ type tableEntry struct {
 var tableCatalog = [tableCount]tableEntry{
 	{"crest", "gatehouse", "official", "crest_three_rounds", 1, 0, true, true, true},
 	{"crest", "twin_span", "official", "crest_three_rounds", 1, 1, true, true, true},
-	{"riichi", "jade_court", "official", "riichi_east", 1, 2, false, true, true},
-	{"riichi", "ember_court", "official", "riichi_east", 1, 3, false, true, true},
+	{"riichi", "jade_court", "official", "riichi_east", 1, 2, true, true, true},
+	{"riichi", "ember_court", "official", "riichi_east", 1, 3, true, true, true},
 }
 
 func tableInfo(key byte) tableEntry {

@@ -12,6 +12,7 @@ esac
 unset SDKROOT MACOSX_DEPLOYMENT_TARGET
 scripts/deps.sh "$platform"
 scripts/libs.sh "$platform"
+scripts/east.sh "$platform"
 scripts/shaders.sh "$platform"
 d=build/$platform
 ln -sfn "$PWD/.deps/all/MoltenVK/MoltenVK/static/MoltenVK.xcframework/$fragment/libMoltenVK.a" "$d/libMoltenVK.a"

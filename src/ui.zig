@@ -45,7 +45,8 @@ pub const more = area(824, 106, 62, 60).padded(3, 9);
 pub const flick = area(954, 102, 156, 76).padded(10, 10);
 pub const mapChoice = area(494, 425, 264, 64).padded(10, 9);
 pub const gameChoice = area(494, 342, 264, 64).padded(10, 9);
-pub const layout = area(d.viewport.cx, 441, 238, 54).padded(11, 5);
+pub const lanGame = area(494, 441, 264, 54).padded(10, 4);
+pub const layout = area(786, 441, 264, 54).padded(10, 4);
 pub const host = area(494, 523, 264, 64).padded(12, 11);
 pub const join = area(786, 523, 264, 64).padded(12, 11);
 pub const confirmRanked = area(d.viewport.cx, 523, 264, 64).padded(12, 11);
@@ -102,7 +103,8 @@ test "neighboring mobile actions do not overlap" {
     const expect = @import("std").testing.expect;
     for ([_][2]Rect{
         .{ account, quit },    .{ language, help },      .{ help, mute },
-        .{ closeTable, page }, .{ found(2), layout },    .{ layout, join },
+        .{ closeTable, page }, .{ found(2), lanGame },   .{ found(3), layout },
+        .{ lanGame, layout },  .{ lanGame, host },       .{ layout, join },
         .{ join, host },       .{ resumeWalk, account }, .{ leave, rematch },
         .{ less, powerBar },   .{ powerBar, more },      .{ more, flick },
     }) |pair| try expect(separated(pair[0], pair[1]));

@@ -62,6 +62,8 @@ def play(out, args):
         else:
             cmd = [MAC, "--out", seat]
         with (seat / "play.log").open("wb") as log:
+            if args.lan_east:
+                flags += ("--lan-east",)
             if args.relay:
                 flags += ("--relay",)
                 if args.relay_loss:
@@ -100,13 +102,19 @@ def play(out, args):
             env["SHARDS_ONLINE_URL"] = f"ws://{addr}/shards/v1/play"
         marker = b"Online queued" if args.relay else b"LAN table="
         start("host", "--host", *(f"--{k}" for k in ("duo", "trio", "second", "rematch") if getattr(args, k)))
-        wait_for("host", marker, 70)
+        wait_for("host", b"LAN East lobby seats=1 " if args.lan_east else marker, 70)
         if args.relay_loss:
             stop(service)
             wait_for("host", b"Online unavailable", 30)
         else:
             start("red", "--touch")
-        if not args.duo and not args.relay_loss:
+        if args.lan_east:
+            # Force the host to spend time at both short-handed sizes.
+            # Guests use the keypad, without receiving the host's game or map.
+            for count, name in ((2, "blue"), (3, "gold")):
+                wait_for("host", f"LAN East lobby seats={count} ".encode(), 70)
+                start(name, "--touch")
+        elif not args.duo and not args.relay_loss:
             wait_for("red", marker, 70)
             start("blue", "--touch", *([] if args.relay else ["--discover"]))
             if not args.trio:
@@ -160,8 +168,44 @@ def play(out, args):
     return [out / name for name in clients]
 
 
+def verify_lan_east(seats, logs, second):
+    key = 3 if second else 2
+    assert len(seats) == 4
+    waiting = re.findall(r"^LAN East lobby seats=(\d+) map=(\d+)$", logs[0], re.M)
+    assert waiting[:3] == [(str(n), str(key)) for n in (1, 2, 3)], waiting
+    standings = set()
+    discards = []
+    for i, (seat, log) in enumerate(zip(seats, logs)):
+        assert "Online queued" not in log and "Online table=" not in log
+        assert "vkQueuePresentKHR=0" in log and "Journey complete" in log
+        if i:
+            assert "Retry after rejection on same keypad" in log
+        else:
+            assert (seat / "east-menu.png").is_file()
+        for mark in ("east-deal", "east-mid", "east-next", "east-result", "23-floor"):
+            assert (seat / f"{mark}.png").is_file(), (seat, mark)
+        rounds = re.findall(rf"^Phase=4 seat={i} round=(\d+) ", log, re.M)
+        assert list(dict.fromkeys(rounds)) == list("1234"), (seat, rounds)
+        actions = re.findall(rf"^LAN East action seat={i} serial=(\d+) kind=(\w)$", log, re.M)
+        played = [int(seq) for seq, kind in actions if kind == "D"]
+        assert played and len(actions) == len({seq for seq, _ in actions}), (seat, actions)
+        discards.extend(played)
+        final = re.findall(rf"^LAN East final seat={i} map={key} serial=(\d+) scores=([-\d/]+)$", log, re.M)
+        assert len(final) == 1, (seat, final)
+        standings.add(final[0])
+    assert len(standings) == 1, standings
+    serial, points = standings.pop()
+    assert len(discards) == len(set(discards)) and max(discards) < int(serial)
+    scores = list(map(int, points.split("/")))
+    assert len(scores) == 4 and sum(scores) == 100000, scores
+    return (f"PASS LAN East map {key}, four seats, East 1–4, {len(discards)} discards, "
+            f"final serial {serial}, scores {scores}")
+
+
 def verify(seats, args):
     logs = [(seat / "play.log").read_text() for seat in seats]
+    if args.lan_east:
+        return verify_lan_east(seats, logs, args.second)
     host = logs[0]
     n = len(logs)
     tolerance = 1e-5
@@ -263,6 +307,8 @@ if __name__ == "__main__":
     parser.add_argument("--ranked", action="store_true", help="Use the Go test harness and isolated accounts")
     parser.add_argument("--relay-loss", action="store_true", help="Stop the local relay during practice")
     parser.add_argument("--relay", action="store_true", help="Launch the local casual relay and four Mac clients")
+    parser.add_argument("--lan-east", action="store_true",
+                        help="Play LAN Riichi East with four Mac clients. Use --second for Ember Court.")
     parser.add_argument("--bilingual", action="store_true",
                         help="Play with a Chinese Hawk and English Stag, Raven and Wolf")
     parser.add_argument("--out", type=Path)
@@ -272,6 +318,8 @@ if __name__ == "__main__":
         parser.error("Ranked matches require a new admission each time")
     if opt.relay_loss or opt.ranked:
         opt.relay = True
+    if opt.lan_east and (opt.relay or opt.duo or opt.trio or opt.sim or opt.tour or opt.rematch or opt.film):
+        parser.error("--lan-east uses four local Mac clients and still captures")
     if opt.duo and opt.trio:
         parser.error("Choose either --duo or --trio")
     if opt.relay and (opt.duo or opt.trio or opt.sim or opt.tour):

@@ -298,13 +298,13 @@ func (l *league) move(p *player, b []byte) bool {
 		return false
 	}
 	if t.tiles != nil {
-		if t.id == 0 || t.closing || t.tiles.g.IsDone() || t.forfeits(now, l.grace) != 0 {
+		if t.id == 0 || t.closing || t.tiles.Game.IsDone() || t.forfeits(now, l.grace) != 0 {
 			return true
 		}
-		if !t.tiles.move(p.seat-1, b, now) {
+		if !t.tiles.Move(p.seat-1, b, now) {
 			return false
 		}
-		if t.tiles.dirty && !t.tiles.g.IsDone() {
+		if t.tiles.Dirty && !t.tiles.Game.IsDone() {
 			t.tiles.publish(t.peers, now)
 		}
 		return true
@@ -367,7 +367,7 @@ func (t *contest) sendFrame(i int) {
 	}
 	var frame []byte
 	if t.tiles != nil {
-		frame = t.tiles.packet(i, !t.finished.IsZero(), time.Now())
+		frame = t.tiles.Packet(i, !t.finished.IsZero(), time.Now())
 	} else {
 		frame = slices.Clone(t.frame)
 		le.PutUint32(frame[roleOffset:], uint32(i+1))
@@ -528,14 +528,14 @@ func (l *league) run(t *contest) {
 			now := time.Now()
 			lost := t.forfeits(now, l.grace)
 			empty := t.peers == [seats]*player{}
-			if !empty && lost == 0 && !t.tiles.g.IsDone() {
+			if !empty && lost == 0 && !t.tiles.Game.IsDone() {
 				t.tiles.advance(t.peers, t.missingSince, now)
 			}
-			if t.tiles.g.IsDone() || lost != 0 {
-				if t.tiles.g.IsDone() {
+			if t.tiles.Game.IsDone() || lost != 0 {
+				if t.tiles.Game.IsDone() {
 					lost = 0
 				}
-				if !empty || t.tiles.g.IsDone() {
+				if !empty || t.tiles.Game.IsDone() {
 					final = &rankedTick{lost: lost}
 				}
 				t.closing = true
@@ -581,7 +581,7 @@ func (l *league) finish(t *contest, id uint64, final *rankedTick) {
 		r := result{Players: t.ids}
 		var err error
 		if t.tiles != nil {
-			entry, err = l.book.settleEast(id, t.ids, t.tiles.completed, final.lost)
+			entry, err = l.book.settleEast(id, t.ids, t.tiles.Completed, final.lost)
 		} else {
 			for i := range r.Scores {
 				r.Scores[i] = le.Uint32(final.frame[64+4*i:])

@@ -250,6 +250,7 @@ struct Table {
     int listener=-1;
     Network local;
     uint32_t last=0,pin=0;
+    uint8_t east=0;
     Peer peers[3];
 } table;
 
@@ -312,7 +313,8 @@ extern "C" void net_close(){
     table.listener=-1;
     for(auto &p:table.peers)p.drop();
 }
-extern "C" int net_open(int server,uint32_t code){
+extern "C" int net_open(int server,uint32_t code,uint8_t east){
+    table.east=east;
     net_close();table.host=server!=0;
     table.local=chooseNetwork();
     if(!table.local.address || (!table.host && !validCode(code)))return -1;
@@ -356,7 +358,8 @@ extern "C" int net_accept(){
     close(fd);
     return 0;
 }
-// 0 = empty or logging in, -1 = disconnected, 2..4 = authenticated role.
+// 0 = pending, -1 = lost, otherwise 2..4. A guest's first positive
+// result also carries the optional East court in the next byte.
 extern "C" int net_status(int slot){
     auto &p=table.peers[slot];
     if(p.fd<0)return 0;
@@ -387,14 +390,17 @@ extern "C" int net_status(int slot){
     if(table.host){
         if(value!=table.pin)return -1;
         p.role=slot+2;
-        const uint32_t ok=htonl(p.role);
+        // Crest keeps its original 2..4 seat reply. A pre-East guest
+        // rejects the extended seat before it can acknowledge a tile game.
+        const uint32_t ok=htonl((uint32_t(table.east)<<8)|p.role);
         p.write(Packet::seat,&ok,sizeof(ok));
     }else{
-        if(value<2 || value>4)return -1;
-        p.role=int(value);
+        if(value>0xffff || (value&255)<2 || (value&255)>4)return -1;
+        table.east=uint8_t(value>>8);
+        p.role=int(value&255);
     }
     printf("LAN authenticated role=%s protocol=%u seat=%d\n",table.host?"host":"guest",version,p.role-1);
-    return p.role;
+    return table.host?p.role:(table.east<<8)|p.role;
 }
 extern "C" void net_write(int slot,const void *p,unsigned n,int final){table.peers[slot].write(table.host?Packet::table:Packet::move,p,n,final!=0);}
 extern "C" int net_read(int slot,void *p,unsigned n){return table.peers[slot].read(table.host?Packet::move:Packet::table,p,n);}

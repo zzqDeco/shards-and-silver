@@ -14,6 +14,7 @@ The original [Blender sources](../art/), [exported models and pixel atlas](../sr
 
 | Component | Where it goes | Upstream terms |
 | --- | --- | --- |
+| [Go runtime and standard library](https://go.dev/LICENSE) | Static East dealer in both apps | BSD-3-Clause, see ThirdPartyNotices.txt |
 | [Jolt 5.7.0](https://github.com/jrouwe/JoltPhysics/blob/v5.7.0/LICENSE) | Static library on both platforms | MIT |
 | [SDL 2.32.10](https://github.com/libsdl-org/SDL/tree/release-2.32.10) | Static library on both platforms | zlib, with separate notices for yuv2rgb, key conversion and math routines |
 | [sokol_audio.h and sokol_time.h](https://github.com/floooh/sokol/tree/6658226af31cb10cc5857b188a10925a30409350) | Compiled into the game | zlib/libpng |

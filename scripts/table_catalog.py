@@ -17,7 +17,10 @@ GAMES = {
         "casual": {"players": [4], "authority": "host"},
         "ranked": SERVER_FOUR,
     }),
-    "riichi": ("riichi_east", 1, {"casual": SERVER_FOUR, "ranked": SERVER_FOUR}),
+    "riichi": ("riichi_east", 1, {
+        "lan": {"players": [4], "authority": "host"},
+        "casual": SERVER_FOUR, "ranked": SERVER_FOUR,
+    }),
 }
 
 # Reviewed official releases in wire-key order. A submitted document can
@@ -305,6 +308,11 @@ pub fn title(key: usize, chinese: bool) []const u8 {
 pub fn gameTitle(key: usize, chinese: bool) []const u8 {
     const entry = tableInfo(key) orelse return "";
     return entry.game_name[@intFromBool(chinese)];
+}
+
+pub fn lan(key: usize) bool {
+    const entry = tableInfo(key) orelse return false;
+    return entry.lan;
 }
 
 pub fn casual(key: usize) bool {

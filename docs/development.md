@@ -4,7 +4,7 @@
 
 Start from a source checkout on an Apple silicon Mac with full Xcode, CMake, Ninja and Python 3. Run the commands below from the project root. The first build downloads dependencies into `.deps` and verifies their digests. The bootstrap uses a matching local Zig 0.17.1 or downloads that version. Keep build outputs, dependency caches and signing details local.
 
-For a full checkout, put Go 1.24 or newer on `PATH` before running `scripts/check.sh`. Apple CI provisions Go 1.26.x explicitly. The check verifies the relay module before building the native login test. Building only the client does not require Go.
+Put Go 1.24 or newer on `PATH` for both Mac and iOS builds. The app embeds the East dealer as a static library built by `scripts/east.sh`. Apple CI provisions Go 1.26.x explicitly. The check verifies the relay module before building the native login test.
 
 ## Mac
 
@@ -45,7 +45,9 @@ Open the [Blender library](../art/) to adjust the tavern, pieces or character po
 
 `scripts/check.sh` runs the launcher checks, formatting check, native tests, signed Mac bundle verification and unsigned iOS build used in CI. The bundle checks cover both apps’ service URLs, Bonjour declarations and local network permission descriptions. Exercise the actual device for touch, permissions and Wi-Fi.
 
-Run `scripts/test.sh` for the headless tests. The logic executable runs the Jolt collision and shot routes in `src/routes_test.zig`. In a full checkout, Go 1.24 or later is required for `TestProcessLedger`, which runs `tests/player.mm` against a temporary loopback service and checks login across app and server restarts. It uses disposable accounts and storage. The same check exercises ranked timeout receipts and journal rollover, corruption and standalone restore. The iOS source archive omits the server and skips these integration tests.
+Run `scripts/test.sh` for the headless tests. The logic executable runs the Jolt collision and shot routes in `src/routes_test.zig`. In a full checkout, Go 1.24 or later is required for `TestProcessLedger`, which runs `tests/player.mm` against a temporary loopback service and checks login across app and server restarts. It uses disposable accounts and storage. The same check exercises ranked timeout receipts and journal rollover, corruption and standalone restore. The iOS archive contains only the dealer and its native bridge from the Go module, so it skips server integration tests.
+
+After `scripts/build.sh test`, run `python3 scripts/replay.py --lan-east --bilingual` for four local East clients. Add `--second` for Ember Court. Leave `SHARDS_ONLINE_URL` unset.
 
 The replay executable is separate from the game. It drives the same SDL input and Vulkan renderer, connects local clients over loopback and compares shots and final scores. The default replay seats four players. Use `--trio` for three or `--duo` for two.
 

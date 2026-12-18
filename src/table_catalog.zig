@@ -53,7 +53,7 @@ const tables = [table_count]Table{
         .builtin = 2,
         .name = .{ "Jade Court", "青玉庭" },
         .game_name = .{ "Riichi East", "立直麻将东风战" },
-        .lan = false,
+        .lan = true,
         .casual = true,
         .ranked = true,
     },
@@ -66,7 +66,7 @@ const tables = [table_count]Table{
         .builtin = 3,
         .name = .{ "Ember Court", "赤枫庭" },
         .game_name = .{ "Riichi East", "立直麻将东风战" },
-        .lan = false,
+        .lan = true,
         .casual = true,
         .ranked = true,
     },
@@ -104,6 +104,11 @@ pub fn title(key: usize, chinese: bool) []const u8 {
 pub fn gameTitle(key: usize, chinese: bool) []const u8 {
     const entry = tableInfo(key) orelse return "";
     return entry.game_name[@intFromBool(chinese)];
+}
+
+pub fn lan(key: usize) bool {
+    const entry = tableInfo(key) orelse return false;
+    return entry.lan;
 }
 
 pub fn casual(key: usize) bool {

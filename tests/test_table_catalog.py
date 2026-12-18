@@ -46,7 +46,7 @@ class TableCatalog(unittest.TestCase):
         for index, mode, field, value in (
             (0, "lan", "players", [1, 2, 3, 4]), (0, "casual", "players", [4.0]),
             (0, "ranked", "authority", "host"), (1, "casual", "authority", "host"),
-            (1, "ranked", "players", [2, 4]), (1, "lan", "players", [4]),
+            (1, "ranked", "players", [2, 4]), (1, "lan", "players", [3, 4]), (1, "lan", "authority", "server"),
         ):
             with self.subTest(mode=mode, field=field), self.assertRaises(ValueError):
                 doc = copy.deepcopy(self.doc)

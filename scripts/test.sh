@@ -1,12 +1,13 @@
 #!/bin/bash
 set -eu
 cd "$(dirname "$0")/.."
-if [[ -d server ]]; then
+if [[ -f server/main.go ]]; then
   python3 -B scripts/table_catalog.py --check
   python3 -B tests/test_table_catalog.py
 fi
 scripts/deps.sh macosx
 scripts/libs.sh macosx
+scripts/east.sh macosx
 scripts/generate.sh build/macosx
 python3 -B scripts/pack_art.py build/macosx
 scripts/zig.sh test -lc --dep collection -Mroot=src/hud.zig -Mcollection=build/macosx/collection.zig
@@ -14,7 +15,7 @@ scripts/zig.sh test src/riichi.zig
 scripts/zig.sh test -lc --dep collection -Mroot=src/riichi_ui.zig -Mcollection=build/macosx/collection.zig --test-filter riichi_ui
 scripts/zig.sh test src/login_test.zig -lc --test-filter login_test
 scripts/zig.sh test src/game_input.zig -lc --test-filter game_input
-scripts/zig.sh test src/online_test.zig -lc --test-filter online_test
+scripts/zig.sh test src/online_test.zig -lc --test-filter online_test build/macosx/libeast.a
 scripts/zig.sh test src/ui.zig -lc
 scripts/zig.sh test src/draw.zig -lc
 scripts/zig.sh test src/motion_mixer_test.zig -lc
@@ -43,7 +44,7 @@ build/test-fingers
 build/test-font
 
 # The downloadable iOS source archive contains only the client.
-if [[ ! -d server && -z ${CI:-} ]]; then
+if [[ ! -f server/main.go && -z ${CI:-} ]]; then
   echo "Skipping loopback login test (requires the server source checkout)"
   exit 0
 fi
