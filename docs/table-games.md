@@ -6,8 +6,7 @@
 | --- | --- | --- | --- | --- | --- |
 | 0 | `crest` | `gatehouse` | Gatehouse | 门楼 | `crest_gatehouse` |
 | 1 | `crest` | `twin_span` | Twin Span | 双跨桥 | `crest_twin_span` |
-| 2 | `riichi` | `jade_court` | Jade Court | 青玉庭 | `riichi_jade` |
-| 3 | `riichi` | `ember_court` | Ember Court | 赤枫庭 | `riichi_ember` |
+| 2 | `riichi` | `jade_court` | Tavern Table | 酒馆木桌 | `riichi_jade` |
 
 ## Choosing a table
 
@@ -16,9 +15,11 @@
 | Crest · `crest_three_rounds` v1 | 2–4 seats, host | 4 seats, host | 4 seats, server |
 | Riichi East · `riichi_east` v1 | 4 seats, host | 4 seats, server | 4 seats, server |
 
-The authority in each cell runs the rules and decides the result. The two Crest presets select the existing physics layouts. The two Riichi courts share East rules and select different table appearances.
+The authority in each cell runs the rules and decides the result. Casual players and LAN hosts choose a physics layout for Crest. Riichi East goes straight to the tavern table.
 
-Casual players choose an eligible map. A new ranked request uses **255**. The server draws an eligible game uniformly, then draws one of its approved official maps uniformly. With the current pools each game has a 50% chance and each map has a 25% chance. Adding maps to one game keeps its game probability unchanged. Use the assigned concrete key for the match and any resume.
+A new ranked request uses **255**. The server draws an eligible game uniformly, then draws one of its approved official maps uniformly. The current probabilities are 50% Riichi East, 25% Gatehouse and 25% Twin Span. Use the assigned concrete key for the match and any resume.
+
+Key **3** (`ember_court`) remains reserved in `ALIASES` for older clients, LAN invites, receipts and reconnects. It resolves to preset **2**. Casual seats arriving with either key share one queue. Each seat keeps its original key for private views and actions. New menus and ranked draws skip aliases.
 
 The generated lookups reject out-of-range keys, including 255. Check the mode before dispatch. Resolve local content through Zig `builtinKey` or Go `builtinTable` and handle a missing result. Keep the wire key separate from the local preset index even when their numbers coincide.
 
@@ -26,9 +27,9 @@ The generated lookups reject out-of-range keys, including 255. Check the mode be
 
 At a LAN table the host runs the shared [dealer](../server/riichi/table.go) locally. Use a trusted host and network. A guest receives only its own concealed tiles and choices. The host device holds the wall and all hands in memory. LAN games never charge entry or update ratings. Leaving an active LAN game ends that table.
 
-The original Crest seat reply stays intact. East places the court key above the low seat byte, so an older guest rejects the invitation before the deal. Each East guest acknowledges its assigned seat and court. A 512-byte MJ0 waiting frame has no concealed data. When all four are ready the host stops advertising and sends each seat its own MJ1 view. Idle guests send a heartbeat without claiming or discarding.
+The original Crest seat reply stays intact. East places the table key above the low seat byte, so a guest without East support rejects the invitation before the deal. Each East guest acknowledges its assigned seat and table key. A 512-byte MJ0 waiting frame has no concealed data. When all four are ready the host stops advertising and sends each seat its own MJ1 view. Idle guests send a heartbeat without claiming or discarding.
 
-Both courts play a four-player East round with 136 tiles, 25,000 starting points and no red fives. The server shuffles, chooses the initial dealer independently of join order and sends each player only their own concealed tiles. An action must match the acting seat, court, current decision serial and a legal choice. Simultaneous calls are resolved by priority, including multiple ron.
+Four players play an East round with 136 tiles, 25,000 starting points and no red fives. The server shuffles, chooses the initial dealer independently of join order and sends each player only their own concealed tiles. An action must match the acting seat, its table key, current decision serial and a legal choice. Simultaneous calls are resolved by priority, including multiple ron.
 
 The house uses open tanyao, a 1,000-point riichi deposit, a minimum of four live draws to declare and a 3,000-point noten pool on an exhaustive draw. A winning or tenpai dealer repeats. East 4 ends on dealer rotation. There is no bankruptcy stop, abortive draw or South extension. Remaining deposits go to the highest score, breaking a tie by seat order for the deposit only. Equal final points still share a place. These are house choices. The [engine and tests](../server/riichi/) specify scoring.
 
@@ -73,7 +74,7 @@ A future submission can choose a compatible installed preset and supply its own 
 python3 scripts/table_catalog.py --check-community willow.json
 ```
 
-This dry run confirms that the proposal can reuse the installed Jade Court appearance and Riichi East rules. It leaves the release catalog and generated code untouched. Community maps support **online casual only** and cannot request a key, LAN access, official status or ranked eligibility.
+This dry run confirms that the proposal can reuse the installed tavern table and Riichi East rules. It leaves the release catalog and generated code untouched. Community maps support **online casual only** and cannot request a key, LAN access, official status or ranked eligibility.
 
 - Supply a single UTF-8 JSON document of at most 32 KiB. Every field in the example is required. Unknown fields, repeated properties and unsupported schema or rule versions are rejected.
 - Use a 1–32 character ID beginning with a lowercase ASCII letter. The remaining characters may be lowercase ASCII letters, digits or underscores. Official IDs are reserved.

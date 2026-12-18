@@ -26,9 +26,9 @@ Sit at Table I and choose **Casual** or **Ranked**. Casual opens first. You can 
 
 | Where to sit | What happens there |
 | --- | --- |
-| **I · Casual** | Choose a game and map, then select **Play free**. Four players with the same picks share a table. You can practise Crest or wait at your chosen Riichi court. |
-| **I · Ranked** | Check your rank, balance and entry fee, then select **Join ranked**. Once four players match by skill, the server randomly picks an official game and map. |
-| **II · LAN** | Choose a game and map to host on the same Wi-Fi. Friends can join by nearby table or nine-digit code. Crest can start with two or three. Both games start automatically at four. |
+| **I · Casual** | Choose a game and select **Play free**. Crest lets you pick a map and practise while you wait. Riichi East has a single queue for four players. |
+| **I · Ranked** | Check your rank, balance and entry fee, then select **Join ranked**. Once four players match by skill, the server draws a game and, for Crest, a map. |
+| **II · LAN** | Choose a game to host on the same Wi-Fi. For Crest, pick a map too. Friends can join by nearby table or nine-digit code. Crest can start with two or three. Both games start automatically at four. |
 | **At the bar** | Open the calendar and select **Check in**. A tick marks your daily gift once the server confirms it. Stand up to explore again. |
 
 Every regular build needs a [configured endpoint](server/README.md#configure-the-game) with the [account service](server/RANKED.md) to enter, including for LAN. Sign in once on each device. The game checks your saved sign-in when it starts, even after a server update. If the server is offline, the game retries automatically. You can also choose **Try again**.
@@ -46,7 +46,7 @@ Use the same protocol 11 build on a trusted private IPv4 subnet with access to T
 
 ![Tiles standing on the tavern table, with a chance to call Pon](docs/riichi.webp)
 
-Choose **Riichi East** on Table I for a casual match or Table II to host on LAN. **Jade Court** and **Ember Court** use the same rules. For LAN, all four players need 0.3.1 or later. Your hand stands on the oak table facing you. Other players see the backs.
+Choose **Riichi East** on Table I for a casual match or Table II to host on LAN. For LAN, all four players need 0.3.1 or later. Your hand stands on the tavern’s oak table facing you. Other players see the backs.
 
 1. On your turn, tap a tile on its face or top edge. It slides toward you. Tap it again or choose **Discard** to play it. To declare riichi, choose **Riichi** first, then select a legal discard.
 2. A chime tells you when you can claim a tile. Choose a call or **Pass** on the right within ten seconds. The caller’s crest appears once the referee resolves all claims. Follow the tile from the river to the exposed set.
