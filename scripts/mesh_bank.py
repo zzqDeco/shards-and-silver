@@ -3,7 +3,7 @@
 import struct
 
 # The test in art.zig compares this order to the material IDs in the shaders.
-MATERIALS = 'flat wood metal lit ink beam stone leather cloth wax silver ember oak brass foam plaster inlay pane'.split()
+MATERIALS = 'flat wood metal lit ink beam stone leather cloth wax silver ember oak brass foam plaster inlay pane bone enamel'.split()
 VERTEX = struct.Struct('<6fIf2H')
 
 

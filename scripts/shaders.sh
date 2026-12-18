@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 d=build/${1:-macosx}
 mkdir -p "$d"
 scripts/generate.sh "$d"
-python3 -B scripts/pack_art.py "$d"
+python3 -B scripts/pack_art.py "$d" "${@:2}"
 shaders=(shadow.vert world.vert world.frag ui.vert ui.frag mesh_shadow.vert mesh_world.vert)
 for f in "${shaders[@]}"; do
   src=${f#mesh_}
@@ -14,6 +14,7 @@ for f in "${shaders[@]}"; do
         ( "$f" == world.frag && shaders/street.glsl -nt "$d/$f.spv" ) ]]; then
     args=(-I"$d" -V)
     if [[ "$src" != "$f" ]]; then args+=(-DINSTANCED=1); fi
+    if [[ "$d" == build/riichi-study && "$f" == world.frag ]]; then args+=(-DRIICHI_STUDY=1); fi
     .deps/glsl/bin/glslang "${args[@]}" "shaders/$src" -o "$d/$f.spv"
   fi
 done

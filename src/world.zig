@@ -35,7 +35,7 @@ fn piece(g: *const r.Game, index: usize, a: d.T, landed: bool) void {
     }
 }
 
-fn room(g: *const r.Game) void {
+pub fn room(g: *const r.Game) void {
     hall.room(g);
     knights.keeper(layout.keeper, g);
     art.immediate = true;

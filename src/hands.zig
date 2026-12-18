@@ -98,15 +98,21 @@ const digits = [_][3]art.Id{
 };
 
 pub fn hand(wrist: d.T, forearm: d.V, side: f32, pose: Pose) void {
+    grasp(wrist, forearm, side, pose, pose);
+}
+
+// Let the three free fingers curl independently of a thumb and index pinch.
+pub fn grasp(wrist: d.T, forearm: d.V, side: f32, pose: Pose, free: Pose) void {
     var palm = rig.compose(wrist, pose.local(.hand_palm));
     sleeve(forearm, palm, pose.flat);
     // Mirror the complete finger chain in palm space for the left glove.
     palm.x *= d.s(side);
     art.draw(palm, .hand_palm);
-    for (digits) |digit| {
+    for (digits, 0..) |digit, i| {
+        const shape = if (i < 2) pose else free;
         var parent = palm;
         for (digit) |bone| {
-            const joint = rig.compose(parent, pose.local(bone));
+            const joint = rig.compose(parent, shape.local(bone));
             // Soften only the proximal seam. The fingertip pad and metal
             // segments follow the authored joint exactly, even at full load.
             const socket = rig.compose(parent, rig.pose(bone, .rest));
