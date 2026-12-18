@@ -23,8 +23,13 @@ pub fn badge(t: T, id: usize, unit: f32, c: u32) void {
 pub fn crest(body: T, id: usize) void {
     art.tinted(body, .crest_die, r.colors[id]);
     // Each face is readable if the piece flips over.
-    for ([_]T{ body, body.pitch(d.pi) }) |face|
-        badge(face.move(0, 0.093, 0), id, dieUnit, 0xfff2bf);
+    for ([_]T{ body, body.pitch(d.pi) }) |face| {
+        // The same stamp sits nearly flush on a banner, in high relief on
+        // the recessed field of a die. Keep its tip below the raised rim.
+        var stamp = face.move(0, 0.081, 0);
+        stamp.y *= d.s(3);
+        badge(stamp, id, dieUnit, 0xfff2bf);
+    }
 }
 
 pub fn coin(t: T, index: usize) void {
@@ -35,34 +40,64 @@ pub fn coin(t: T, index: usize) void {
     }
 }
 
-// Small open pixel rings swell from the head and pop into a pair of glints.
-// They stay attached to the ale, and never float off a fallen tankard.
-fn fizz(t: T) void {
-    if (t.y[1] < 0.51) return;
-    const time = d.scene.out.camera.eye[3];
-    for (0..8) |i| {
+// Project gravity and the cup's horizontal motion onto the drink. Saturate
+// the cosmetic wave at the lip so the foam cannot slice through the staves.
+fn aleSurface(t: T, velocity: d.V, time: f32) T {
+    var ale = t.move(0, 0.428, 0);
+    const up = d.Y + velocity * d.s(0.018 + 0.014 * @sin(time * 11));
+    const dx = d.dot(up, t.x);
+    const dz = d.dot(up, t.z);
+    const span = @max(@abs(d.dot(up, t.y)), 15 * @sqrt(dx * dx + dz * dz));
+    ale.x -= t.y * d.s(dx / span);
+    ale.z -= t.y * d.s(dz / span);
+    return ale;
+}
+
+fn fizz(ale: T, time: f32) void {
+    const scale = @sqrt(d.dot(ale.y, ale.y));
+    if (ale.y[1] < 0.51 * scale) return;
+    for (0..7) |i| {
         const k = d.rand(i + 191);
-        const u = @mod(time * (0.78 + k * 0.61) + fl(i) * 0.377 + t.p[0] * 0.23, 1);
+        const u = @mod(time * (0.78 + k * 0.61) + fl(i) * 0.377 + ale.p[0] * 0.036, 1);
         if (u > 0.87) continue;
-        const drift = 0.028 * @sin(fl(i) + u * 7);
-        const origin = t.move(0.43 * (k - 0.5) + drift, 0.457 + u * (0.22 + d.rand(i + 9) * 0.24), 0.36 * (d.rand(i + 72) - 0.5)).p;
-        const size = (0.008 + 0.007 * d.rand(i + 91)) * @min(1, 0.43 + u * 3);
+        const drift = 0.025 * @sin(fl(i) + u * 7);
+        const foot = ale.move(0.34 * (k - 0.5) + drift, 0.021, 0.29 * (d.rand(i + 72) - 0.5));
+        const height = u * (0.20 + d.rand(i + 9) * 0.23);
+        const origin = foot.p + d.Y * d.s(height * scale);
+        const size = scale * (0.8 + 0.7 * d.rand(i + 91)) * @min(1, 0.42 + u * 3);
         const puff = (T{ .p = origin, .x = d.scene.right, .y = d.scene.up, .z = -d.scene.front }).scale(size);
         if (u > 0.71) {
-            for (r.sides) |s| rect(puff, s * (2.3 + (u - 0.71) * 14), s * 1.7, 0, 1.3, 1.3, 1, 0xffe2a1, .lit);
-        } else {
-            for (r.sides) |s| {
-                const col: u32 = if (s > 0) 0xfffae2 else 0xffc35b;
-                rect(puff, 0, 2 * s, 0, 3, 1, 1, col, .lit);
-                rect(puff, -2 * s, 0, 0, 1, 3, 1, col, .lit);
-            }
-        }
+            for (r.sides) |s| rect(puff.scale(0.01), s * (2.3 + (u - 0.71) * 14), s * 1.7, 0, 1.3, 1.3, 1, 0xffe2a1, .lit);
+        } else art.draw(puff, .ale_bubble);
     }
 }
 
 pub fn mug(t: T) void {
+    movingMug(t, d.zero);
+}
+
+pub fn movingMug(t: T, velocity: d.V) void {
     art.draw(t, .tankard);
-    fizz(t);
+    const time = d.scene.out.camera.eye[3];
+    const ale = aleSurface(t, velocity, time);
+    art.draw(ale, .tankard_ale);
+    fizz(ale, time);
+}
+
+test "scene ale leans away from motion, stays inside the rim and settles at rest" {
+    const expect = @import("std").testing.expect;
+    for ([_]f32{ 1, @import("layout.zig").tableScale }) |scale| {
+        const shell = d.tr(0, 0, 0).yaw(0.42).scale(scale);
+        const level = aleSurface(shell, d.zero, 0);
+        const fast = aleSurface(shell, d.X * d.s(12), 0);
+        try expect(fast.x[1] < 0 and fast.z[1] < 0);
+        try expect(level.x[1] == 0 and level.z[1] == 0);
+        const tipped = aleSurface(shell.roll(0.037), d.zero, 0);
+        try expect(@abs(tipped.x[1]) < 1e-5);
+        const shapes = @import("shapes.zig");
+        const rise = shapes.cupRadius * @sqrt(fast.x[1] * fast.x[1] + fast.z[1] * fast.z[1]);
+        try expect(fast.p[1] + rise < scale * shapes.cupBase);
+    }
 }
 
 test "scene die footprints, silver values and tankard grip match the physical pieces" {

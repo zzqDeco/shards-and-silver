@@ -28,7 +28,7 @@ fn piece(g: *const r.Game, index: usize, a: d.T, landed: bool) void {
     switch (b.kind) {
         .crest => m.crest(a, b.local),
         .coin => m.coin(a, b.local),
-        .cup => m.mug(a),
+        .cup => m.movingMug(a, d.v(b.pose.vx, 0, b.pose.vz)),
         .log => @import("timber.zig").draw(a, r.maps[g.table].timbers[b.local], g.table == 1),
         .shard => m.shard(a, b.local, landed),
     }
