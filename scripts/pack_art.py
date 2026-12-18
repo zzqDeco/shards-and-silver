@@ -56,7 +56,32 @@ def srgb(v):
     return round(255 * (12.92 * v if v <= .0031308 else 1.055 * v ** (1 / 2.4) - .055))
 
 
-def pack(model, primitive, surfaces, output):
+# All three sheets share the same 4x4 UV layout in Blender. Keep a single
+# sampled image on both platforms, with twice the texel density for close-ups.
+SHEETS = (('patina', 256), ('goldsmith', 512), ('tailor', 512))
+WIDTH = sum(side for _, side in SHEETS)
+HEIGHT = max(side for _, side in SHEETS)
+
+
+def sheet(name):
+    if name in ('hands', 'people'):
+        return 2
+    if name in ('pieces', 'relic', 'timber'):
+        return 1
+    return 0
+
+
+def texcoords(index, uv):
+    left = sum(size for _, size in SHEETS[:index])
+    side = SHEETS[index][1]
+    # Source UVs have a one-texel gutter in each tile.
+    for u, v in uv:
+        if not (0 < u < 1 and 0 < v < 1):
+            raise ValueError('Paint coordinates outside the inset UV tiles')
+        yield round((left + u*side) * 65535 / WIDTH), round(v*side * 65535 / HEIGHT)
+
+
+def pack(model, primitive, surfaces, output, index):
     if primitive.get('mode', 4) != 4:
         raise ValueError('Only triangle primitives are supported')
     material = model.doc['materials'][primitive['material']]['name']
@@ -66,7 +91,7 @@ def pack(model, primitive, surfaces, output):
         layer |= 128
     p, n, uv, col = (model.values(primitive['attributes'][k])
                      for k in ('POSITION', 'NORMAL', 'TEXCOORD_0', 'COLOR_0'))
-    pixels = [(round(u * 65535), round(v * 65535)) for u, v in uv]
+    pixels = list(texcoords(index, uv))
     if (0, 0) in pixels:
         raise ValueError('UV zero is reserved for untextured geometry')
     palette = {}
@@ -89,21 +114,33 @@ def update(path, data):
         path.write_bytes(data)
 
 
-def texture(out):
+def swatch(out, name, side):
     # Use the host ImageIO decoder. The input atlas is RGB8 without alpha.
-    bmp = out / 'patina.bmp'
-    subprocess.run(['sips', '-s', 'format', 'bmp', ART/'patina.png', '--out', bmp],
+    bmp = out / (name + '.bmp')
+    subprocess.run(['sips', '-s', 'format', 'bmp', ART/(name + '.png'), '--out', bmp],
                    stdout=subprocess.DEVNULL, check=True)
     blob = bmp.read_bytes()
     start, _, width, height, planes, bits, encoding = struct.unpack_from('<IIiiHHI', blob, 10)
-    if (width, abs(height), planes, bits, encoding) != (256, 256, 1, 24, 0):
-        raise ValueError('Expected the 256 by 256 RGB atlas')
-    rows = ['static constexpr uint8_t artPixels[] = {']
-    for y in range(256):
-        i = start + (y if height < 0 else 255-y) * width * 3
-        row = struct.iter_unpack('BBB', blob[i:i+width*3])
-        rows.append(''.join(f'{r},{g},{b},255,' for b, g, r in row))
-    update(out/'art_pixels.h', ('\n'.join(rows)+'\n};\n').encode())
+    if (width, abs(height), planes, bits, encoding) != (side, side, 1, 24, 0):
+        raise ValueError(f'Expected {name} to be a {side} by {side} RGB atlas')
+    stride = side * 3
+    for y in range(side):
+        i = start + (y if height < 0 else side-y-1) * stride
+        line = bytearray(side*4)
+        for channel in range(3):
+            line[channel::4] = blob[i+2-channel:i+stride:3]
+        line[3::4] = b'\xff' * side
+        yield line
+
+
+def texture(out):
+    sheets = [list(swatch(out, name, size)) for name, size in SHEETS]
+    data = b''.join(rows[y % len(rows)] for y in range(HEIGHT) for rows in sheets)
+    update(out/'art_pixels.bin', data)
+    update(out/'art_pixels.h', (
+        f'constexpr uint32_t paintWidth={WIDTH}, paintHeight={HEIGHT};\n'
+        'extern "C" const uint8_t artPixels[paintWidth*paintHeight*4];\n'
+    ).encode())
 
 
 def bake(out):
@@ -121,7 +158,7 @@ def bake(out):
                 raise ValueError('Invalid or duplicate mesh name ' + name)
             start = len(triangles) // TRIANGLE.size
             for primitive in mesh['primitives']:
-                pack(model, primitive, surfaces, triangles)
+                pack(model, primitive, surfaces, triangles, sheet(asset.stem))
             spans[name] = (start, len(triangles) // TRIANGLE.size)
         if model.doc.get('animations'):
             animations.append(bake_clips(model, asset.stem))
@@ -131,6 +168,7 @@ def bake(out):
         'pub const spans = [_][2]usize{',
         *(f'    .{{ {a}, {b} }}, // {name}' for name, (a, b) in spans.items()),
         '};',
+        'pub const pixels = @embedFile("art_pixels.bin").*;',
         'pub const triangles align(4) = @embedFile("triangles.bin").*;',
         *animations,
     ]

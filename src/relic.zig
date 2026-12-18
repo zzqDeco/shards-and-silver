@@ -20,8 +20,8 @@ pub fn draw(t: d.T, index: usize, landed: bool) void {
     // airborne blade share the same model without the impact marks.
     if (landed) {
         d.shadow(foot.move(shapes.breachX, 0.004, 0), 0.226, 0.205, 124);
-        for ([_][3]f32{ .{ -0.122, 0.028, 0.39 }, .{ 0.176, -0.033, -0.68 }, .{ 0.567, 0.027, 0.34 } }) |p| {
-            d.shadow(foot.move(p[0], 0.003, p[1]).yaw(p[2]), 0.184, 0.133, 82);
+        for ([_][3]f32{ .{ -0.133, 0.046, 0.38 }, .{ 0.159, -0.056, 2.90 }, .{ 0.549, 0.024, 0.32 } }) |p| {
+            d.shadow(foot.move(p[0], 0.003, p[1]).yaw(p[2]), 0.168, 0.109, 82);
         }
         art.tinted(foot, .relic_breach, tint);
     }
@@ -52,4 +52,27 @@ test "scene sword crosses the tabletop inside its banking edge" {
         }
         try std.testing.expect(hits > 0);
     }
+}
+
+test "scene sword belt socket and lifted oak chips follow the fixed collider" {
+    const std = @import("std");
+    const hanging = d.tr(0.18, 0.91, -0.5).yaw(0.7).roll(-0.76).scale(0.36);
+    const gap = anchor(hanging) - shapes.relic[2].at(hanging).p;
+    try std.testing.expect(d.dot(gap, gap) < 1e-8);
+
+    var vertices: [1500]d.Vertex = undefined;
+    var frame = d.Frame{ .vertices = &vertices, .count = 0, .split = 0, .camera = undefined, .quit = 0 };
+    d.scene = .{ .out = &frame, .daylight = d.zero };
+    defer d.scene = .{};
+    art.draw(.{}, .relic_breach);
+    try std.testing.expect(frame.failure == null);
+    var raised = false;
+    for (vertices[0..frame.count]) |vertex| {
+        const p = vertex.p;
+        if (p[1] <= 0.01) continue; // Hairline cracks continue across the board.
+        try std.testing.expect(@abs(p[0]) <= shapes.width / 2 and @abs(p[2]) <= shapes.depth / 2);
+        try std.testing.expect(p[1] <= shapes.height);
+        if (p[1] > shapes.height / 2 and @abs(p[0] - shapes.breachX) < shapes.depth / 2) raised = true;
+    }
+    try std.testing.expect(raised);
 }

@@ -126,7 +126,13 @@ void main(){
     vec3 rgb=tint.rgb;
     // Painted grain stays attached to moving pieces. The neutral swatch is 204.
     bool painted=any(notEqual(atlasUV,vec2(0.)));
-    if(painted) rgb*=textureLod(paint,atlasUV,0.).rgb/.8;
+    // Retain discrete painted pixels near the camera. Fade tiny projected
+    // stitches and scratches into their base paint before they can shimmer.
+    vec2 footprint=fwidth(atlasUV)*vec2(textureSize(paint,0));
+    if(painted){
+        float visible=1.-smoothstep(1.25,5.,max(footprint.x,footprint.y));
+        rgb*=mix(vec3(1.),textureLod(paint,atlasUV,0.).rgb/.8,visible);
+    }
     float t=c.eye.w;
     // The street has its own lighting, but the air between eye and glass
     // carries the same mist and lantern glow as the surrounding frame.
