@@ -9,7 +9,7 @@ d=build/macosx
 generated="$d"
 if [[ ${1:-} == study ]]; then
   generated=build/riichi-study
-  scripts/shaders.sh riichi-study art/studies/ivory.glb
+  scripts/shaders.sh riichi-study
 else
   scripts/shaders.sh macosx
 fi

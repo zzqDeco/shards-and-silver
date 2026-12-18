@@ -1,15 +1,18 @@
-// Bone tiles in local board units. The patterned back is the only surface
-// available for opponents' concealed tiles and the face-down wall.
+// The back is at local Y=0. Faces and blank caps share one shell and one
+// physical scale, including while a draw or a called tile is in the air.
 const d = @import("draw.zig");
 const art = @import("art.zig");
 const std = @import("std");
 const State = @import("riichi.zig").State;
 const T = d.T;
 const fl = d.fl;
-pub const width: f32 = 0.52;
-pub const length: f32 = 0.69;
-pub const depth: f32 = 0.34;
-pub const step: f32 = width + 0.019;
+pub const mm: f32 = 0.0125;
+pub const width = 21 * mm;
+pub const length = 28 * mm;
+pub const depth = 16.5 * mm;
+pub const step = width + 0.14 * mm;
+pub const back_bevel = 1.28 * mm;
+const porcelain = [_]u32{ 0xfffefd, 0xfefbf9, 0xfdfdfa, 0xfdfcf9, 0xfafbfc, 0xfdfcfc, 0xfbfafa };
 
 pub fn seat(id: usize) T {
     return (T{}).yaw(fl(id) * d.pi / 2);
@@ -33,28 +36,66 @@ pub fn pipColor(rank: u8, i: usize, bamboo: bool) u32 {
     return if (bamboo or i / 3 == 0) 0x126442 else 0x1d4373;
 }
 
-// Each face is a separate inlay. Concealed tiles submit the shell alone,
-// including when a draw is crossing the table. No opponent glyph is needed.
+// The blank cap closes a concealed shell without submitting a private glyph.
 const inlays = blk: {
     var names: [34]art.Id = undefined;
     for (0..34) |i| names[i] = @field(art.Id, std.fmt.comptimePrint("riichi_face_{d:0>2}", .{i}));
     break :blk names;
 };
 
-pub fn draw(t: T, tile: ?u8, back: u32) void {
-    const bone = if (tile == null) t.move(0, depth, 0).pitch(d.pi) else t;
-    art.tinted(bone, .riichi_bone, back);
-    if (tile) |id| art.draw(bone, inlays[id]);
+pub fn draw(t: T, tile: ?u8, index: usize) void {
+    const hue = porcelain[index % porcelain.len];
+    art.tinted(t, .riichi_bone, hue);
+    art.tinted(t, if (tile) |id| inlays[id] else .riichi_blank, hue);
 }
 
-// Tile origins sit at the centre of the lacquer back. The front is
-// depth units along +Y. The lower edge of the bevel rests on the oak.
-pub const hand_row: f32 = 6.46;
-pub const meld_row: f32 = 5.95;
-// First full-length ring on the rounded lacquer back in riichi.blend.
-pub const back_bevel: f32 = 0.038;
-const tilt = d.pi / 2 - 0.207;
-const gap: f32 = 0.155;
+pub fn down(t: T) T {
+    return t.move(0, depth, 0).pitch(d.pi);
+}
+
+// One footprint per stack. A moving tile only casts the room shadow.
+pub fn footprint(t: T, len: f32) void {
+    const corners = [_][2]f32{ .{ 1, 1 }, .{ -1, 1 }, .{ -1, -1 }, .{ 1, -1 } };
+    const p = t.move(0, 0.003, 0);
+    var inner: [12]d.V = @splat(p.p);
+    var shade: u32 = 146;
+    for ([_]f32{ -0.011, 0.006, 0.044 }, [_]u32{ 132, 77, 0 }) |margin, outer_shade| {
+        const bevel = 1.76 * mm;
+        const radius = bevel + margin;
+        var outer: [12]d.V = undefined;
+        for (corners, 0..) |c, j| {
+            const v0 = p.move(c[0] * (width / 2 - bevel), 0, c[1] * (len / 2 - bevel));
+            for (0..3) |k| {
+                const angle = fl(j) * d.pi / 2 + fl(k) * d.pi / 4;
+                outer[3 * j + k] = v0.move(@cos(angle) * radius, 0, @sin(angle) * radius).p;
+            }
+        }
+        for (0..12) |i| {
+            const j = (i + 1) % 12;
+            const rim = d.packedColor(0x190c1e, outer_shade);
+            const core = d.packedColor(0x190c1e, shade);
+            const ink = fl(@backingInt(d.Mat.ink));
+            d.put(inner[i], d.Y, core, ink);
+            d.put(outer[j], d.Y, rim, ink);
+            d.put(outer[i], d.Y, rim, ink);
+            if (margin > 0) {
+                d.put(inner[i], d.Y, core, ink);
+                d.put(inner[j], d.Y, core, ink);
+                d.put(outer[j], d.Y, rim, ink);
+            }
+        }
+        shade = outer_shade;
+        inner = outer;
+    }
+}
+
+pub const hand_row: f32 = 5.82;
+// Leave the calls between the fourth discard row and the wall. Here the
+// two-high stack clears the sightline and the side seats clear the HUD.
+pub const meld_row: f32 = 3.54;
+const tilt = d.pi / 2 - 0.044;
+const gap = 5 * mm;
+pub const break_between = 6 * mm;
 pub const Face = struct {
     pose: T,
     centre: d.Point,
@@ -96,9 +137,9 @@ pub fn row(m: *const State, id: usize) Row {
     var width_used = fl(m.counts[id]) * step + (if (m.draw < 34 and m.actor == id) gap else 0);
     for (m.melds[id]) |meld| {
         if (meld.kind == 0) break;
-        width_used += meldWidth(meld) + 0.17;
+        width_used += meldWidth(meld) + break_between;
     }
-    const right = @min(4.71, width_used * 0.5);
+    const right = @min(2.64, width_used * 0.5);
     return .{ .left = right - width_used, .right = right };
 }
 
@@ -107,7 +148,7 @@ pub fn standing(m: *const State, id: usize, i: usize, selected: bool) T {
     const split: f32 = if (m.draw < 34 and m.actor == id and i + 1 == n) gap else 0;
     const x = (fl(i) + 0.5) * step + row(m, id).left + split;
     // The chosen tile slides towards the player on its bottom edge.
-    const z = hand_row + (if (selected) @as(f32, 0.195) else 0);
+    const z = hand_row + (if (selected) @as(f32, 0.112) else 0);
     const heel = seat(id).move(x, 0, z - depth / 2 + back_bevel * @sin(tilt));
     return heel.pitch(tilt).move(0, -back_bevel, -length / 2);
 }
@@ -121,7 +162,7 @@ pub fn face(m: *const State, id: usize, i: usize) Face {
 pub fn wallPose(dealer: usize, i: usize) T {
     const stack = i / 2;
     const t = seat((dealer + stack / 17) % 4);
-    return t.move((fl(stack % 17) - 8) * step, fl(i % 2) * depth, 5.045);
+    return t.move((fl(stack % 17) - 8) * step, fl(i % 2) * depth, 4.27);
 }
 
 pub fn riverLength(m: *const State, id: usize) usize {
@@ -147,7 +188,7 @@ pub fn riverPose(m: *const State, id: usize, index: usize) T {
     const shifted = if (turned) |t| t >= 6 * line and t < count else false;
     const extra: f32 = if (turn) (length - width) * 0.5 else if (shifted) length - width else 0;
     const x = (fl(col) + 0.5 - 0.5 * fl(columns)) * step + extra;
-    return seat(id).move(x, 0, 2.126 + fl(line) * (length + 0.017)).yaw(if (turn) d.pi / 2 else 0);
+    return seat(id).move(x, 0, 1.28 + fl(line) * (length + 0.009)).yaw(if (turn) d.pi / 2 else 0);
 }
 
 // A short lifted arc clears the two-high wall. Interpolate the yaw through
@@ -217,7 +258,7 @@ pub fn reach(m: *const State, id: usize, me: usize) ?Reach {
             const home = seat(id);
             const release = d.ease((b.age - 0.15) / 0.18);
             return .{
-                .point = pose.move(0, depth, 0.19).p,
+                .point = pose.move(0, depth, length * 0.26).p,
                 .amount = d.ease(b.age / 0.11) * (1 - release),
                 .left = d.dot(b.start.p - home.p, home.x) < -0.60,
             };
@@ -229,7 +270,7 @@ pub fn reach(m: *const State, id: usize, me: usize) ?Reach {
             const amount = d.ease((b.age - 0.13) / 0.16) * (1 - d.ease((b.age - 0.31) / 0.20));
             const home = seat(id);
             const left = id == me and d.dot(standing(m, id, b.index, false).p - home.p, home.x) < -0.6;
-            return .{ .point = pose.move(0, depth, 0.13).p, .amount = amount, .left = left };
+            return .{ .point = pose.move(0, depth, length * 0.18).p, .amount = amount, .left = left };
         }
     }
     return null;

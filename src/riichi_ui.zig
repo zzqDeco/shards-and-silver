@@ -602,7 +602,7 @@ test "riichi table pick covers the face and selection from every seat, with a dr
                     const repeat = input(&g, cap_tap) orelse return error.MissedCap;
                     try std.testing.expect(repeat.kind == 'd' and repeat.tile == j);
                     m.selected = null;
-                    for ([_]f32{ -0.19, 0.19 }) |x| for ([_]f32{ -0.26, 0.26 }) |z| {
+                    for ([_]f32{ -faces.width * 0.40, faces.width * 0.40 }) |x| for ([_]f32{ -faces.length * 0.40, faces.length * 0.40 }) |z| {
                         const p = d.project(face.pose.move(x, faces.depth, z).p);
                         const tap = press(ui.area(p.x, p.y, 0, 0), touch);
                         try std.testing.expect(pick(&g, tap) == j);

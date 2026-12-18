@@ -144,12 +144,12 @@ def texture(out):
     ).encode())
 
 
-def bake(out, extra=()):
+def bake(out):
     out.mkdir(exist_ok=True, parents=True)
     surfaces, spans = {}, {}
     triangles = bytearray()
     animations = []
-    for asset in [*sorted(ART.glob('*.glb')), *extra]:
+    for asset in sorted(ART.glob('*.glb')):
         model = Model(asset)
         # Object translations lay parts out in the editor. Game transforms and
         # bone sockets place these same mesh-local vertices in the world.
@@ -175,4 +175,4 @@ def bake(out, extra=()):
 
 
 if __name__ == '__main__':
-    bake(Path(sys.argv[1]), map(Path, sys.argv[2:]))
+    bake(Path(sys.argv[1]))
