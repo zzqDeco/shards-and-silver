@@ -4,13 +4,13 @@
 
 **A first-person tavern game for two to four players on Mac and iPhone**
 
-[First game](#your-first-game) · [Controls](#make-a-shot) · [Build & test](docs/development.md) · [中文指南](docs/zh.md)
+[First game](#your-first-game) · [Riichi East](#riichi-east) · [Crest](#make-a-shot) · [Build & test](docs/development.md) · [中文指南](docs/zh.md)
 
 </div>
 
 ![The keeper greets you from behind an oak counter beside the fire](docs/tavern.png)
 
-One big silver coin is worth as much as the other three combined. Do you park your crest beside it, knock a rival off the table, or bring down the wooden bridge and see where the coins roll?
+Pull up a stool by the fire. Play **Crest** to knock a rival away from the silver, or deal **Riichi East** and decide whether to call the next discard or keep your hand closed.
 
 ## Your first game
 
@@ -22,12 +22,13 @@ Ask the host for the game address before you start. A [Mac release](https://gith
 
 **At the door** · Sign in or choose **Register**. Pick a username of 3–32 letters (A–Z), digits, hyphens or underscores and a unique password of 15–128 characters. Keep both lines of the recovery code together in a safe place. The game shows it once. Confirm that you saved it to enter the tavern.
 
-Walk to a stool and sit down. Pick a layout with your friends. Practise while the other seats fill. The attendant resets the board for the match. Leave the table to stand up in the same aisle.
+Walk up to a stool and sit down. On Table I, the two selectors on the left belong to Casual. Choose a game first, then its map. Ranked draws both after four players match. Leave the table after play to stand up in the same aisle.
 
 | Where to sit | What happens there |
 | --- | --- |
-| **II · LAN** | Start here for a game on the same Wi-Fi. Host a table or choose one from the nearby list. The host can start with two or three players. Four start automatically. |
-| **I · Online** | Casual and Ranked each need four players on the same layout. Casual is free. Ranked shows your rank and entry cost before you confirm. |
+| **I · Casual** | Four players choose the same game and map. Entry is free. Practise on a fresh Crest board or wait at your chosen Riichi court. |
+| **I · Ranked** | One skill queue for four players. Check your rank and entry cost before confirming. The server picks an official game and map. |
+| **II · LAN** | Play Crest on the same Wi-Fi. Host a table or join one nearby. The host can start with two or three players. Four start automatically. |
 | **At the bar** | Open the calendar and select **Check in**. A tick marks your daily gift once the server confirms it. Stand up to explore again. |
 
 Every regular build needs a [configured endpoint](server/README.md#configure-the-game) with the [account service](server/RANKED.md) to enter, including for LAN. Sign in once on each device. The game checks your saved sign-in when it starts, even after a server update. If the server is offline, the game retries automatically. You can also choose **Try again**.
@@ -40,6 +41,18 @@ On a shared Mac, sign out before leaving. To switch accounts, press Esc on Mac o
 Use the same protocol 11 build on a trusted private IPv4 subnet with access to TCP port 43672. Bonjour lists open tables and supplies the host address on wider subnets. You can also enter the host's nine-digit code. Tap a wrong digit to replace it. If Bonjour is blocked, the code works only when the first three numbers of both addresses match. Some guest networks isolate devices.
 
 </details>
+
+## Riichi East
+
+![A player's view of the tile rack, discards and calls on Jade Court](docs/riichi.webp)
+
+Choose **Riichi East** and either **Jade Court** or **Ember Court** for a casual match. The two courts use the same rules. Your hand is at the bottom. The center shows the four winds. Only you can see your concealed tiles.
+
+1. On your turn, select a tile. Tap it again or choose **Discard**. To declare riichi, choose **Riichi** first, then select a legal discard.
+2. When another player discards, the right side shows your legal calls. Choose a sequence, a set, a winning claim or **Pass**. You have six seconds to respond.
+3. Start with 25,000 points each. Play through East 4, including dealer repeats. Highest final points win. The [house rules](docs/table-games.md#riichi-east) cover payments, draws and disconnects.
+
+Use matching builds of the client and the online service. Older ranked queues accepting a map choice cannot seat this client.
 
 ## Make a shot
 

@@ -35,6 +35,7 @@ static NSURL *endpoint() {
     NSMutableArray<NSData *> *inbox[3];
     NSMutableArray<NSData *> *outbox;
     int seat, waiting;
+    uint8_t tableKey;
     BOOL failed, leaving, ranked, paused, pauseSeen, single, ended, login, received;
     uint64_t game;
     uint32_t receipt[6];
@@ -62,6 +63,7 @@ static NSURL *endpoint() {
             url=rankedURL.URL;
         }
         if (!url) { failed=YES; return; }
+        tableKey = layout;
         ranked = op == 'R' || op == 'U';
         single = op == 'P' || op == 'G';
         for (auto &queue : inbox) queue = [NSMutableArray array];
@@ -124,10 +126,11 @@ static NSURL *endpoint() {
     if (seat == 0) {
         if (data.length < 2 || b[1] == 0) return NO;
         if (b[0] == 'W' && data.length == 2 && b[1] <= 3) waiting = b[1];
-        else if (b[0] == 'S' && data.length == (ranked ? 10 : 2) && b[1] <= 4) {
+        else if (b[0] == 'S' && data.length == (ranked ? 11 : 2) && b[1] <= 4) {
             if (ranked) {
                 memcpy(&game,b+2,8);
-                if (!game) return NO;
+                if (!game || b[10]==255) return NO;
+                tableKey=b[10];
             }
             seat = b[1];
         } else return NO;
@@ -151,7 +154,9 @@ static NSURL *endpoint() {
         return YES;
     }
     unsigned slot = 0;
-    if (seat == 1 && !ranked) {
+    if (data.length==512 && !memcmp(b,"MJ\x01",3) && b[3]==tableKey && b[20]==seat) {
+        // The server deals private hands to all seats, including seat one.
+    } else if (seat == 1 && !ranked) {
         if (data.length != wire::moveBytes || (b[0] < 2 || b[0] > 4)) return NO;
         slot = b[0]-2;
     } else if (data.length != wire::snapshotBytes) return NO;
@@ -227,6 +232,7 @@ static NSURL *endpoint() {
     }
 }
 
+- (uint8_t)table { @synchronized(self) { return tableKey; } }
 - (uint64_t)matchID {
     @synchronized(self) { return game; }
 }
@@ -324,6 +330,7 @@ extern "C" void relay_open(unsigned layout, unsigned op, uint64_t reference) {
     request={layout,op,reference,false,false};
     connectRelay();
 }
+extern "C" uint32_t relay_table() { return [current table]; }
 extern "C" uint64_t relay_match() { return [current matchID]; }
 extern "C" int relay_progress(uint32_t *dst) { return current ? [current progress:dst] : -1; }
 extern "C" int relay_status() { return authenticated([current status]); }

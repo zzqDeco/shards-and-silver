@@ -297,6 +297,16 @@ fn confidence(g: *const r.Game, id: usize) f32 {
         return if (g.gains[id] == 0) -0.42 * nod else nod * @min(0.69, fl(g.gains[id]) * 0.21);
     }
     if (g.phase != .finish or (g.net.matchID != 0 and !g.net.receivedReceipt)) return 0;
+    if (g.riichi()) {
+        if (g.forfeited(id)) return -1;
+        var tied = false;
+        for (g.mahjong.scores, 0..) |score, other| {
+            if (id == other or g.forfeited(other)) continue;
+            if (score > g.mahjong.scores[id]) return -1;
+            if (score == g.mahjong.scores[id]) tied = true;
+        }
+        return if (tied) 0.24 else 1;
+    }
     if (g.forfeited(id) or g.scores[id] < g.highScore()) return -1;
     return if (g.winner() < 0) 0.24 else 1;
 }
@@ -360,8 +370,8 @@ pub fn actors(g: *r.Game, dt: f32) void {
         else => return,
     }
     const stage = r.stage(g);
-    const target = if (g.phase == .aim or g.phase == .rolling) stage.at(g.bodies[g.player].pos()) else stage.p;
-    if (g.phase == .aim and g.player != g.localPlayer()) {
+    const target = if (!g.riichi() and (g.phase == .aim or g.phase == .rolling)) stage.at(g.bodies[g.player].pos()) else stage.p;
+    if (!g.riichi() and g.phase == .aim and g.player != g.localPlayer()) {
         if (g.power > 0) {
             // The knight's metal thumb is life-size while the crest uses
             // the board scale. Rest the thumb under the curled index.
@@ -406,7 +416,7 @@ pub fn actors(g: *r.Game, dt: f32) void {
             .finger = localPoint(base, g.windup.contactPoint),
             .legs = d.ease((age - 0.52) / 0.33),
         };
-        if (arriving) staging.wear(id, base.move(0, hipHeight - hipDrop * sit, 0), 1 - sit);
+        if (arriving and !g.riichi()) staging.wear(id, base.move(0, hipHeight - hipDrop * sit, 0), 1 - sit);
         respond(g, id, base, length(local), &motion);
         figure(base, id, g.clock, motion);
         if (age < 0.39) materialize(first, base, id, age);

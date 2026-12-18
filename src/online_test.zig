@@ -27,6 +27,8 @@ const Fixture = struct {
     writes: usize = 0,
     op: u32 = 0,
     reference: u64 = 0,
+    key: u32 = 0,
+    requested: u32 = 0,
     match: u64 = 12,
     launched: f32 = 0,
     steps: usize = 0,
@@ -37,10 +39,14 @@ var f = Fixture{};
 export fn relay_configured() c_int {
     return 1;
 }
-export fn relay_open(_: u32, op: u32, ref: u64) void {
+export fn relay_open(key: u32, op: u32, ref: u64) void {
+    f.requested = key;
     f.opens += 1;
     f.op = op;
     f.reference = ref;
+}
+export fn relay_table() u32 {
+    return f.key;
 }
 export fn relay_match() u64 {
     return f.match;
@@ -144,7 +150,7 @@ fn step(g: *r.Game, dt: f32, keys: u32) void {
     online.update(g, .{ .x = 0, .y = 0, .dt = dt, .keys = keys, .down = 0, .pressed = 0, .released = 0, .cancel = 0 });
 }
 fn start() r.Game {
-    f = .{};
+    f = .{ .key = 1 };
     var g = r.Game{};
     online.restoreSeat(&g, f.match, 1, 2);
     step(&g, 0.01, 0);
@@ -277,6 +283,39 @@ test "queue authentication loss exits practice for the sign-in door" {
     try expect(f.op == 'R' and f.closes == 1 and g.phase == .returning);
     step(&g, r.returnSeconds, 0);
     try expect(g.phase == .welcome);
+}
+
+test "casual selects a court and does not create a Crest practice board" {
+    f = .{ .status = 2, .key = 3 };
+    var g = r.Game{ .phase = .welcome, .inn = .{ .mode = .online } };
+    r.update(&g, tap(ui.gameChoice));
+    try expect(g.choice == 2);
+    r.update(&g, tap(ui.mapChoice));
+    try expect(g.choice == 3);
+    r.update(&g, tap(ui.host));
+    var range = @import("warmup.zig").Range{};
+    var input = std.mem.zeroes(d.Input);
+    input.dt = 0.05;
+    for (0..80) |_| _ = range.update(&g, input);
+    try expect(f.op == 'S' and f.requested == 3 and f.opens == 1);
+    try expect(g.phase == .wait and !range.active and g.riichi() and g.net.connected == 2);
+    f.status = 4;
+    _ = range.update(&g, input);
+    try expect(g.phase == .aim and g.net.mode == .guest and g.net.matchID == 0 and g.tableKey() == 3);
+}
+
+test "ranked ignores the casual selection and rejoins the assigned court" {
+    var g = r.Game{ .phase = .wait, .choice = 3, .inn = .{ .mode = .online, .ranked = true }, .net = .{ .offer = 8 } };
+    f = .{ .status = 6, .key = 2 };
+    step(&g, 0.016, 0);
+    try expect(f.op == 'R' and f.requested == 255 and g.role == 3 and g.riichi() and g.tableKey() == 2);
+    online.restoreSeat(&g, 12, 2, 3);
+    step(&g, 0.016, 0);
+    try expect(f.op == 'U' and f.requested == 2 and f.reference == 12 and g.role == 3);
+    f.key = 3;
+    step(&g, 0.016, 0);
+    // A rejected cold resume never had a board to rise from.
+    try expect(g.phase == .welcome and g.net.mode == .failed and g.net.errorHint == .disconnected and f.closes == 1);
 }
 
 test "a disconnect immediately after assignment resumes the paid seat" {
