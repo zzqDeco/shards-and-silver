@@ -40,6 +40,7 @@ pub const State = struct {
     yakuman: [4]u8 = @splat(0),
     recap: f32 = 0,
     acted: bool = false,
+    motion: @import("riichi_motion.zig").Motion = .{},
 
     pub fn tick(self: *State, dt: f32) void {
         self.seconds = @max(0, self.seconds - dt);
@@ -117,13 +118,14 @@ pub const State = struct {
             }
         }
         const same_decision = self.serial == s.serial and self.phase == s.phase and s.phase != 'e';
-        if (same_decision and s.choices[0].kind != 0) {
-            s.selected = self.selected;
-            s.declaring = self.declaring;
-            s.acted = self.acted;
-        } else if (same_decision and s.phase == 'r') {
+        if (same_decision) {
+            if (s.choices[0].kind != 0) {
+                s.selected = self.selected;
+                s.declaring = self.declaring;
+            }
             s.acted = self.acted;
         }
+        s.motion = @import("riichi_motion.zig").Motion.between(self, &s, role - 1);
         self.* = s;
         return true;
     }
