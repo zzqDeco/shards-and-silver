@@ -1,5 +1,17 @@
 # Riichi on the tavern table
 
+![All 34 faces in game order, laid out on oak](set.webp)
+
+Each row shows a suit in order from one to nine. The last row holds the
+four winds, then the White, Green and Red Dragons. Every tile uses the same
+green back. A hidden tile gets a blank cap so the renderer has no private
+face to reveal when a hand moves.
+
+![A call in a four-player LAN East match with the Chinese interface](play.webp)
+
+The frame above comes from a local four-client match. The views below
+hold the room and hands still for a closer look at the models.
+
 ![Four seats around the oak table, with a Red Dragon held in the right hand](table.webp)
 
 Use the oak grain, the knight's glove and the double wall to judge the size of
@@ -22,10 +34,10 @@ to judge the spacing, the narrow band of colour on the back and the size
 of the tiles against a finger. The 3.2 mm jade green back, 0.14 mm gap and
 depth of the cuts are modelling choices. The photos are references only.
 
-The [Blender file](ivory.blend) contains the shell, a flush cap for hidden
-faces and 14 original designs covering characters, circles, bamboo and honours.
+The [Blender file](../riichi.blend) contains the shell, a flush cap for hidden
+faces and 34 original designs covering characters, circles, bamboo and honours.
 The recess walls and enamel are geometry. Run [the exporter](../export.py)
-in Blender 4.5 to refresh the [adjacent GLB](ivory.glb).
+in Blender 4.5 to refresh the [game asset](../../src/art/riichi.glb).
 
 ## Light across the engraving
 
@@ -38,12 +50,13 @@ The enamel starts roughly 0.11 mm below the face. Wide strokes reach about
 normals through the bevels. The shader uses depth and lamp angle to estimate
 how much light the lip blocks inside each cut.
 
-## Render the six views
+## Render the full set and six close views
 
 From the repository root on an Apple silicon Mac, run
 
 ```sh
 scripts/build.sh study
+SHARDS_STUDY_SET=1 build/macosx/Riichi-study --host --film --out captures/riichi-set
 build/macosx/Riichi-study --host --film --out captures/riichi-study
 ```
 
@@ -72,8 +85,13 @@ resting tiles and the gap between the finger pads and the drawn tile, run
 ```sh
 scripts/zig.sh test -lc --dep collection -Mroot=src/riichi_study.zig \
   -Mcollection=build/riichi-study/collection.zig \
-  --test-filter 'study ' --test-filter 'scene indexed bank'
+  --test-filter 'study ' --test-filter 'scene riichi' --test-filter 'scene indexed bank'
 ```
 
-This study is for visual review. Playable builds still use the full
-[34-face set](../riichi.blend) and its existing picking and animation logic.
+For a playable regression that deals, selects and discards these tiles across
+four local Mac clients, run
+
+```sh
+scripts/build.sh test
+python3 scripts/replay.py --lan-east --bilingual --out captures/riichi-game
+```

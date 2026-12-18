@@ -1,11 +1,9 @@
-"""Export a game or study .blend in Blender 4.5 with Run Script."""
+"""Export a game .blend in Blender 4.5 with Run Script."""
 from pathlib import Path
 import bpy
 
 path = Path(bpy.data.filepath)
-if path.parent.name == 'studies' and path.parent.parent.name == 'art' and path.suffix == '.blend':
-    output = path.with_suffix('.glb')
-elif path.parent.name == 'art' and path.suffix == '.blend':
+if path.parent.name == 'art' and path.suffix == '.blend':
     output = path.parents[1] / 'src/art' / (path.stem + '.glb')
 else:
     raise ValueError("Save the source in art/ before export")

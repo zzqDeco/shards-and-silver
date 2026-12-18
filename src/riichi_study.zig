@@ -3,7 +3,6 @@
 const d = @import("draw.zig");
 const r = @import("rules.zig");
 const art = @import("art.zig");
-const hands = @import("hands.zig");
 const View = @import("journey.zig").View;
 const T = d.T;
 const v = d.v;
@@ -30,74 +29,42 @@ pub var game = r.Game{
     .clock = 6.5,
 };
 
-// AMOS SMART reference. Keep the wall, standing hand and draw in a single scale.
-const mm: f32 = 0.0125;
-const width = 21 * mm;
-const height = 28 * mm;
-const depth = 16.5 * mm;
-const step = width + 0.14 * mm;
-const finish = [_]u32{ 0xfffefd, 0xfefbf9, 0xfdfdfa, 0xfdfcf9, 0xfafbfc, 0xfdfcfc, 0xfbfafa };
-const Face = art.Id;
-const rack = [_]Face{
-    .study_face_00, .study_face_01, .study_face_02,
-    .study_face_09, .study_face_10, .study_face_11,
-    .study_face_13, .study_face_13, .study_face_18,
-    .study_face_19, .study_face_20, .study_face_32,
-    .study_face_32,
+const tiles = @import("riichi_tiles.zig");
+const mm = tiles.mm;
+const width = tiles.width;
+const height = tiles.length;
+const depth = tiles.depth;
+const step = tiles.step;
+const contact = tiles.footprint;
+const tile = tiles.draw;
+const rack = [_]u8{
+    0,  1,  2,
+    9,  10, 11,
+    13, 13, 18,
+    19, 20, 32,
+    32,
 };
-const river = [4][4]Face{
-    .{ .study_face_33, .study_face_11, .study_face_19, .study_face_27 },
-    .{ .study_face_02, .study_face_27, .study_face_10, .study_face_18 },
-    .{ .study_face_13, .study_face_33, .study_face_01, .study_face_19 },
-    .{ .study_face_27, .study_face_20, .study_face_04, .study_face_00 },
+const river = [4][4]u8{
+    .{ 33, 11, 19, 27 },
+    .{ 2, 27, 10, 18 },
+    .{ 13, 33, 1, 19 },
+    .{ 27, 20, 4, 0 },
 };
 
-fn tile(t: T, face: Face, index: usize) void {
-    const hue = finish[index % finish.len];
-    art.tinted(t, .study_body, hue);
-    art.tinted(t, face, hue);
-}
-
-// Contact darkening follows the footprint even for a crooked discard. The
-// light-space pass still renders the directional shadow of the actual mesh.
-fn contact(t: T, len: f32) void {
-    const corners = [_][2]f32{ .{ 1, 1 }, .{ -1, 1 }, .{ -1, -1 }, .{ 1, -1 } };
-    const p = t.move(0, 0.003, 0);
-    var inner: [12]d.V = @splat(p.p);
-    var shade: u32 = 146;
-    for ([_]f32{ -0.016, 0.001, 0.017, 0.044 }, [_]u32{ 132, 88, 34, 0 }) |margin, outer_shade| {
-        const bevel = 1.76 * mm;
-        const radius = bevel + margin;
-        var outer: [12]d.V = undefined;
-        for (corners, 0..) |c, j| {
-            const v0 = p.move(c[0] * (width / 2 - bevel), 0, c[1] * (len / 2 - bevel));
-            for (0..3) |k| {
-                const angle = fl(j) * pi / 2 + fl(k) * pi / 4;
-                outer[3 * j + k] = v0.move(@cos(angle) * radius, 0, @sin(angle) * radius).p;
-            }
-        }
-        for (0..12) |i| {
-            const j = (i + 1) % 12;
-            const rim = d.packedColor(0x190c1e, outer_shade);
-            const core = d.packedColor(0x190c1e, shade);
-            const ink = fl(@backingInt(d.Mat.ink));
-            d.put(inner[i], d.Y, core, ink);
-            d.put(outer[j], d.Y, rim, ink);
-            d.put(outer[i], d.Y, rim, ink);
-            if (margin > 0) {
-                d.put(inner[i], d.Y, core, ink);
-                d.put(inner[j], d.Y, core, ink);
-                d.put(outer[j], d.Y, rim, ink);
-            }
-        }
-        shade = outer_shade;
-        inner = outer;
-    }
-}
-
-fn laid(t: T, face: Face, i: usize) void {
+fn laid(t: T, face: u8, i: usize) void {
     contact(t, height);
     tile(t, face, i);
+}
+
+// Four rows in wire order. This renders the same meshes as a live discard.
+const set_view = View.toward(v(0, 2.56, 3.38), v(0, depth, 2.75), 2.51);
+fn set() void {
+    for (0..34) |i| {
+        const mid: f32 = if (i < 27) 4 else 3;
+        const x = (fl(i % 9) - mid) * (width + 0.026);
+        const z = (fl(i / 9) - 1.5) * (height + 0.029) + 2.75;
+        laid(d.tr(x, 0, z), @intCast(i), i);
+    }
 }
 
 fn table() void {
@@ -108,12 +75,12 @@ fn table() void {
             const k = fl(i + player * 13);
             const yaw = 0.0035 * @sin(3.45 * k + 0.22);
             const tilt = 0.044 + 0.004 * @cos(k * 1.59);
-            const heel = home.move((fl(i) - 6) * step, 0, 5.82 + 0.005 * @sin(k * 2.11)).yaw(yaw);
+            const heel = home.move((fl(i) - 6) * step, 0, tiles.hand_row + 0.005 * @sin(k * 2.11)).yaw(yaw);
             // Start of the parallel sides, just above the back rounding.
-            const back_bevel = 1.28 * mm;
+            const back_bevel = tiles.back_bevel;
             contact(heel.move(0, 0, depth / 2 - back_bevel), depth);
             const pose = heel.pitch(pi / 2 - tilt).move(0, -back_bevel, -height / 2);
-            tile(pose, if (player == 0) rack[i] else .study_blank, i + player);
+            tile(pose, if (player == 0) rack[i] else null, i + player);
         }
         for (river[player], 0..) |face, i| {
             const j = fl(i + player * 4);
@@ -125,26 +92,19 @@ fn table() void {
         const p = seat(j / 17).move((fl(j % 17) - 8) * step, 0, 4.27 + 0.003 * @cos(fl(j) * 1.7));
         if (i % 2 == 0) contact(p, height);
         const rest = p.move(0, fl(i % 2) * depth, 0).yaw(0.0021 * @cos(fl(i)));
-        if (i == 5) tile(rest, .study_face_04, i) else tile(rest.move(0, depth, 0).pitch(pi), .study_blank, i);
+        if (i == 5) tile(rest, 4, i) else tile(tiles.down(rest), null, i);
     }
 }
 
 // Local grip frame: origin in the centre, +Y up, +Z out of the face.
 const centre = d.tr(2.12, 0.52, 5.73).yaw(-0.19).pitch(-0.22).roll(0.11);
 fn drawTile() void {
-    tile(centre.move(0, 0, -depth / 2).pitch(pi / 2), .study_face_33, 0);
-    const glove = T{
-        .x = v(0.621795, 0.663467, -0.416153),
-        .y = v(-0.644868, 0.735255, 0.208676),
-        .z = v(-0.444428, -0.138610, -0.885026),
-        .p = v(0.543965, 0.668294, 0.393799),
-    };
-    const wrist = @import("rig.zig").compose(centre, glove.scale(2.58));
-    hands.grasp(wrist, v(4.46, 1.31, 9.78), 1, .{ .point = 1, .load = 0, .extension = 0.26071448 }, .{ .curl = 0.61 });
+    tile(centre.move(0, 0, -depth / 2).pitch(pi / 2), 33, 0);
+    @import("riichi_world.zig").drawGrip(centre, seat(0), 1);
 }
 
 const views = [_]View{
-    View.toward(v(0, 4.01, 9.65), v(0, 0.08, 2.34), 2.29),
+    @import("riichi_world.zig").view(&r.Game{}),
     View.toward(v(-0.86, 1.27, 8.69), v(0.08, 0.217, 5.52), 2.57),
     View.toward(v(-3.25, 1.14, 6.34), v(-1.05, 0.15, 5.01), 2.02),
     View.toward(v(0.96, 1.19, 7.82), v(2.15, 0.62, 5.73), 3.32),
@@ -163,6 +123,7 @@ fn keyAt(i: usize) d.V {
 
 var exposure: usize = 0;
 var sweep = false;
+var full_set = false;
 export fn game_at_door() c_int {
     return 0;
 }
@@ -170,70 +131,44 @@ export fn game_background(_: f32) ?[*:0]const u8 {
     return null;
 }
 export fn game_update(_: *const d.Input, frame: *d.Frame) void {
-    if (exposure == 0) sweep = @import("std").c.getenv("SHARDS_STUDY_SWEEP") != null;
-    const camera = if (sweep) detail else views[exposure];
+    if (exposure == 0) {
+        const getenv = @import("std").c.getenv;
+        full_set = getenv("SHARDS_STUDY_SET") != null;
+        sweep = !full_set and getenv("SHARDS_STUDY_SWEEP") != null;
+    }
+    const camera = if (full_set) set_view else if (sweep) detail else views[exposure];
     camera.show(&game, frame);
     art.begin();
     const stage = r.stage(&game);
-    const lamp = stage.at(if (sweep) keyAt(exposure) else v(-5.2, 5.5, 10.7));
-    frame.camera.key = .{ lamp[0], lamp[1], lamp[2], if (sweep) 2.3 else 3.15 };
-    const bounce = stage.at(v(7, 7, -2));
-    frame.camera.fill = .{ bounce[0], bounce[1], bounce[2], 2.15 };
+    @import("riichi_world.zig").lamps(&game, &frame.camera);
+    if (sweep) {
+        const lamp = stage.at(keyAt(exposure));
+        frame.camera.key = .{ lamp[0], lamp[1], lamp[2], 2.3 };
+    }
     const before = d.enterRoom(stage);
     @import("world.zig").room(&game);
     @import("knights.zig").actors(&game, 0);
     d.exitRoom(stage, before);
     const start = frame.count;
     art.stage = stage;
-    table();
-    drawTile();
+    if (full_set) {
+        set();
+    } else {
+        table();
+        drawTile();
+    }
     art.stage = null;
     d.toRoom(start, stage);
     art.finish(frame);
     d.ui();
     exposure += 1;
-    frame.quit = @intFromBool(exposure == (if (sweep) @as(usize, sweep_frames) else views.len));
-}
-
-test "study enamel follows sloped cuts with distinct depths and corner normals" {
-    const std = @import("std");
-    const bank = @import("collection");
-    const vertices = std.mem.bytesAsSlice(d.Vertex, &bank.vertices);
-    const indices = std.mem.bytesAsSlice(u32, &bank.indices);
-    var faces: usize = 0;
-    for (@typeInfo(Face).@"enum".field_names, bank.catalog) |name, mesh| {
-        if (!std.mem.startsWith(u8, name, "study_face_")) continue;
-        faces += 1;
-        var lip = false;
-        var floor = false;
-        var curved = false;
-        var i = mesh.start;
-        while (i < mesh.end) : (i += 3) {
-            const a = vertices[indices[i]];
-            if (a.kind != fl(@backingInt(d.Mat.enamel))) continue;
-            const p: d.V = a.p;
-            const q: d.V = vertices[indices[i + 1]].p;
-            const r0: d.V = vertices[indices[i + 2]].p;
-            const outward = d.cross(q - p, r0 - p);
-            for (indices[i..][0..3]) |j| {
-                const b = vertices[j];
-                try std.testing.expect(d.dot(outward, b.n) > 0);
-                const cut = (depth - b.p[1]) / mm;
-                try std.testing.expect(cut > 0 and cut < 0.6);
-                lip = lip or cut < 0.15;
-                floor = floor or cut > 0.4;
-                curved = curved or d.dot(a.n, b.n) < 0.95;
-            }
-        }
-        try std.testing.expect(lip and floor and curved);
-    }
-    try std.testing.expectEqual(14, faces);
+    frame.quit = @intFromBool(full_set or exposure == (if (sweep) @as(usize, sweep_frames) else views.len));
 }
 
 test "study standing and flat tiles rest on the oak or on the lower tile" {
     const std = @import("std");
     const bank = @import("collection");
-    const body = bank.catalog[@backingInt(Face.study_body)];
+    const body = bank.catalog[@backingInt(art.Id.riichi_bone)];
     for ([_]f32{ width, depth, height }, 0..) |size, i| {
         try std.testing.expectApproxEqAbs(size, 2 * body.half[i], 0.00001);
     }
@@ -279,7 +214,7 @@ test "study thumb and index pads meet opposite faces of the drawn tile" {
     art.begin();
     drawTile();
     art.finish(&frame);
-    for ([_]Face{ .hand_thumb_tip, .hand_index_tip }, [_]f32{ 1, -1 }) |id, sign| {
+    for ([_]art.Id{ .hand_thumb_tip, .hand_index_tip }, [_]f32{ 1, -1 }) |id, sign| {
         const pad = bank.catalog[@backingInt(id)];
         var gap = std.math.inf(f32);
         var contact_point: d.V = undefined;

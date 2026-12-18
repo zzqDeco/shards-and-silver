@@ -2,13 +2,9 @@
 #extension GL_GOOGLE_include_directive : require
 #include "scene.glsl"
 layout(location=0) in vec3 pos;
-#ifdef RIICHI_STUDY
 layout(location=1) in vec3 vertexNormal;
 layout(location=5) in vec4 cut;
 vec3 n;
-#else
-layout(location=1) in vec3 n;
-#endif
 layout(location=2) in vec4 tint;
 layout(location=3) flat in float mat;
 layout(location=4) in vec2 atlasUV;
@@ -128,7 +124,6 @@ vec3 varnish(vec3 view,float shadow,float span) {
     float gloss=band(light*(.34+.57*rim+.45*ripple),7.);
     return (gloss*vec3(.34,.19,.072)+rim*rim*vec3(.099,.106,.15))*(1.-shadow*.94);
 }
-#ifdef RIICHI_STUDY
 // A table shadow texel covers several strokes. Approximate the light lost
 // behind the lip from the local depth (mm) and the lamp's elevation.
 vec3 enamel(vec3 base,vec3 light,vec3 view,float shadow){
@@ -142,7 +137,6 @@ vec3 enamel(vec3 base,vec3 light,vec3 view,float shadow){
     vec3 glaze=vec3(1.,.91,.83)*(.22*slope+(.09+.41*slope)*shine);
     return base*light*(.82-.27*depth)+direct*(.23*base+glaze);
 }
-#endif
 #include "street.glsl"
 void main(){
     float span=max(length(dFdx(pos)),length(dFdy(pos)));
@@ -152,12 +146,8 @@ void main(){
     vec3 rgb=tint.rgb;
     // Painted grain stays attached to moving pieces. The neutral swatch is 204.
     bool painted=any(notEqual(atlasUV,vec2(0.)));
-#ifdef RIICHI_STUDY
     bool polished=mat==BONE || mat==ENAMEL;
     n=polished?normalize(vertexNormal):vertexNormal;
-#else
-    const bool polished=false;
-#endif
     // Retain discrete painted pixels near the camera. Fade tiny projected
     // stitches and scratches into their base paint before they can shimmer.
     vec2 footprint=fwidth(atlasUV)*vec2(textureSize(paint,0));
@@ -213,7 +203,6 @@ void main(){
         // of the room. Keep a softer diffuse step on the polished shell.
         if(!polished) light=mix(light,floor(light*8.+.5)/8.,.52);
         rgb=base*light;
-#ifdef RIICHI_STUDY
         if(mat==ENAMEL){
             rgb=enamel(base,light,view,shadow);
         } else if(mat==BONE){
@@ -224,9 +213,7 @@ void main(){
             rgb=base*(.58*light+vec3(.399,.4,.355));
             rgb+=vec3(.085,.105,.14)*pow(max(0.,1.-abs(dot(n,view))),4.);
             rgb+=(vec3(.28,.25,.22)*pow(key,32.)+vec3(.18,.2,.24)*pow(fill,32.))*(1.-shadow);
-        } else
-#endif
-        if(mat==METAL || mat==SILVER || mat==BRASS || mat==INLAY) {
+        } else if(mat==METAL || mat==SILVER || mat==BRASS || mat==INLAY) {
             rgb=steel(base,light,view,shadow);
         } else if(mat==OAK) rgb+=varnish(view,shadow,span);
         else if(mat==LEATHER || mat==WAX){
