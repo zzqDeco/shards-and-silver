@@ -81,7 +81,7 @@ def bake_clips(model, name):
     rows = ['pub fn hand(id: Id, at: usize) [4][3]f32 {', '    return switch (id) {']
     for joint, item in meshes.items():
         poses = []
-        for f in (1, 9, 17, 25):
+        for f in (1, 9, 17, 25, 33, 41):
             m = multiply(transform(joint, f), transform(item, f))
             if parent[joint] in meshes:
                 m = multiply(inverse(transform(meshes[parent[joint]], f)), m)

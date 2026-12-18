@@ -1,6 +1,7 @@
 // The Argent Hart inn. +Z faces the table. All poses share a floor-space rig.
 const art = @import("art.zig");
 const rig = @import("rig.zig");
+const Flick = @import("hands.zig").Flick;
 const d = @import("draw.zig");
 const m = @import("models.zig");
 const r = @import("rules.zig");
@@ -96,23 +97,30 @@ fn cuirass(t: T, id: usize, sit: f32) void {
     }
 }
 
-fn gauntlet(t: T, id: usize, side: f32, point: f32, grip: f32) void {
+const Digit = struct { base: T, tip: T };
+
+fn digit(t: T, side: f32, i: usize, point: f32, grip: f32, bend: f32) Digit {
+    const k = fl(i);
+    const extend = if (i == 0) point else 0;
+    const curl = 0.54 + 0.046 * k + 0.275 * point - 0.811 * extend + grip * 0.54;
+    const arch = bend * extend;
+    const base = t.move(side * (k - 1.5) * 0.115, 0.052, 0.191).pitch(curl - 0.68 * arch);
+    var tip = base.move(0, 0, 0.103).pitch(0.376 + 0.22 * curl - 0.343 * extend + grip * 0.67 + 1.15 * arch);
+    const span = (0.17 - 0.011 * k + 0.173 * extend) / 0.17;
+    tip = tip.move(0, 0, 0.05 * (1 - span));
+    tip.z *= s(span);
+    return .{ .base = base, .tip = tip };
+}
+
+fn gauntlet(t: T, id: usize, side: f32, point: f32, grip: f32, bend: f32) void {
     const steel = plates[id];
     art.tinted(t, .knight_glove, steel);
     const thumb = t.move(-side * 0.228, -0.011, 0.092).yaw(-side * 0.365);
     art.tinted(thumb, .knight_thumb, steel);
     for (0..4) |i| {
-        const k = fl(i);
-        const extend = if (i == 0) point else 0;
-        const curl = 0.54 + 0.046 * k + 0.275 * point - 0.811 * extend + grip * 0.54;
-        const f = t.move(side * (k - 1.5) * 0.115, 0.052, 0.191).pitch(curl);
-        art.tinted(f, .knight_digit, steel);
-        var tip = f.move(0, 0, 0.103).pitch(0.376 + 0.22 * curl - 0.343 * extend + grip * 0.67);
-        // Stretch around the distal segment centre, keeping the fingertip on the strike.
-        const span = (0.17 - 0.011 * k + 0.173 * extend) / 0.17;
-        tip = tip.move(0, 0, 0.05 * (1 - span));
-        tip.z *= s(span);
-        art.tinted(tip, .knight_tip, steel);
+        const finger = digit(t, side, i, point, grip, bend);
+        art.tinted(finger.base, .knight_digit, steel);
+        art.tinted(finger.tip, .knight_tip, steel);
     }
 }
 const Motion = struct {
@@ -122,6 +130,7 @@ const Motion = struct {
     windup: f32,
     release: f32,
     charge: f32,
+    coil: f32,
     push: V,
     legs: f32,
     finger: V,
@@ -155,7 +164,8 @@ fn arm(base: T, body: T, id: usize, side: f32, a: Motion) void {
     // tension without sliding the fingertip across the crest.
     const angle = 0.338 + 0.221 * a.charge - 0.126 * reach;
     const aim = T{ .x = d.cross(d.Y, direction), .z = direction };
-    const tip = aim.pitch(angle).dir(v(-side * 0.1725, -0.018, 0.515));
+    const index = digit(aim.pitch(angle), side, 0, 1, 0, a.coil);
+    const tip = index.tip.move(0, 0, 0.134).p;
     const contact = a.finger - tip;
     const distant = d.ease(@max(length(contact - shoulder) - 1.95, @abs(a.finger[0]) - 1.37) / 0.41);
     // Beyond arm's reach, point at the crest instead of stretching to it.
@@ -163,7 +173,7 @@ fn arm(base: T, body: T, id: usize, side: f32, a: Motion) void {
     const swing = v(side * 1.034, 1.664, 0.29 - 0.831 * stride);
     var hand = d.mix(swing, idle, a.sit) + v(0, 0.504 * @sin(a.sit * d.pi), 0);
     hand = d.mix(hand, d.mix(contact, indicate, distant), point) + v(0, 0.225, -0.169) * s(@sin(point * d.pi));
-    hand += (a.push * s(0.18 + 0.12 * a.charge) + v(0, 0.119, 0)) * s(reach);
+    hand += (a.push * s(0.045 + 0.20 * a.charge) + v(0, 0.06 + 0.08 * a.charge, 0)) * s(reach);
     elbow = d.mix(elbow, (shoulder + hand) * s(0.5) + v(side * 0.218, 0.124, -0.07), point * (1 - distant));
     var forward = d.norm(d.mix(base.yaw(-side * 0.276).z, base.dir(direction), point));
     // Roll the wrist around the handle. Pull back before lowering the hand.
@@ -182,7 +192,7 @@ fn arm(base: T, body: T, id: usize, side: f32, a: Motion) void {
     art.tinted(limb(base, hand, elbow), .knight_bracer, steel);
     const palm = T{ .p = base.at(hand), .x = d.cross(d.Y, forward), .y = base.y, .z = forward };
     const bend = (1.1 * (1 - a.sit) + angle * point) * (1 - grip);
-    gauntlet(palm.pitch(bend).roll(-side * d.pi * 0.5 * grip), id, side, point, grip);
+    gauntlet(palm.pitch(bend).roll(-side * d.pi * 0.5 * grip), id, side, point, grip, a.coil);
 }
 
 fn figure(base: T, id: usize, time: f32, a: Motion) void {
@@ -270,7 +280,7 @@ pub fn actors(g: *r.Game, dt: f32) void {
     }
     const launch = if (g.phase == .rolling) g.time else 0;
     const pull = d.ease(g.windup.raise) * (1 - d.ease((launch - 0.097) / 0.389));
-    const flick = d.ease(launch / 0.097) * pull;
+    const flick = Flick.sample(g.windup.tension, launch);
     const launchDir = d.norm(stage.dir(g.shotVelocity));
     const arriving = g.phase == .arrive or (g.phase == .returning and g.leftFrom == .arrive);
     const elapsed = if (g.phase == .returning) g.leftAt else g.time;
@@ -293,8 +303,9 @@ pub fn actors(g: *r.Game, dt: f32) void {
             .gait = 0.63 * @sin(d.tau * d.ease((age - 0.39) / 0.61)),
             .sit = sit,
             .windup = if (active) pull else 0,
-            .release = if (active) flick else 0,
+            .release = if (active) flick.follow * pull else 0,
             .charge = g.windup.tension,
+            .coil = g.windup.tension * (1 - flick.snap),
             .push = v(d.dot(launchDir, base.x), 0, d.dot(launchDir, base.z)),
             .gaze = turn * 0.823 * d.norm(local)[0],
             .finger = localPoint(base, g.windup.contactPoint),
