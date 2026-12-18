@@ -30,10 +30,14 @@ fn pushDoor(g: *const r.Game) void {
     // Keep the thumb towards the hinge and the fingers pointing up.
     const panel = journey.door(g).move(2.23, 3.31, 0.11);
     const face = (T{ .p = panel.p, .x = panel.x, .y = panel.z, .z = panel.y }).yaw(-0.12);
-    var wrist = face.pitch(0.79 * (1 - reach));
-    const target = face.move(0, 0.077, -0.136).p;
-    wrist.p = mix(near(0.93, -1.47, 1.03), target, reach) + panel.z * s(0.21 * @sin(d.pi * reach));
-    hand(wrist, near(1.13, -1.31, 0.29), 1, .{ .flat = true });
+    const arc = @sin(d.pi * reach);
+    const release = ease((g.time - 1.85) / 0.50);
+    // Roll off the heel of the palm. The fingers stay clear of the door
+    // on approach and the elbow follows the swinging panel on release.
+    var wrist = face.pitch(-0.035 - 0.38 * (1 - reach)).roll(0.18 * arc - 0.21 * release);
+    const target = face.move(0, 0, -0.052).p - wrist.dir(v(0, -0.077, 0.084));
+    wrist.p = mix(near(0.93, -1.47, 1.03), target, reach) + panel.z * s(0.21 * arc);
+    hand(wrist, near(1.13 + 0.15 * arc, -1.31 + 0.17 * reach, 0.29), 1, .{ .flat = true });
 }
 
 fn barPalm(side: f32) T {
@@ -49,9 +53,23 @@ fn barHand(side: f32, secondsLeft: f32, home: T) void {
     wrist.p = mix(near(side * 1.25 * k, -1.58 * k, 1.13 * k), wrist.p, reach) + home.y * s(0.28 * @sin(reach * d.pi));
     hand(wrist, near(1.37 * side * k, -1.21 * k, 0.58 * k), side, .{ .curl = 0.17 * (1 - reach) });
 }
-fn sitAtBar(secondsLeft: f32) void {
-    m.mug(counter);
-    for (r.sides) |side| barHand(side, secondsLeft, barPalm(side));
+// The shoulders follow yaw, not pitch. Looking up leaves the arms low in
+// world space. Each wrist trails its own elbow over the walking cycle.
+fn walkingHands(g: *const r.Game, settle: f32) void {
+    if (settle == 1 or d.scene.front[1] > 0.12) return;
+    const right = d.scene.right;
+    const forward = d.cross(d.Y, right);
+    const shoulders = d.scene.eye - d.Y * s(1.17 + 0.89 * settle);
+    for (r.sides) |side| {
+        const swing = side * g.inn.stride;
+        const step = swing * @sin(g.inn.gait);
+        const trail = swing * @sin(g.inn.gait - 0.36);
+        const root = shoulders + right * s(1.04 * side) + forward * s(0.19 * step) - d.Y * s(0.39);
+        const at = shoulders + right * s(side * (0.81 - 0.056 * trail)) +
+            forward * s(0.64 + 0.23 * trail) + d.Y * s(0.089 * trail + 0.018 * @sin(2.1 * g.clock));
+        const wrist = palm(at, right).yaw(-side * (0.25 + 0.08 * trail)).pitch(0.38 - 0.20 * step).roll(-0.42 * side);
+        hand(wrist, root, side, .{ .curl = 0.39 - 0.055 * trail });
+    }
 }
 
 fn rest(g: *const r.Game, side: f32) T {
@@ -80,23 +98,31 @@ fn carrying(g: *const r.Game, size: f32) T {
     return (T{ .p = p }).yaw(std.math.atan2(-d.scene.right[2], d.scene.right[0]) - 0.24).scale(size);
 }
 
-fn moveMug(a: T, b: T, amount: f32, height: f32) T {
+fn turnToward(a: T, b: T, amount: f32) T {
     const yaw = std.math.atan2(-a.x[2], a.x[0]);
     const turn = @mod(std.math.atan2(-b.x[2], b.x[0]) - yaw + d.pi, d.tau) - d.pi;
-    const p = mix(a.p, b.p, amount) + d.Y * s(height * @sin(amount * d.pi));
-    return (T{ .p = p }).yaw(yaw + turn * amount).scale(a.y[1] + (b.y[1] - a.y[1]) * amount);
+    return (T{}).yaw(yaw + turn * amount);
+}
+
+fn moveMug(a: T, b: T, amount: f32, height: f32) T {
+    var mug = turnToward(a, b, amount).scale(a.y[1] + (b.y[1] - a.y[1]) * amount);
+    mug.p = mix(a.p, b.p, amount) + d.Y * s(height * @sin(amount * d.pi));
+    return mug;
 }
 
 // The thumb and four fingers straddle the vertical handle.
 fn grip(mug: T, home: T, root: V, away: V, release: f32) void {
     const retract = ease((release - 0.245) / 0.755);
     const size = @sqrt(d.dot(mug.x, mug.x));
-    const clear = mug.move(shapes.grip + 0.34 * ease(release / 0.28), 0, 0).p + away * s(ease((release - 0.105) / 0.44));
+    // Open the fingers before pulling the hand through the handle. The
+    // shoulder retreats first, then the freed hand turns palm-down.
+    const free = ease((release - 0.082) / 0.27);
+    const clear = mug.move(shapes.grip + 0.34 * free, 0, 0).p + away * s(ease((release - 0.14) / 0.45));
     const pos = mix(clear, home.p, retract) + d.Y * s(0.22 * size * @sin(d.pi * retract));
-    const axis = d.norm(mix(mug.x * v(1, 0, 1), home.x, retract));
+    const axis = turnToward(mug, home, retract).x;
     const wrist = palm(pos, axis).roll(-d.pi * 0.5 * (1 - retract)).scale(size);
-    const forearm = mix(near(1.56 * size, -1.07 * size, 0.38 * size), root, retract);
-    hand(wrist, forearm, 1, .{ .curl = 1 - ease(release / 0.37) });
+    const forearm = mix(near(1.56 * size, -1.07 * size, 0.38 * size), root, ease(release));
+    hand(wrist, forearm, 1, .{ .curl = 1 - ease(release / 0.29) });
 }
 
 fn brace(g: *const r.Game, reach: f32) void {
@@ -161,7 +187,9 @@ fn takeAim(g: *const r.Game) void {
                 wrist = resting.yaw(-turn * reach);
                 wrist.p = (contact - across * s(1.01) - direction * s(0.47)) * v(1, 0, 1) + v(0, 0.116, 0);
             }
-            wrist.p = mix(resting.p, wrist.p, reach) + v(0, 0.29 * @sin(reach * d.pi), 0);
+            // Approach and cancel on the same arc, outside the crest.
+            const lift = @sin(reach * d.pi);
+            wrist.p = mix(resting.p, wrist.p, reach) + (d.Y * s(0.29) + across * s(0.12 * side)) * s(lift);
         }
         // Retract in view space so reversals still clear the shot.
         wrist.p = mix(wrist.p, near(side * 1.12, -1.12, 0.87), @max(withdraw, flick.withdraw));
@@ -204,15 +232,15 @@ test "scene holds the selected pad through the pull and flicks farther and faste
 
 pub fn draw(g: *const r.Game) void {
     switch (g.phase) {
-        .opening => pushDoor(g),
+        .opening => {
+            pushDoor(g);
+            walkingHands(g, ease((r.openSeconds - g.time) / 0.63));
+        },
         .welcome, .choose => {
-            if (g.inn.sit > 0 and g.inn.seat == null) sitAtBar(1 - g.inn.sit) else {
-                m.mug(counter);
-                for (r.sides) |side| {
-                    const sway = side * g.inn.stride * @sin(g.inn.gait);
-                    const wrist = near(side * (0.82 + 0.07 * sway), -0.82 + 0.11 * sway, 1.08 + 0.13 * sway);
-                    hand(palm(wrist, d.scene.right).yaw(-side * 0.28), near(side * 1.2, -1.23, 0.35), side, .{ .curl = 0.46 });
-                }
+            m.mug(counter);
+            walkingHands(g, ease(g.inn.sit / 0.25));
+            if (g.inn.sit > 0 and g.inn.seat == null) {
+                for (r.sides) |side| barHand(side, 1 - g.inn.sit, barPalm(side));
             }
         },
         .walk => seatDrink(g, g.time),

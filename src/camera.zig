@@ -59,6 +59,8 @@ const Rig = struct {
 const swapTime: f32 = 1.58;
 const initial = Rig{ .pivot = d.zero, .back = 3.53, .rise = 3.5, .ahead = 3.34, .zoom = 1.53 };
 
+extern fn impact_crest(power: f32) void;
+
 pub const State = struct {
     rig: Rig = initial,
     previousView: journey.View = undefined,
@@ -78,6 +80,8 @@ pub const State = struct {
             // Without a fresh sample the already drawn pose carries through.
             self.gesture = .{ .reach = 1, .contact = strikePoint(g), .tension = g.power };
         }
+        if (@import("builtin").os.tag == .ios and next == .rolling and self.gesture.tension > 0)
+            impact_crest(self.gesture.tension);
         if (next == .setting) self.setupStart = if (g.phase == .finish) self.previousView else journey.guests(g, r.arriveSeconds);
         if (next == .aim) {
             self.lean = .{};

@@ -11,6 +11,21 @@
 static __weak UIWindowScene *gameScene;
 static __weak UIWindow *gameWindow;
 
+// Only a local aim-to-shot transition reaches this hook. Keep the generator
+// attached to this scene and respect the system's haptic feedback settings.
+extern "C" void impact_crest(float power) {
+    static UIImpactFeedbackGenerator *feedback;
+    if (!feedback) {
+        if (@available(iOS 17.5, *)) {
+            feedback = [UIImpactFeedbackGenerator feedbackGeneratorWithStyle:UIImpactFeedbackStyleRigid
+                                                                    forView:gameWindow];
+        } else {
+            feedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleRigid];
+        }
+    }
+    [feedback impactOccurredWithIntensity:0.24 + 0.76 * power];
+}
+
 static void bindScene(UIWindow *window, UIWindowScene *scene) {
     window.windowScene = scene;
     window.frame = scene.coordinateSpace.bounds;
