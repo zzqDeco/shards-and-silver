@@ -16,17 +16,18 @@ const (
 )
 
 type player struct {
-	detailed bool // opt in to prize and forfeit fields in a ranked receipt
-	riichi   bool // server-simulated casual Riichi seat (no host snapshot budget)
-	queued   time.Time
-	skill    float64
-	account  string
-	offer    uint64
-	out      chan []byte
-	stop     func()
-	seat     int // 0 while queued, 1 for the host, 2 to 4 for guests
-	credit   float64
-	updated  time.Time
+	casualKey byte // the original key expected in this client's private tile frames
+	detailed  bool // opt in to prize and forfeit fields in a ranked receipt
+	riichi    bool // server-simulated casual Riichi seat (no host snapshot budget)
+	queued    time.Time
+	skill     float64
+	account   string
+	offer     uint64
+	out       chan []byte
+	stop      func()
+	seat      int // 0 while queued, 1 for the host, 2 to 4 for guests
+	credit    float64
+	updated   time.Time
 }
 
 type floor struct {
@@ -46,13 +47,15 @@ func (f *floor) join(p *player, layout byte) bool {
 	if !casualTable(layout) || f.table[0] != nil {
 		return false
 	}
-	line := &f.lines[layout]
+	p.casualKey = layout
+	matchKey := tableInfo(layout).matchKey
+	line := &f.lines[matchKey]
 	*line = append(*line, p)
 	if len(*line) < seats {
 		announce(*line)
 		return true
 	}
-	f.start(layout)
+	f.start(matchKey)
 	return true
 }
 
@@ -74,7 +77,7 @@ func (f *floor) start(layout byte) {
 		announce(*line)
 	}
 	if riichi {
-		table := dealTiles(layout, f.started)
+		table := dealCasualTiles(f.table, f.started)
 		f.tiles = table
 		table.publish(f.table, f.started)
 		f.timer = time.AfterFunc(100*time.Millisecond, func() { f.tickTiles(table) })

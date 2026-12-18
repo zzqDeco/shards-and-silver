@@ -168,8 +168,8 @@ def play(out, args):
     return [out / name for name in clients]
 
 
-def verify_lan_east(seats, logs, second):
-    key = 3 if second else 2
+def verify_lan_east(seats, logs):
+    key = 2
     assert len(seats) == 4
     waiting = re.findall(r"^LAN East lobby seats=(\d+) map=(\d+)$", logs[0], re.M)
     assert waiting[:3] == [(str(n), str(key)) for n in (1, 2, 3)], waiting
@@ -205,7 +205,7 @@ def verify_lan_east(seats, logs, second):
 def verify(seats, args):
     logs = [(seat / "play.log").read_text() for seat in seats]
     if args.lan_east:
-        return verify_lan_east(seats, logs, args.second)
+        return verify_lan_east(seats, logs)
     host = logs[0]
     n = len(logs)
     tolerance = 1e-5
@@ -308,7 +308,7 @@ if __name__ == "__main__":
     parser.add_argument("--relay-loss", action="store_true", help="Stop the local relay during practice")
     parser.add_argument("--relay", action="store_true", help="Launch the local casual relay and four Mac clients")
     parser.add_argument("--lan-east", action="store_true",
-                        help="Play LAN Riichi East with four Mac clients. Use --second for Ember Court.")
+                        help="Play LAN Riichi East with four Mac clients.")
     parser.add_argument("--bilingual", action="store_true",
                         help="Play with a Chinese Hawk and English Stag, Raven and Wolf")
     parser.add_argument("--out", type=Path)
@@ -318,6 +318,8 @@ if __name__ == "__main__":
         parser.error("Ranked matches require a new admission each time")
     if opt.relay_loss or opt.ranked:
         opt.relay = True
+    if opt.lan_east and opt.second:
+        parser.error("--second selects a Crest map. Riichi East uses one table.")
     if opt.lan_east and (opt.relay or opt.duo or opt.trio or opt.sim or opt.tour or opt.rematch or opt.film):
         parser.error("--lan-east uses four local Mac clients and still captures")
     if opt.duo and opt.trio:

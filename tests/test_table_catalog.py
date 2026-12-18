@@ -22,17 +22,18 @@ class TableCatalog(unittest.TestCase):
                            r["title"]["en"], r["title"]["zh"]) for r in rows], [
             (0, 0, "crest", "gatehouse", "Gatehouse", "门楼"),
             (1, 1, "crest", "twin_span", "Twin Span", "双跨桥"),
-            (2, 2, "riichi", "jade_court", "Jade Court", "青玉庭"),
-            (3, 3, "riichi", "ember_court", "Ember Court", "赤枫庭"),
+            (2, 2, "riichi", "jade_court", "Tavern Table", "酒馆木桌"),
+            (3, 2, "riichi", "ember_court", "Tavern Table", "酒馆木桌"),
         ])
+        self.assertEqual([r["match_key"] for r in rows], [0, 1, 2, 2])
         catalog.generate(rows, check=True)
 
     def test_ranked_draw_has_one_pool_per_game(self):
         rows = catalog.validate_catalog(self.doc)
-        self.assertEqual(catalog.ranked_pools(rows), {"crest": [0, 1], "riichi": [2, 3]})
+        self.assertEqual(catalog.ranked_pools(rows), {"crest": [0, 1], "riichi": [2]})
         rows[1]["modes"] = ["casual"]
         rows.append(dict(rows[2], key=4, source="community"))
-        self.assertEqual(catalog.ranked_pools(rows), {"crest": [0], "riichi": [2, 3]})
+        self.assertEqual(catalog.ranked_pools(rows), {"crest": [0], "riichi": [2]})
 
     def test_reject_unsupported_games_and_modes(self):
         for index, field, value in (
@@ -88,7 +89,8 @@ class TableCatalog(unittest.TestCase):
         with patch.dict(catalog.COMMUNITY, {4: ("willow", "riichi", "riichi_jade")}):
             rows = catalog.validate_catalog(self.doc)
             self.assertEqual(rows[-1]["builtin_key"], 2)
-            self.assertEqual(catalog.ranked_pools(rows)["riichi"], [2, 3])
+            self.assertEqual(rows[-1]["match_key"], 4)
+            self.assertEqual(catalog.ranked_pools(rows)["riichi"], [2])
             entry["modes"].append("ranked")
             with self.assertRaises(ValueError):
                 catalog.validate_catalog(self.doc)
@@ -97,7 +99,7 @@ class TableCatalog(unittest.TestCase):
         proposal = dict(self.doc["maps"][2], id="willow", source="community", modes=["casual"])
         del proposal["key"]
         for field, value in (
-            ("key", 2), ("id", "jade_court"), ("source", "official"), ("approved", True),
+            ("key", 2), ("id", "jade_court"), ("id", "ember_court"), ("source", "official"), ("approved", True),
             ("modes", ["ranked"]), ("modes", ["casual", "ranked"]), ("modes", ["lan"]),
             ("authority", "host"), ("script", "run()"), ("url", "https://example.org"),
             ("rule_version", 1.0), ("builtin", "crest_gatehouse"), ("builtin", "../asset"),

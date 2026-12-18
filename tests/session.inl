@@ -407,8 +407,7 @@ struct Session {
                 if(age==at(8.72f)){
                     if(f.inn!=(lanEast?6:5))throw std::runtime_error("East selector not ready");
                     click(lanEast?ui::lanGame:ui::gameChoice);
-                }else if(second && age==at(9.04f))click(lanEast?ui::layout:ui::mapChoice);
-                else if(age==at(9.44f))click(lanEast?ui::host:ui::startMatch);
+                }else if(age==at(9.44f))click(lanEast?ui::host:ui::startMatch);
             }
             else if(age==at(8.63f)&&(host||relay)&&second)click(relay?ui::mapChoice:ui::layout);
             else if(age==at(8.8f)&&!discover)click(relay?(ranked?ui::rankedTab:ui::startMatch):(host?ui::host:ui::join));
