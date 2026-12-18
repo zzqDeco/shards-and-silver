@@ -12,7 +12,7 @@ void sound(int, float) {}
 // authorizing the table. Payloads are the same wire structs as the client.
 using Header = std::array<unsigned char, 8>;
 static Header header(unsigned char kind, unsigned size) {
-    return {'S', 'R', 1, kind, static_cast<unsigned char>(size),
+    return {'S', 'R', 2, kind, static_cast<unsigned char>(size),
             static_cast<unsigned char>(size >> 8), wire::version, 0};
 }
 
@@ -30,9 +30,11 @@ static int play(unsigned char layout) {
         Header h;
         auto n = std::fread(h.data(), 1, h.size(), stdin);
         if (!n && std::feof(stdin) && !std::ferror(stdin)) return 0;
-        if (n != h.size() || h != header('M', sizeof(move)) ||
-            std::fread(move, 1, sizeof(move), stdin) != sizeof(move)) return 2;
-        if (referee_tick(move, snapshot)) return 3;
+        if (n != h.size()) return 2;
+        const bool skip = h == header('K', 0);
+        if (!skip && (h != header('M', sizeof(move)) ||
+                      std::fread(move, 1, sizeof(move), stdin) != sizeof(move))) return 2;
+        if (referee_tick(skip ? nullptr : move, snapshot)) return 3;
         if (!send('F', snapshot, sizeof(snapshot))) return 4;
     }
 }

@@ -34,7 +34,7 @@ func TestRefereeRejectsBadFrames(t *testing.T) {
 				msg[tc.pos] = tc.v
 			}
 			r := &referee{input: sink, output: io.NopCloser(bytes.NewReader(msg)), stop: func() {}}
-			if _, err := r.tick([moveBytes]byte{}); (err == nil) != (tc.pos == -1) {
+			if _, err := r.tick([moveBytes]byte{}, false); (err == nil) != (tc.pos == -1) {
 				t.Fatal("incorrect frame validation", err)
 			}
 		})

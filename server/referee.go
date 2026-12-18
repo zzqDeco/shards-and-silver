@@ -57,7 +57,7 @@ func (r *referee) close() {
 // Private pipe header shared with native/referee.cpp. Include both the framing
 // version and game protocol so an incompatible worker fails before admission.
 func refereeHeader(kind byte, size int) [8]byte {
-	return [8]byte{'S', 'R', 1, kind, byte(size), byte(size >> 8), protocolVersion, 0}
+	return [8]byte{'S', 'R', 2, kind, byte(size), byte(size >> 8), protocolVersion, 0}
 }
 
 func (r *referee) exchange(request byte, payload []byte, response byte, dest []byte) error {
@@ -81,9 +81,14 @@ func (r *referee) exchange(request byte, payload []byte, response byte, dest []b
 	return err
 }
 
-func (r *referee) tick(move [moveBytes]byte) ([]byte, error) {
+func (r *referee) tick(move [moveBytes]byte, skip bool) ([]byte, error) {
+	kind, payload := byte('M'), move[:]
+	if skip {
+		// A pass is a broker command, never a value supplied by a player.
+		kind, payload = 'K', nil
+	}
 	frame := make([]byte, snapshotBytes)
-	if err := r.exchange('M', move[:], 'F', frame); err != nil {
+	if err := r.exchange(kind, payload, 'F', frame); err != nil {
 		return nil, err
 	}
 	phase := le.Uint32(frame[28:])

@@ -47,6 +47,10 @@ func (l *league) wait() {
 	}
 }
 
+// Count a missed turn only after its owner has had five seconds to return.
+// The separate, cumulative reconnect budget still runs during other turns.
+const turnWait = 5 * time.Second
+
 type contest struct {
 	layout       byte
 	id           uint64 // zero until all offers are authorized and all four sockets remain
@@ -57,7 +61,7 @@ type contest struct {
 	pending      [seats][moveBytes]byte
 	missingSince [seats]time.Time
 	missingUsed  [seats]time.Duration
-	pausedAt     time.Time // freezes the ready/aim clock, never determines forfeits
+	pausedAt     time.Time // set only while waiting for the current aiming seat
 	deadline     time.Time
 	frame        []byte
 	closing      bool // no more play while settling or refunding outside the lock
@@ -208,13 +212,11 @@ func (l *league) resume(p *player, layout byte, id uint64) (joined, retry bool) 
 	if !replay {
 		t.missingUsed[i] += now.Sub(t.missingSince[i])
 		t.missingSince[i] = time.Time{}
-		if !slices.Contains(t.peers[:], nil) {
-			if !t.deadline.IsZero() {
-				t.deadline = t.deadline.Add(now.Sub(t.pausedAt))
-			}
+		if !t.pausedAt.IsZero() && int(le.Uint32(t.frame[12:])) == i && now.Sub(t.pausedAt) < turnWait {
+			t.deadline = t.deadline.Add(now.Sub(t.pausedAt))
 			t.pausedAt = time.Time{}
 			t.notify(0)
-		} else {
+		} else if !t.pausedAt.IsZero() {
 			p.control([]byte{'P', 1})
 		}
 	}
@@ -287,12 +289,11 @@ func (l *league) leave(p *player) {
 	if t.id == 0 || t.closing {
 		return
 	}
-	now := time.Now()
-	t.missingSince[i] = now
-	if t.pausedAt.IsZero() {
-		t.pausedAt = now
-		clear(t.pending[:])
-		t.notify(1)
+	t.missingSince[i] = time.Now()
+	// A submitted release belongs to the referee, even if its sender drops.
+	// Discard only the departing seat's uncommitted drag.
+	if le.Uint32(t.pending[i][40:]) != 1 {
+		t.pending[i] = [moveBytes]byte{}
 	}
 }
 
@@ -337,14 +338,14 @@ func (t *contest) forfeits(now time.Time, grace time.Duration) byte {
 	}
 	if t.frame == nil {
 		for i, ready := range t.ready {
-			if !ready {
+			if !ready && t.peers[i] != nil {
 				lost |= 1 << i
 			}
 		}
 	} else if len(t.frame) == snapshotBytes && le.Uint32(t.frame[28:]) == 4 {
 		// A release received before the deadline still gets its tick.
 		i := le.Uint32(t.frame[12:])
-		if i < seats && le.Uint32(t.pending[i][40:]) != 1 {
+		if i < seats && t.peers[i] != nil && le.Uint32(t.pending[i][40:]) != 1 {
 			lost |= 1 << i
 		}
 	}
@@ -388,6 +389,7 @@ type rankedTick struct {
 	move  [moveBytes]byte
 	frame []byte
 	lost  byte
+	skip  bool
 }
 
 func (l *league) nextTick(t *contest) (*rankedTick, bool) {
@@ -396,24 +398,43 @@ func (l *league) nextTick(t *contest) (*rankedTick, bool) {
 	if t.frame != nil && (len(t.frame) != snapshotBytes || le.Uint32(t.frame[12:]) >= seats) {
 		return nil, false
 	}
-	if lost := t.forfeits(time.Now(), l.grace); lost != 0 {
+	now := time.Now()
+	if lost := t.forfeits(now, l.grace); lost != 0 {
 		t.closing = true
 		if lost == (1<<seats)-1 || t.peers == [seats]*player{} {
 			return nil, false
 		}
-		// Never advance a shot after disconnection. The referee already
-		// included all completed rounds in the most recent snapshot.
+		// At expiry only the referee's completed rounds count.
 		return &rankedTick{lost: lost, frame: slices.Clone(t.frame)}, true
 	}
-	if !t.pausedAt.IsZero() || slices.Contains(t.ready[:], false) {
+	if t.peers == [seats]*player{} {
 		return nil, true
 	}
-	tick := &rankedTick{}
-	if t.frame != nil {
-		i := le.Uint32(t.frame[12:])
-		tick.move = t.pending[i]
-		t.pending[i] = [moveBytes]byte{}
+	if t.frame == nil {
+		for i, p := range t.peers {
+			if p != nil && !t.ready[i] {
+				return nil, true
+			}
+		}
+		return &rankedTick{}, true
 	}
+	if le.Uint32(t.frame[28:]) != 4 {
+		return &rankedTick{}, true // rolling and scoring never need input
+	}
+	i := le.Uint32(t.frame[12:])
+	if !t.pausedAt.IsZero() {
+		if now.Sub(t.pausedAt) < turnWait {
+			return nil, true
+		}
+		return &rankedTick{skip: true}, true
+	}
+	if t.peers[i] == nil && le.Uint32(t.pending[i][40:]) != 1 {
+		t.pausedAt = now
+		t.notify(1)
+		return nil, true
+	}
+	tick := &rankedTick{move: t.pending[i]}
+	t.pending[i] = [moveBytes]byte{}
 	return tick, true
 }
 
@@ -421,15 +442,15 @@ func (l *league) nextTick(t *contest) (*rankedTick, bool) {
 func (l *league) publish(t *contest, frame []byte) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if !t.pausedAt.IsZero() {
+		t.pausedAt = time.Time{}
+		t.notify(0)
+	}
 	if le.Uint32(frame[28:]) != 4 {
 		t.deadline = time.Time{}
 		clear(t.pending[:])
 	} else if t.frame == nil || le.Uint32(t.frame[28:]) != 4 || le.Uint32(t.frame[32:]) != le.Uint32(frame[32:]) {
-		start := time.Now()
-		if !t.pausedAt.IsZero() {
-			start = t.pausedAt
-		}
-		t.deadline = start.Add(l.grace)
+		t.deadline = time.Now().Add(l.grace)
 		clear(t.pending[:])
 	}
 	t.frame = frame
@@ -489,7 +510,7 @@ func (l *league) run(t *contest) {
 		}
 		if tick.frame == nil {
 			// Also gives a valid zero-score board for a timeout on entry.
-			tick.frame, err = referee.tick(tick.move)
+			tick.frame, err = referee.tick(tick.move, tick.skip)
 			if err != nil {
 				return
 			}
