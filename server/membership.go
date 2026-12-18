@@ -65,6 +65,9 @@ func (l *league) handle(ctx context.Context, req *http.Request, p *player, b []b
 		return []byte{'U'}, false
 	}
 	layout := b[3]
+	if b[1] == 'R' && layout != randomTable {
+		return []byte{'X'}, false // no ranked admission for a requested preset
+	}
 	if b[1] == 'U' {
 		joined, retry := l.resume(p, layout, le.Uint64(b[4:]))
 		if retry {
@@ -91,7 +94,7 @@ func (l *league) handle(ctx context.Context, req *http.Request, p *player, b []b
 			return []byte{'X'}, false
 		}
 		p.offer = v.offer
-		return nil, l.queue(p, layout)
+		return nil, l.queue(p)
 	}
 	return packet, false
 }

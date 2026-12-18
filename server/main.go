@@ -63,9 +63,13 @@ type tableMux struct {
 	sockets sync.WaitGroup
 }
 
+// Even if every casual queue has three seats occupied, leave a socket
+// for the fourth player who can start one of them.
+const visitorSlots = tableCount*(seats-1) + 1
+
 func tableRoutes(parent context.Context, f *floor, l *league) *tableMux {
 	mux := &tableMux{ServeMux: http.NewServeMux()}
-	visitors := make(chan struct{}, 12)
+	visitors := make(chan struct{}, visitorSlots)
 	members := make(chan struct{}, 12)
 	entries := make(chan struct{}, 12)
 	returning := make(chan struct{}, 2*seats)
@@ -133,7 +137,7 @@ func tableRoutes(parent context.Context, f *floor, l *league) *tableMux {
 		}
 		defer c.CloseNow()
 		c.SetReadLimit(snapshotBytes)
-		ctx, stop := context.WithTimeout(parent, 30*time.Minute)
+		ctx, stop := context.WithTimeout(parent, 3*time.Hour)
 		defer stop()
 		hello, done := context.WithTimeout(ctx, 5*time.Second)
 		kind, b, err := c.Read(hello)
@@ -142,7 +146,9 @@ func tableRoutes(parent context.Context, f *floor, l *league) *tableMux {
 			return
 		}
 		if kind != websocket.MessageBinary || len(b) < 4 ||
-			b[0] != 'S' || b[2] != protocolVersion || b[3] > 1 ||
+			b[0] != 'S' || b[2] != protocolVersion ||
+			(b[1] == 'S' && !casualTable(b[3])) || (b[1] == 'U' && !rankedTable(b[3])) ||
+			(b[3] != randomTable && b[3] >= tableCount) ||
 			!(len(b) == 4 && (b[1] == 'S' || b[1] == 'P') || len(b) == 12 && (b[1] == 'R' || b[1] == 'U' || b[1] == 'G')) {
 			c.Close(websocket.StatusPolicyViolation, fmt.Sprintf("expected protocol %d and layout", protocolVersion))
 			return

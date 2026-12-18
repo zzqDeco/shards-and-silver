@@ -16,7 +16,8 @@ type league struct {
 	book        *standings
 	worker      string
 	tick, grace time.Duration
-	lines       [2][]*player
+	line        []*player
+	pick        func() byte
 	active      *contest
 	results     map[uint64]*contest
 	running     sync.WaitGroup
@@ -25,7 +26,7 @@ type league struct {
 
 func newLeague(ctx context.Context, a accounts, book *standings, worker string) *league {
 	return &league{
-		ctx: ctx, accounts: a, book: book, worker: worker, tick: 50 * time.Millisecond, grace: 120 * time.Second,
+		ctx: ctx, pick: pickRankedTable, accounts: a, book: book, worker: worker, tick: 50 * time.Millisecond, grace: 120 * time.Second,
 		results: make(map[uint64]*contest),
 	}
 }
@@ -52,6 +53,7 @@ func (l *league) wait() {
 const turnWait = 5 * time.Second
 
 type contest struct {
+	tiles        *tileTable
 	layout       byte
 	id           uint64 // zero until all offers are authorized and all four sockets remain
 	ids          [seats]string
@@ -101,7 +103,7 @@ func (l *league) seatFor(id string) *activeSeat {
 	return &activeSeat{t.id, t.layout, i + 1}
 }
 
-func (l *league) queue(p *player, layout byte) bool {
+func (l *league) queue(p *player) bool {
 	// A journal sync can block lookup. Keep it off the referee clock.
 	skill := l.book.lookup(p.account).MMR
 	l.mu.Lock()
@@ -109,16 +111,14 @@ func (l *league) queue(p *player, layout byte) bool {
 	if l.ctx.Err() != nil || l.active != nil && slices.Contains(l.active.ids[:], p.account) {
 		return false
 	}
-	for _, line := range l.lines {
-		for _, other := range line {
-			if other.account == p.account {
-				return false
-			}
+	for _, other := range l.line {
+		if other.account == p.account {
+			return false
 		}
 	}
 	p.skill = skill
 	p.queued = time.Now()
-	l.lines[layout] = append(l.lines[layout], p)
+	l.line = append(l.line, p)
 	l.match()
 	return true
 }
@@ -129,16 +129,10 @@ func (l *league) match() {
 		return
 	}
 	now := time.Now()
-	var group [seats]*player
-	var layout byte
-	for i, line := range l.lines {
-		candidate := selectGroup(line, now)
-		if candidate[0] != nil && (group[0] == nil || candidate[0].queued.Before(group[0].queued)) {
-			layout, group = byte(i), candidate
-		}
-	}
+	group := selectGroup(l.line, now)
 	if group[0] != nil {
-		l.lines[layout] = slices.DeleteFunc(l.lines[layout], func(p *player) bool { return slices.Contains(group[:], p) })
+		layout := l.pick()
+		l.line = slices.DeleteFunc(l.line, func(p *player) bool { return slices.Contains(group[:], p) })
 		t := &contest{layout: layout, peers: group}
 		for i, q := range group {
 			t.ids[i], t.offers[i], q.seat = q.account, q.offer, i+1
@@ -147,35 +141,34 @@ func (l *league) match() {
 		l.running.Add(1)
 		go l.run(t)
 	}
-	for _, line := range l.lines {
-		for _, p := range line {
-			count := byte(1)
-			for _, other := range line {
-				if p != other && compatible(p, other, now) {
-					count++
-					if count == seats-1 {
-						break
-					}
+	line := l.line
+	for _, p := range line {
+		count := byte(1)
+		for _, other := range line {
+			if p != other && compatible(p, other, now) {
+				count++
+				if count == seats-1 {
+					break
 				}
 			}
-			if len(p.out)+1 < cap(p.out) {
-				p.out <- []byte{'W', count}
-			}
 		}
-		if len(line) >= seats && l.active == nil && l.retry == nil {
-			l.retry = time.AfterFunc(time.Second, func() {
-				l.mu.Lock()
-				defer l.mu.Unlock()
-				l.retry = nil
-				l.match()
-			})
+		if len(p.out)+1 < cap(p.out) {
+			p.out <- []byte{'W', count}
 		}
+	}
+	if len(line) >= seats && l.active == nil && l.retry == nil {
+		l.retry = time.AfterFunc(time.Second, func() {
+			l.mu.Lock()
+			defer l.mu.Unlock()
+			l.retry = nil
+			l.match()
+		})
 	}
 }
 
 func (t *contest) welcome(i int) {
 	msg := []byte{'S', byte(i + 1)}
-	t.peers[i].out <- le.AppendUint64(msg, t.id)
+	t.peers[i].out <- append(le.AppendUint64(msg, t.id), t.layout)
 }
 
 // An occupied socket or an in-flight commit is retryable. Unknown, expired
@@ -220,7 +213,7 @@ func (l *league) resume(p *player, layout byte, id uint64) (joined, retry bool) 
 			p.control([]byte{'P', 1})
 		}
 	}
-	if t.frame != nil {
+	if t.frame != nil || t.tiles != nil {
 		t.sendFrame(i)
 	}
 	return true, false
@@ -269,13 +262,10 @@ func (l *league) leave(p *player) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if p.seat == 0 {
-		for i, line := range l.lines {
-			if j := slices.Index(line, p); j >= 0 {
-				l.lines[i] = slices.Delete(line, j, j+1)
-				l.match()
-				close(p.out)
-				return
-			}
+		if j := slices.Index(l.line, p); j >= 0 {
+			l.line = slices.Delete(l.line, j, j+1)
+			l.match()
+			close(p.out)
 		}
 		return
 	}
@@ -306,6 +296,18 @@ func (l *league) move(p *player, b []byte) bool {
 		le.Uint32(b) != uint32(p.seat) || le.Uint32(b[4:]) != uint32(t.layout) ||
 		!p.spend(len(b), now) {
 		return false
+	}
+	if t.tiles != nil {
+		if t.id == 0 || t.closing || t.tiles.g.IsDone() || t.forfeits(now, l.grace) != 0 {
+			return true
+		}
+		if !t.tiles.move(p.seat-1, b, now) {
+			return false
+		}
+		if t.tiles.dirty && !t.tiles.g.IsDone() {
+			t.tiles.publish(t.peers, now)
+		}
+		return true
 	}
 	if t.id == 0 || t.closing || !t.pausedAt.IsZero() || le.Uint32(b[8:]) != 4 ||
 		!t.deadline.IsZero() && !now.Before(t.deadline) {
@@ -363,8 +365,13 @@ func (t *contest) sendFrame(i int) {
 	if t.finished.IsZero() && cap(p.out)-len(p.out) <= controlSlots {
 		return
 	}
-	frame := slices.Clone(t.frame)
-	le.PutUint32(frame[roleOffset:], uint32(i+1))
+	var frame []byte
+	if t.tiles != nil {
+		frame = t.tiles.packet(i, !t.finished.IsZero(), time.Now())
+	} else {
+		frame = slices.Clone(t.frame)
+		le.PutUint32(frame[roleOffset:], uint32(i+1))
+	}
 	if !t.finished.IsZero() {
 		msg := le.AppendUint32([]byte{'T'}, t.receipt.Before[i].LP)
 		msg = le.AppendUint32(msg, t.receipt.After[i].LP)
@@ -461,10 +468,18 @@ func (l *league) publish(t *contest, frame []byte) {
 
 func (l *league) run(t *contest) {
 	defer l.running.Done()
-	ctx, cancel := context.WithTimeout(l.ctx, 30*time.Minute)
+	limit := 30 * time.Minute
+	if isRiichi(t.layout) {
+		limit = 3 * time.Hour
+	}
+	ctx, cancel := context.WithTimeout(l.ctx, limit)
 	var id uint64
 	var final *rankedTick
-	referee, err := startReferee(ctx, l.worker, t.layout)
+	var referee *referee
+	var err error
+	if !isRiichi(t.layout) {
+		referee, err = startReferee(ctx, l.worker, t.layout)
+	}
 	defer func() {
 		l.mu.Lock()
 		t.closing = true
@@ -488,9 +503,16 @@ func (l *league) run(t *contest) {
 		return
 	}
 	t.id = id
-	t.deadline = time.Now().Add(l.grace)
+	if isRiichi(t.layout) {
+		t.tiles = dealTiles(t.layout, time.Now())
+	} else {
+		t.deadline = time.Now().Add(l.grace)
+	}
 	for i := range t.peers {
 		t.welcome(i)
+	}
+	if t.tiles != nil {
+		t.tiles.publish(t.peers, time.Now())
 	}
 	l.mu.Unlock()
 	ticker := time.NewTicker(l.tick)
@@ -500,6 +522,29 @@ func (l *league) run(t *contest) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+		}
+		if t.tiles != nil {
+			l.mu.Lock()
+			now := time.Now()
+			lost := t.forfeits(now, l.grace)
+			empty := t.peers == [seats]*player{}
+			if !empty && lost == 0 && !t.tiles.g.IsDone() {
+				t.tiles.advance(t.peers, t.missingSince, now)
+			}
+			if t.tiles.g.IsDone() || lost != 0 {
+				if t.tiles.g.IsDone() {
+					lost = 0
+				}
+				if !empty || t.tiles.g.IsDone() {
+					final = &rankedTick{lost: lost}
+				}
+				t.closing = true
+				l.mu.Unlock()
+				return
+			}
+			t.tiles.publish(t.peers, now)
+			l.mu.Unlock()
+			continue
 		}
 		tick, ok := l.nextTick(t)
 		if !ok {
@@ -534,11 +579,16 @@ func (l *league) finish(t *contest, id uint64, final *rankedTick) {
 	var entry receipt
 	if final != nil {
 		r := result{Players: t.ids}
-		for i := range r.Scores {
-			r.Scores[i] = le.Uint32(final.frame[64+4*i:])
-		}
 		var err error
-		if entry, err = l.book.settle(id, r, final.lost); err != nil {
+		if t.tiles != nil {
+			entry, err = l.book.settleEast(id, t.ids, t.tiles.completed, final.lost)
+		} else {
+			for i := range r.Scores {
+				r.Scores[i] = le.Uint32(final.frame[64+4*i:])
+			}
+			entry, err = l.book.settle(id, r, final.lost)
+		}
+		if err != nil {
 			final = nil
 		}
 	}
@@ -568,7 +618,7 @@ func (l *league) finish(t *contest, id uint64, final *rankedTick) {
 	case t.id == 0 && slices.Contains(t.peers[:], nil) && l.ctx.Err() == nil:
 		// An entrant left before seating. Keep the other sockets and their
 		// original queue ages, even if new players joined during admission.
-		line := l.lines[t.layout]
+		line := l.line
 		for _, p := range t.peers {
 			if p != nil {
 				p.seat = 0
@@ -576,7 +626,7 @@ func (l *league) finish(t *contest, id uint64, final *rankedTick) {
 			}
 		}
 		slices.SortStableFunc(line, func(a, b *player) int { return a.queued.Compare(b.queued) })
-		l.lines[t.layout] = line
+		l.line = line
 	default:
 		for _, p := range t.peers {
 			if p != nil {

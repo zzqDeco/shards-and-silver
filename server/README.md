@@ -4,7 +4,7 @@ The default service runs casual games. The [ranked integration and review checkl
 
 ## Casual relay
 
-Table I can match **four players on the same layout**. Clients open outbound WebSockets. The first seat runs the existing physics simulation and decides scores. The relay assigns seats, restricts each client to its own messages and forwards the results to the other seats. An untrusted host can influence a result. Use this service for casual play only.
+Table I matches **four players who chose the same game and map**. For Crest the first seat simulates the physics and scores the game. The relay assigns seats and checks the sender on each message. A dishonest host can still influence a casual Crest result. For Riichi East the service deals the tiles, validates each decision, keeps the other hands private and calculates the payments. Neither game uses ranked balances or ratings here.
 
 ## Test on a Mac
 
@@ -32,7 +32,7 @@ scripts/ios.sh unsigned
 
 The Mac bundle and iOS app store the endpoint in `ShardsOnlineURL`. When launching an executable directly, the environment takes precedence. Route `/shards/v1/account/` and `/shards/v1/ranked` to the [private account and ranked service](RANKED.md). A casual relay alone cannot sign a player in.
 
-All players sign in at the door. Once inside, Table II uses LAN discovery and codes. If the queue is busy or unreachable, practice remains available. Leave and choose Casual again to retry.
+Sign in at the door before joining either table. Table II supports LAN Crest via discovery and table codes. If the online service is busy or unreachable, Crest players can still practise. To rejoin the queue, leave and choose Casual again.
 
 ### External account seat lookup
 
@@ -68,8 +68,10 @@ Review the [Caddy WebSocket reload behavior](https://caddyserver.com/docs/caddyf
 
 ## Casual bounds and failure behavior
 
-- One active table per process, up to three waiting players per layout and twelve public WebSocket handlers including handshakes. A full table declines new admissions. Ranked service connections have separate limits.
-- Each connection gets a five-second hello deadline, four seconds per data write and a 30-minute total session budget including queue time. A dropout ends the match. There is no casual reconnect, account, persistence or rating service.
-- Each seat sends a four-byte hello containing `SS`, the numeric protocol version 11 and layout 0 or 1. Waiting messages carry a count. A seating message assigns role 1, 2, 3 or 4. Gameplay uses protocol 11 little-endian moves (44 bytes) and snapshots (1,684 bytes). The casual host sends each guest up to 18 periodic snapshots per second, plus immediate events. Protocol 10 clients require a matching older server.
+- Each service process can run one casual table. Three people can wait per catalog key, with one extra connection for a fourth player. This gives thirteen visitor sockets in the current catalog. A full table declines new admissions. The ranked listener reserves separate capacity for authenticated players and returning seats.
+- The hello deadline is five seconds. A write has four seconds to finish. The connection budget is three hours including queue time. Leaving a casual match ends it for everyone. Casual tables have no recovery or persistent results.
+- Each casual hello contains `SS`, protocol byte 11 and a [catalog key](../docs/table-games.md). A waiting message carries a count. A seating message assigns a role from 1 to 4. Crest still uses 44-byte moves and 1,684-byte snapshots. Its host sends each guest up to 18 periodic snapshots per second plus immediate events.
+- Riichi uses a 512-byte private snapshot with the prefix `MJ`, format byte 1, map key, action serial and recipient seat. Only the recipient sees their rack, draw, furiten status and legal actions. Each 44-byte reply begins with five fields comprising seat, map, action tag, serial and choice. The server accepts decisions only from pending seats. It ignores duplicate and expired decisions. See [tiles.go](tiles.go) and the [client decoder](../src/riichi.zig).
+- A ranked hello uses `SR` and key 255. Its 11-byte seating reply includes the concrete key after the match ID. Rejoin with `SU`, that key and the same match ID. This extension requires matching builds for ranked play. The service declines ranked requests naming a specific map before deducting an entry.
 - Sustained game payload is limited to 120 KiB/s per direction across the table, with a half-second burst allowance. This excludes TLS, WebSocket, HTTP and network overhead. The relay skips updates when a receiver’s queue fills. Other seats keep receiving updates. A write timeout, an invalid packet or excess traffic still ends the table. The relay reports aggregate payload and duration when it closes.
-- There is no user authentication. Public visitors can occupy the single table. Keep this a small playtest. Reassess admission control and server-authoritative scoring before opening ranked play.
+- Casual admission is unauthenticated at the relay. Public visitors can occupy the single table. Keep this a small playtest.

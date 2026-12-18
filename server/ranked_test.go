@@ -33,7 +33,7 @@ func (a *sampleAccounts) identify(r *http.Request) string {
 	return a.names[r.Context().Value(http.LocalAddrContextKey).(interface{ String() string }).String()]
 }
 func (a *sampleAccounts) status(id string, layout byte) profile {
-	p := profile{period: a.period, offer: uint64(layout) + 51, balance: "80", gift: "7", fee: "3", eligible: true}
+	p := profile{period: a.period, offer: 51, balance: "80", gift: "7", fee: "3", eligible: true}
 	if a.gifts[id] == p.period {
 		p.claimed = true
 		p.balance = "87"
@@ -74,6 +74,7 @@ type arena struct {
 	urls     [seats + 1]string
 	sessions [seats + 1]string
 	offers   [seats]uint64
+	dealt    byte
 }
 
 func isolated(t *testing.T, worker string) *arena {
@@ -85,6 +86,7 @@ func isolated(t *testing.T, worker string) *arena {
 	}
 	a := &sampleAccounts{names: map[string]string{}, gifts: map[string]uint64{}, period: 14}
 	s := &arena{T: t, ctx: ctx, a: a, l: newLeague(ctx, a, b, worker)}
+	s.l.pick = func() byte { return 0 }
 	handler := tableRoutes(ctx, &floor{}, s.l)
 	for i := range s.urls {
 		h := httptest.NewServer(handler)
@@ -198,28 +200,34 @@ func withWorker(t *testing.T) *arena {
 }
 func (s *arena) seat(layout byte) ([seats]*websocket.Conn, uint64) {
 	s.Helper()
+	if s.l != nil {
+		s.l.mu.Lock()
+		s.l.pick = func() byte { return layout }
+		s.l.mu.Unlock()
+	}
 	var c [seats]*websocket.Conn
 	var id uint64
 	for i := range c {
 		offer := s.offers[i]
 		if offer == 0 {
-			offer = 51 + uint64(layout)
+			offer = 51
 		}
-		c[i] = s.open(i, 'R', layout, offer)
+		c[i] = s.open(i, 'R', randomTable, offer)
 		if i < seats-1 {
 			if msg := s.until(c[i], 'W'); msg[1] != byte(i+1) {
 				s.Fatal("premature start or wrong queue count")
 			}
 		}
-		if i == 0 && s.read(s.open(0, 'R', layout, offer))[0] != 'X' {
+		if i == 0 && s.read(s.open(0, 'R', randomTable, offer))[0] != 'X' {
 			s.Fatal("duplicate entrant")
 		}
 	}
 	for i, p := range c {
 		msg := s.until(p, 'S')
-		if len(msg) != 10 || msg[1] != byte(i+1) || i > 0 && id != le.Uint64(msg[2:]) {
+		if len(msg) != 11 || !rankedTable(msg[10]) || s.l != nil && msg[10] != layout || i != 0 && msg[10] != s.dealt || msg[1] != byte(i+1) || i > 0 && id != le.Uint64(msg[2:]) {
 			s.Fatal("seat mismatch", msg)
 		}
+		s.dealt = msg[10]
 		id = le.Uint64(msg[2:])
 	}
 	return c, id
@@ -388,18 +396,18 @@ func TestRankedSlowSeat(t *testing.T) {
 	s := withWorker(t)
 	c := [seats - 1]*websocket.Conn{}
 	for i := range c {
-		c[i] = s.open(i, 'R', 0, 51)
+		c[i] = s.open(i, 'R', randomTable, 51)
 		s.until(c[i], 'W')
 	}
 	slow := &player{account: "3", offer: 51, out: make(chan []byte, 32)}
-	if !s.l.queue(slow, 0) {
+	if !s.l.queue(slow) {
 		t.Fatal("fourth seat refused")
 	}
 	welcome := s.until(c[0], 'S')
 	id := le.Uint64(welcome[2:])
 	s.until(c[1], 'S')
 	s.until(c[2], 'S')
-	if b := <-slow.out; len(b) != 10 || b[1] != seats || le.Uint64(b[2:]) != id {
+	if b := <-slow.out; len(b) != 11 || b[10] != 0 || b[1] != seats || le.Uint64(b[2:]) != id {
 		t.Fatal("lost seating")
 	}
 	ready := make([]byte, moveBytes)
@@ -560,6 +568,7 @@ func TestMacReplay(t *testing.T) {
 	defer cancel()
 	a := testHouse(t, demoRules)
 	l := newLeague(ctx, a, a.book, worker)
+	l.pick = func() byte { return 0 }
 	router := tableRoutes(ctx, &floor{}, l)
 	// Each loopback-only test listener carries one isolated account.
 	// Sessions never enter the child process, captures or command line.
@@ -715,13 +724,13 @@ func paidTable(t *testing.T, awayAtFinish bool) {
 		profile.CloseNow()
 	}
 	// A queued player may leave for free.
-	queue := s.open(0, 'R', 0, s.offers[0])
+	queue := s.open(0, 'R', randomTable, s.offers[0])
 	s.until(queue, 'W')
 	queue.CloseNow()
 	until := time.Now().Add(2 * time.Second)
 	for {
 		l.mu.Lock()
-		empty := len(l.lines[0]) == 0
+		empty := len(l.line) == 0
 		l.mu.Unlock()
 		if empty {
 			break

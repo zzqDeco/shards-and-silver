@@ -13,7 +13,7 @@ Sign in, register or recover an account at the tavern door. Sign out from the pa
 
 These integers are game balances. There is no cash value, blockchain, shop, transfer or cash payout. The server owns the clock and admission price. A changed quote requires confirmation again. Waiting, local practice, casual matches and LAN matches are free.
 
-Admission deducts all four entries together. A failed admission leaves balances untouched. At the default price the full pool is 20 tokens. The server divides it among connected players by total silver from completed rounds.
+Admission deducts all four entries together. A failed admission leaves balances untouched. At the default price the full pool is 20 tokens. The server divides it by placement. A player absent at a normal finish retains their score until the disconnect allowance expires.
 
 | Eligible at settlement | First | Second | Third | Fourth |
 | --- | ---: | ---: | ---: | ---: |
@@ -44,17 +44,21 @@ Sign in once on each Mac or iPhone after upgrading the service and client. A suc
 
 ## Play and progression
 
-Table I shows the selected map, placement progress or rank, balance and quoted entry amount. Confirm to queue. Practice is local. Once seated, the referee rebuilds the board and accepts only turn inputs from the assigned seat. The server runs the same Zig rules and 120 Hz Jolt physics as the game, sends 20 snapshots per second and scores three rounds. The result uses total silver, with ties sharing a place. Casual and LAN matches never enter these standings.
+The confirmation at Table I shows placement progress or rank, balance and entry price. All four seats join a single skill queue. The server draws the game and map after forming a group. Casual selections have no effect on this draw. [The catalog](../docs/table-games.md) limits ranked play to approved official entries.
+
+* **Crest.** The referee runs Zig rules with Jolt at 120 Hz, sends 20 snapshots per second and scores three rounds by total silver.
+* **Riichi East.** The server keeps the wall private, validates calls and discards, and ranks the four final signed point totals. A receipt retains the exact points. For comparisons each score is the number of strictly lower totals. Ties therefore retain equal places. The two games share the rating, entry price and prize schedule. Casual and LAN results do not affect them.
 
 Four-seat rating parameters are provisional for local play. The design draws on [Glicko](https://www.glicko.net/glicko/glicko.pdf) and [Riot's explanation of MMR and LP](https://support-leagueoflegends.riotgames.com/hc/en-us/articles/4405781372051-MMR-Rank-and-LP).
 
 * Hidden MMR starts at 1500 with uncertainty RD 200. Each valid match is one rating period. A higher total than a rival earns 1, a tie 0.5, a loss 0. Average all three comparisons, each contributing one third of the Glicko information. Calculate all changes from pre-match ratings. RD cannot fall below 50. Each complete idle day adds 225 to its variance, capped at RD 200. Inactivity alone leaves MMR and LP unchanged.
-* Match the oldest compatible group of four on one layout, preferring the narrowest spread around the oldest eligible player. Each player's allowable gap starts at 100 MMR, widens by 50 every 15 seconds and stops at 350. Both players in every pair must accept the gap.
+* Match the oldest compatible group of four across all eligible tables, preferring the narrowest spread around the oldest eligible player. Each player's allowable gap starts at 100 MMR, widens by 50 every 15 seconds and stops at 350. Both players in every pair must accept the gap.
 * First five valid games update MMR immediately. Game five assigns cumulative LP equal to rounded 1.5 × (MMR − RD/2 − 1100), floored at zero. Each 100 LP advances one division. Bronze, Silver, Gold, Platinum and Diamond each run III, II, I. Crown begins at 1500. Crossing down uses the same thresholds, retaining any remainder.
 * Afterwards the change is 48 × (actual − expected) plus a catch-up term, rounded once at the end. The term is (target − LP) / 25 capped at ±10. Target is 1.5 × (pre-game MMR − 1100), floored at zero. A solo first gains 6–40, second and third move within ±12, last loses 6–40. Tied first gains 0–24, tied last loses 0–24. LP never goes negative. A four-way tie is recorded with no rating or placement change.
 * After seating, Ranked has no leave action until results. Each seat has 120 seconds of cumulative disconnected time per match. The client retries the original match, map and seat, including after a cold start. A match that finishes before expiry includes the absent player at their earned score.
-* Shots in motion, scoring and other players’ turns continue. When the missing seat must aim, it gets five seconds to resume. After that the referee spends that shot without moving the crest. Returning players keep their unused time. Connected players have 120 seconds to report ready and 120 seconds to aim. An accepted release survives disconnection.
-* On timeout only seats whose own time ran out forfeit and receive zero tokens. Everyone else ranks by completed rounds. If nobody is connected or all four seats forfeit, the referee cancels and refunds the game without a rating change.
+* In Crest, shots in motion, scoring and other players’ turns continue. When the missing seat must aim, it gets five seconds to resume. After that the referee spends that shot without moving the crest. Returning players keep their unused time. Connected players have 120 seconds to report ready and 120 seconds to aim. An accepted release survives disconnection.
+* In Riichi, discard turns allow 20 seconds, calls allow six seconds and a hand recap lasts three seconds. An absent player has at most five seconds on their own pending decision, within its original deadline. The server passes an unanswered call or discards the drawn tile, choosing a legal discard after a call. The other seats may respond immediately.
+* On timeout only seats whose own time ran out forfeit and receive zero tokens. Everyone else ranks by completed rounds or hands. Before the first hand finishes, everyone starts at 25,000 points. If nobody is connected or all four seats forfeit, the referee cancels and refunds the game without a rating change.
 * Replaying an identical result returns its receipt. Conflicting scores or forfeits are rejected. The ledger keeps settled receipts across restarts. After settlement the table is free immediately. For 120 seconds a non-forfeiting player can request a replay of their receipt and the final board by match ID. This short replay cache ends on restart. Clients requesting `X-Shards-Results: 2` receive the forfeiting seats and their own award. Older clients can read ordinary finishes but cannot show timeout results.
 
 ### Slow connections
