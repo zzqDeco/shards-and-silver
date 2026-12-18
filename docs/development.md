@@ -37,6 +37,10 @@ The iPhone target declares its window scene in [Info.plist](../ios/Info.plist). 
 
 Set `SHARDS_ONLINE_URL` to an [endpoint with account routes](../server/README.md#configure-the-game) before building a playable client. Keep credentials and signing details out of URLs. An unconfigured bundle can verify startup and rendering, but stays outside the door. The replay harness links a separate test entry point for offline input fixtures.
 
+## Changing a model
+
+Open the [Blender library](../art/) to adjust the tavern, pieces or character poses. A normal build uses the checked-in [GLB files](../src/art/). Rebuild after changing a model. Both Apple targets embed the same packed triangles, poses and pixel atlas.
+
 ## Checks and replays
 
 `scripts/check.sh` runs the launcher checks, formatting check, native tests, signed Mac bundle verification and unsigned iOS build used in CI. The bundle checks cover both apps’ service URLs, Bonjour declarations and local network permission descriptions. Exercise the actual device for touch, permissions and Wi-Fi.
@@ -74,6 +78,6 @@ SDL 2.32.10 supplies the window, input and Vulkan surface. The game uses sokol_a
 
 ### Four-seat rendering reference
 
-Each column shows one local seat. The rows show arrival, the serving tray and the first shot. These static Vulkan readbacks use prepared scene states with both languages and layouts. They show framing and HUD placement. Use a replay to check timing and a physical device to check touch behavior.
+Each column follows a different seat through arrival, the serving tray and aiming. The first two columns come from the default layout and the last two from `--second`. Both four-client replays used `--bilingual`. These frames come from the Mac Vulkan renderer. Use the replays for timing and a physical device for touch behavior.
 
 ![Four views of the tavern at arrival, service and aim](table-views.webp)
