@@ -1,6 +1,7 @@
 // Compiled only into Shards-test. The manual desk has two operations on
 // the client: enqueue normal SDL input and request a visible frame.
 extern "C" void net_test_loopback();
+extern "C" int relay_configured();
 bool syntheticTouch;
 // Replay through the same SDL event queue as a real finger or mouse. The only
 // positions known in advance are menu controls. World hits use the live view.
@@ -38,7 +39,50 @@ void key(SDL_Keycode code){
 }
 
 enum Phase { Bar, Code, Walk, Sit, Aim, Roll, Round, Final, Pay, Wait, Door, Return, Setting };
+// Host elapsed times only. vk_begin includes the previous fence and image
+// acquisition. vk_frame records, submits and presents without waiting for a
+// readback. Neither interval measures GPU execution or display cadence.
+struct HostProfile {
+    bool enabled=false;
+    uint64_t begin=0,acquired=0,update=0,updated=0;
+    std::ofstream output;
+    void start(const std::string &dir){
+        output.exceptions(std::ios::badbit|std::ios::failbit);
+        output.open(dir+"frames.csv.part");
+        output<<"frame,simulation_hz,phase,marker,scene_vertices,ui_vertices,vertex_bytes,"
+                "host_frame_us,begin_us,update_us,submit_us,peak_rss_bytes\n";
+    }
+    void finish(const std::string &dir){
+        output.close();
+        std::filesystem::rename(dir+"frames.csv.part",dir+"frames.csv");
+    }
+    static const char *phase(const ObservedFrame &f){
+        static constexpr const char *names[]={
+            "bar","code","walk","sit","aim","roll","round","final","pay","wait","door","return","setting"
+        };
+        if(f.state==Wait){
+            if(f.range==Setting)return "practice_setup";
+            if(f.range==Aim)return "practice_aim";
+            if(f.range==Roll)return "practice_roll";
+        }
+        return f.state>=Bar && f.state<=Setting?names[f.state]:"unknown";
+    }
+    void present(const ObservedFrame &f,int frame,int fps,const char *marker){
+        const auto submit=stm_now();
+        vk_frame(f,nullptr);
+        const auto done=stm_now();
+        // Darwin reports the process high-water mark in bytes.
+        struct rusage usage{};
+        if(getrusage(RUSAGE_SELF,&usage))throw std::runtime_error("Cannot read peak resident memory");
+        auto us=[](uint64_t ticks){return std::llround(stm_sec(ticks)*1e6);};
+        output<<frame<<','<<fps<<','<<phase(f)<<','<<(marker?marker:"")<<','
+              <<f.split<<','<<f.count-f.split<<','<<f.count*sizeof(Vertex)<<','
+              <<us(done-begin)<<','<<us(acquired-begin)<<','<<us(updated-update)<<','
+              <<us(done-submit)<<','<<usage.ru_maxrss<<'\n';
+    }
+};
 struct Session {
+    HostProfile profile;
     bool touch=TARGET_OS_IPHONE,replay=true,host=false,second=false,film=false;
     int shortRoom=0;
     bool rematch=false,restarted=false,left=false,back=false,first=true,exitGuest=false;
@@ -58,6 +102,7 @@ struct Session {
                 dir=argv[++i];
             }
             else if(arg=="--tour"){tour=true;film=true;host=true;}
+            else if(arg=="--profile")profile.enabled=true;
             else if(arg=="--ranked")ranked=true;
             else if(arg=="--relay")relay=true;
             else if(arg=="--relay-loss")loss=true;
@@ -71,11 +116,17 @@ struct Session {
             else if(arg=="--rematch")rematch=true;
             else if(arg=="--leave")exitGuest=true;
         }
+        if(profile.enabled && (!replay || relay || ranked))
+            throw std::runtime_error("--profile requires a tour or loopback replay");
         syntheticTouch=touch;
         if(replay)net_test_loopback();
         if(film)fps=30;
     }
     void start(){
+        // The tour opens the practice lobby, which could otherwise enqueue
+        // against an endpoint inherited from the environment or app bundle.
+        if(profile.enabled && relay_configured())
+            throw std::runtime_error("--profile requires an offline build and no SHARDS_ONLINE_URL");
 #if TARGET_OS_IPHONE
         auto folder=SDL_GetPrefPath("Ember","Shards");
         if(!folder)throw std::runtime_error(SDL_GetError());
@@ -85,6 +136,7 @@ struct Session {
         if(dir.empty())throw std::runtime_error("Specify --out or --desk");
         dir+="/";
         std::filesystem::create_directories(dir);
+        if(profile.enabled)return profile.start(dir);
         if(!film)return;
         std::filesystem::create_directories(dir+"sequence");
         timeline.exceptions(std::ios::failbit|std::ios::badbit);
@@ -434,6 +486,11 @@ struct Session {
         // Fast playback must stay within the real relay's frame budget.
         if(relay && f.state!=Bar && f.state!=Door && f.state!=Walk)SDL_Delay(31);
         auto name=snapshot(f);
+        if(profile.enabled){
+            profile.present(f,frames,fps,name);
+            frames++;
+            return;
+        }
         auto still=name?dir+name+".ppm":"";
         if(film && (host || first)){
             float samples[3200];

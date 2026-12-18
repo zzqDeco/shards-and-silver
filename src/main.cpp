@@ -3,6 +3,7 @@
 #ifdef SHARDS_TEST
 #include "../tests/probe.h"
 #include "probe_abi.h"
+#include <sys/resource.h>
 #endif
 #include "sokol_time.h"
 #include <SDL.h>
@@ -159,7 +160,7 @@ int main(int argc,char **argv) try {
     session.start();
     input.touch=session.touch;
     if(session.replay){vk_test_recovery();enable_replay();}
-    const bool offline=session.film;
+    const bool offline=session.film || session.profile.enabled;
     silent=true;
 #else
     constexpr bool offline=false;
@@ -195,7 +196,11 @@ int main(int argc,char **argv) try {
         input.lookX=input.lookY=input.wheel=0;
         samples.clear();
 #ifdef SHARDS_TEST
-        if(session.before(frame)){quit=true;return;}
+        if(session.before(frame)){
+            if(session.profile.enabled)session.profile.finish(session.dir);
+            quit=true;
+            return;
+        }
         if(session.replay)input.touch=syntheticTouch;
 #endif
         const bool entry=game_at_door()!=0;
@@ -287,9 +292,13 @@ int main(int argc,char **argv) try {
                 throw std::runtime_error("Gameplay started text composition");
             input.dt=1.f/session.fps;
         }
+        if(session.profile.enabled)session.profile.begin=stm_now();
 #endif
         frame.vertices=vk_begin();
         if(!frame.vertices)return skipFrame(16);
+#ifdef SHARDS_TEST
+        if(session.profile.enabled)session.profile.acquired=stm_now();
+#endif
         const auto &viewport=vk_presentation();
         input.viewWidth=viewport.cropW;
         input.viewHeight=viewport.cropH;
@@ -299,7 +308,13 @@ int main(int argc,char **argv) try {
             const auto start=viewport.logical(0,0), end=viewport.logical(1,1);
             account_bounds(start.x,start.y,end.x,end.y);
         }
+#ifdef SHARDS_TEST
+        if(session.profile.enabled)session.profile.update=stm_now();
+#endif
         game_update(&input,&frame);
+#ifdef SHARDS_TEST
+        if(session.profile.enabled)session.profile.updated=stm_now();
+#endif
         if(entry!=(game_at_door()!=0)){
             SDL_StopTextInput();
             releaseInput();
