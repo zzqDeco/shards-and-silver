@@ -42,7 +42,11 @@ fn room(g: *const r.Game) void {
     hall.overhead(g.clock);
     art.immediate = false;
     if (g.phase != .opening or d.scene.eye[2] < layout.south + 1) {
-        for (0..@import("inn.zig").desks.len) |i| @import("table.zig").lobby(i);
+        for (@import("inn.zig").desks, 0..) |desk, i| {
+            // Clear the loose table number from beneath the seated player's hand.
+            const dealt = g.riichi() and g.mahjong.phase != 0 and g.inn.mode == desk.mode;
+            @import("table.zig").lobby(i, !dealt);
+        }
     }
 }
 
@@ -143,7 +147,7 @@ test "scene glass edges, oak planks and camera lights follow the shared room lay
         @import("journey.zig").enter(&g).show(&g, &frame);
         const light: [3]f32 = layout.tables[i].p + layout.tableKey;
         try std.testing.expectEqualSlices(f32, &light, frame.camera.key[0..3]);
-        @import("table.zig").lobby(i);
+        @import("table.zig").lobby(i, true);
         var extent = d.zero;
         for (vertices[0..frame.count]) |vertex| {
             if (vertex.kind == d.fl(@backingInt(d.Mat.oak))) extent = @max(extent, @abs(@as(d.V, vertex.p) - layout.tables[i].p));

@@ -39,6 +39,7 @@ pub const State = struct {
     fu: [4]u8 = @splat(0),
     recap: f32 = 0,
     acted: bool = false,
+    motion: @import("riichi_motion.zig").Motion = .{},
 
     pub fn tick(self: *State, dt: f32) void {
         self.seconds = @max(0, self.seconds - dt);
@@ -104,11 +105,14 @@ pub const State = struct {
             if ((b[k] == 'x') != (id == 255) or (b[k] == 'c' and (id >= 27 or id % 9 >= 7))) return false;
             act.* = .{ .kind = b[k], .tile = b[k + 1] };
         }
-        if (self.serial == s.serial and s.phase != 'e' and s.choices[0].kind != 0) {
-            s.selected = self.selected;
-            s.declaring = self.declaring;
+        if (self.serial == s.serial and s.phase != 'e') {
+            if (s.choices[0].kind != 0) {
+                s.selected = self.selected;
+                s.declaring = self.declaring;
+            }
             s.acted = self.acted;
         }
+        s.motion = @import("riichi_motion.zig").Motion.between(self, &s, role - 1);
         self.* = s;
         return true;
     }
