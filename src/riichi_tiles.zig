@@ -10,45 +10,15 @@ pub const width: f32 = 0.52;
 pub const length: f32 = 0.69;
 pub const depth: f32 = 0.34;
 pub const step: f32 = width + 0.019;
-pub const mat = d.tr(0, 0.09, 0);
+
 pub fn seat(id: usize) T {
-    return mat.yaw(fl(id) * d.pi / 2);
+    return (T{}).yaw(fl(id) * d.pi / 2);
 }
 
 pub fn panel(t: T, w: f32, h: f32, color: u32, material: d.Mat) void {
     const u = t.x * d.s(w / 2);
     const v = t.z * d.s(h / 2);
     d.quad(t.p - u + v, t.p + u + v, t.p + u - v, t.p - u - v, color, material);
-}
-
-fn paint(t: T, x: f32, z: f32, w: f32, h: f32, c: u32) void {
-    panel(t.move(x, 0, z), w, h, c, .ink);
-}
-
-// The four wind marks sit on the four sides of the dial.
-const honors = [_][9]u16{
-    .{ 16, 511, 16, 254, 146, 254, 56, 84, 403 },
-    .{ 16, 511, 16, 511, 325, 381, 273, 381, 275 },
-    .{ 511, 40, 40, 511, 297, 335, 385, 257, 511 },
-    .{ 40, 40, 41, 490, 44, 40, 105, 425, 47 },
-};
-
-fn stamp(t: T, glyph: anytype, w: f32, h: f32, c: u32) void {
-    const n = glyph.len;
-    const x_step = w / fl(n);
-    const y_step = h / fl(n);
-    for (glyph, 0..) |bits, y| {
-        var i: usize = 0;
-        while (i < n) : (i += 1) {
-            const start = i;
-            while (i < n and bits & (@as(u16, 1) << @intCast(n - 1 - i)) != 0) i += 1;
-            if (i > start) paint(t, (fl(i + start) * x_step - w) / 2, (fl(y) + 0.5) * y_step - h / 2, fl(i - start) * x_step, y_step, c);
-        }
-    }
-}
-
-pub fn wind(t: T, id: usize, c: u32) void {
-    stamp(t, honors[id], 0.423, 0.472, c);
 }
 
 // Three columns per row. The HUD uses the same motifs at a larger size.
@@ -78,8 +48,7 @@ pub fn draw(t: T, tile: ?u8, back: u32) void {
 }
 
 // Tile origins sit at the centre of the lacquer back. The front is
-// depth units along +Y. Tilt about the lower edge resting on the felt.
-pub const felt: f32 = 0.003;
+// depth units along +Y. The lower edge of the bevel rests on the oak.
 pub const hand_row: f32 = 6.46;
 pub const meld_row: f32 = 5.95;
 // First full-length ring on the rounded lacquer back in riichi.blend.
@@ -139,7 +108,7 @@ pub fn standing(m: *const State, id: usize, i: usize, selected: bool) T {
     const x = (fl(i) + 0.5) * step + row(m, id).left + split;
     // The chosen tile slides towards the player on its bottom edge.
     const z = hand_row + (if (selected) @as(f32, 0.195) else 0);
-    const heel = seat(id).move(x, felt, z - depth / 2 + back_bevel * @sin(tilt));
+    const heel = seat(id).move(x, 0, z - depth / 2 + back_bevel * @sin(tilt));
     return heel.pitch(tilt).move(0, -back_bevel, -length / 2);
 }
 
@@ -152,7 +121,7 @@ pub fn face(m: *const State, id: usize, i: usize) Face {
 pub fn wallPose(dealer: usize, i: usize) T {
     const stack = i / 2;
     const t = seat((dealer + stack / 17) % 4);
-    return t.move((fl(stack % 17) - 8) * step, felt + fl(i % 2) * depth, 5.045);
+    return t.move((fl(stack % 17) - 8) * step, fl(i % 2) * depth, 5.045);
 }
 
 pub fn riverLength(m: *const State, id: usize) usize {
@@ -178,7 +147,7 @@ pub fn riverPose(m: *const State, id: usize, index: usize) T {
     const shifted = if (turned) |t| t >= 6 * line and t < count else false;
     const extra: f32 = if (turn) (length - width) * 0.5 else if (shifted) length - width else 0;
     const x = (fl(col) + 0.5 - 0.5 * fl(columns)) * step + extra;
-    return seat(id).move(x, felt, 2.126 + fl(line) * (length + 0.017)).yaw(if (turn) d.pi / 2 else 0);
+    return seat(id).move(x, 0, 2.126 + fl(line) * (length + 0.017)).yaw(if (turn) d.pi / 2 else 0);
 }
 
 // A short lifted arc clears the two-high wall. Interpolate the yaw through

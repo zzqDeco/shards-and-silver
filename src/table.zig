@@ -24,7 +24,7 @@ pub fn approach(home: T, age: f32) T {
     return home.move(-1.84 * (1 - cross), 0, 0.23 * step - 0.38 * (1 - turn)).yaw((1 - turn) * 1.08);
 }
 
-pub fn lobby(index: usize) void {
+pub fn lobby(index: usize, numbered: bool) void {
     const desk = inn.desks[index];
     const room = T{ .p = desk.stage.p };
     art.draw(room, .hart_trestle);
@@ -39,6 +39,7 @@ pub fn lobby(index: usize) void {
         const p = seatMark.pos;
         @import("hall.zig").stool(d.tr(p[0], p[1], p[2]).yaw(seatMark.yaw).scale(inn.stoolScale), leather);
     }
+    if (!numbered) return;
     const tag = desk.stage.move(r.halfW - 1.14, 0.02, 0).yaw(d.pi / 2);
     art.tinted(tag, .table_cartouche, leather);
     for (0..index + 1) |i| {

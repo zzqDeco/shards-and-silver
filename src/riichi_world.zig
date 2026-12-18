@@ -1,5 +1,5 @@
-// The inn keeps its oak board. A fitted, brass-bound playing mat sits above
-// the old number plate. All distances below are in the same local board space.
+// Use the same bare oak board as the inn. The top of hart_board is Y = 0
+// in local board space. Only loose game pieces belong in this pass.
 const d = @import("draw.zig");
 const art = @import("art.zig");
 const r = @import("rules.zig");
@@ -9,100 +9,33 @@ const View = @import("journey.zig").View;
 const T = d.T;
 const fl = d.fl;
 const panel = tiles.panel;
-const brass = 0xc68c49;
 const gold = 0xffda87;
-const lacquer = 0x252032;
-const mat = tiles.mat;
+const lacquer = 0x0e736c;
 const motion = @import("riichi_motion.zig");
 const seat = tiles.seat;
 pub fn view(g: *const r.Game) View {
-    // See the felt in front of the standing row as well as the far river.
+    // Keep the near edge of the table and the far river in view.
     const home = seat(g.localPlayer());
-    return View.toward(home.move(0, 7.58 - mat.p[1], 11.13).p, home.move(0, 0, 0.84).p, 1.74);
+    return View.toward(home.move(0, 7.58, 11.13).p, home.move(0, 0, 0.84).p, 1.74);
 }
 
-const Court = struct { field: u32, border: u32, inlay: u32, back: u32, thread: u32 };
-
-// Four woven sprays echo the brass finials. Keep them in the open corners,
-// away from the discards, and close in value to the felt under a long river.
-fn brocade(t: T, c: Court) void {
-    const stitch = t.move(3.21, 0.006, 3.21).yaw(d.pi / 4);
-    panel(stitch, 0.05, 2.32, c.thread, .cloth);
-    for ([_]f32{ -1, 1 }) |side| {
-        for (0..3) |i| {
-            const leaf = stitch.move(side * (0.396 - 0.065 * fl(i)), 0, 0.318 - 0.496 * fl(i));
-            panel(leaf.yaw(side * 0.891), 0.17 - 0.032 * fl(i), 1.013 - 0.168 * fl(i), c.thread, .cloth);
-        }
-    }
-    panel(stitch.move(0, 0, 1.09).yaw(d.pi / 4), 0.21, 0.21, c.thread, .cloth);
+fn riichiStick(t: T) void {
+    d.rect(t, 0, 0.041, 1.59, 1.228, 0.082, 0.127, 0xffefd1, .wax);
+    panel(t.move(0, 0.083, 1.59), 0.106, 0.106, 0xd12130, .ink);
 }
 
-fn cloth(ember: bool, c: Court) void {
-    d.rect(mat, 0, -0.044, 0, 15.02, 0.088, 15.02, c.border, .leather);
-    panel(mat.move(0, 0.003, 0), 14.04, 14.04, c.field, .cloth);
-    for (0..4) |id| {
-        const p = seat(id);
-        brocade(p, c);
-        const clasp = p.move(7.218, 0.055, 7.218);
-        d.box(clasp, 0.548, 0.108, 0.548, brass, .brass);
-        panel(clasp.move(0, 0.06, 0).yaw(d.pi / 4), 0.274, 0.274, c.border, .leather);
-        panel(clasp.move(0, 0.065, 0).yaw(d.pi / 4), 0.131, 0.131, brass, .brass);
-        d.rect(p, 0, 0.039, 7.23, 14.08, 0.078, 0.42, 0x582a21, .oak);
-        panel(p.move(0, 0.082, 7.392), 14.08, 0.047, brass, .brass);
-        panel(p.move(0, 0.082, 7.091), 14.08, 0.026, brass, .inlay);
-        panel(p.move(0, 0.006, 6.907), 13.84, 0.033, c.inlay, .cloth);
-        for ([_]f32{ -1, 1 }) |s| {
-            for (0..3) |i| panel(p.move(s * (6.41 + 0.215 * fl(i)), 0.084, 7.23).yaw(d.pi / 4), 0.112, 0.112, brass, .brass);
-        }
-        // Ember has pointed copper rays. Jade has a double rosette.
-        const corner = p.move(6.142, 0.011, 6.142);
-        const petals: usize = if (ember) 12 else 8;
-        for (0..petals) |i| {
-            const leaf = corner.yaw(d.tau * fl(i) / fl(petals));
-            panel(leaf.move(0, 0, 0.518).yaw(if (ember) 0.42 else d.pi / 4), if (ember) 0.092 else 0.21, if (ember) 0.49 else 0.21, c.inlay, .cloth);
-        }
-        d.arc(corner, 0.332, 0.048, 16, brass, .inlay, 255, 0);
-        panel(corner.yaw(d.pi / 4), 0.253, 0.253, c.inlay, .cloth);
-    }
-    // A shallow enamel compass shows winds, turn and declared riichi sticks.
-    d.rect(mat, 0, 0.04, 0, 3.185, 0.08, 3.185, brass, .brass);
-    panel(mat.move(0, 0.085, 0), 3.057, 3.057, lacquer, .leather);
-    d.cyl(mat.move(0, 0.091, 0), 0.799, 0.03, 16, c.border, .leather);
-    d.arc(mat.move(0, 0.112, 0), 0.716, 0.035, 16, brass, .brass, 255, 0);
-    for (0..8) |i| {
-        const ray = mat.yaw(d.pi * fl(i) / 4).move(0, 0.116, 0.421);
-        panel(ray.yaw(d.pi / 4), 0.217, 0.217, if (i % 2 == 0) brass else c.inlay, .inlay);
-    }
-    panel(mat.move(0, 0.116, 0).yaw(d.pi / 4), 0.273, 0.273, gold, .brass);
-}
-
-fn compass(t: T, m: *const game.State, id: usize, clock: f32) void {
-    const wind = (id + 4 - m.dealer) % 4;
-    const active = id == m.actor and m.phase != 'e';
-    const color: u32 = if (active) gold else if (wind == 0) 0xee8a52 else 0xecd7af;
-    tiles.wind(t.move(0, 0.093, 1.097), wind, color);
-    if (active) {
-        const pulse = 0.82 + 0.18 * @sin(4 * clock);
-        panel(t.move(0, 0.092, 1.412), pulse, 0.083, gold, .lit);
-    }
-    if (m.ready[id]) {
-        d.rect(t, 0, 0.095, 1.641, 1.228, 0.082, 0.127, 0xffefd1, .wax);
-        panel(t.move(0, 0.141, 1.641), 0.126, 0.106, 0xd12130, .ink);
-    }
-}
-
-fn wall(m: *const game.State, back: u32) void {
+fn wall(m: *const game.State) void {
     // Seven stacks are reserved. The upper indicators begin after the
     // replacement draws. Consume the far end of the live wall in pairs.
     for (0..14 + @as(usize, m.remaining)) |i| {
         const stack = i / 2;
         const p = tiles.wallPose(m.dealer, i);
         const exposed = i >= 5 and i < 14 and i % 2 == 1 and m.dora[stack - 2] < 34;
-        tiles.draw(p, if (exposed) m.dora[stack - 2] else null, back);
+        tiles.draw(p, if (exposed) m.dora[stack - 2] else null, lacquer);
     }
 }
 
-fn river(m: *const game.State, id: usize, back: u32) void {
+fn river(m: *const game.State, id: usize) void {
     for (m.rivers[id], m.called[id], 0..) |tile, taken, i| {
         if (taken or tile >= 34) continue;
         const p = tiles.discardPose(m, id, i);
@@ -112,7 +45,7 @@ fn river(m: *const game.State, id: usize, back: u32) void {
             const pulse = if (landing) 0.075 * (1 - d.ease((m.motion.thrown.?.age - motion.discard_contact) / 0.46)) else 0;
             panel(p.move(0, 0.015, 0), tiles.width + 0.058 + pulse, tiles.length + 0.067 + pulse, gold, .lit);
         }
-        tiles.draw(p, tile, back);
+        tiles.draw(p, tile, lacquer);
     }
 }
 
@@ -133,7 +66,7 @@ fn expose(m: *const game.State, id: usize, slot: usize, i: usize, sideways: usiz
     return p;
 }
 
-fn hand(t: T, m: *const game.State, id: usize, own: bool, back: u32) void {
+fn hand(t: T, m: *const game.State, id: usize, own: bool) void {
     var right = tiles.row(m, id).right;
     for (m.melds[id], 0..) |meld, slot| {
         if (meld.kind == 0) break;
@@ -147,9 +80,9 @@ fn hand(t: T, m: *const game.State, id: usize, own: bool, back: u32) void {
         for (0..n) |i| {
             const turn = !closed and i == sideways;
             const w = if (turn) tiles.length else tiles.width;
-            const p = t.move(x + w / 2, tiles.felt, tiles.meld_row).yaw(if (turn) d.pi / 2 else 0);
+            const p = t.move(x + w / 2, 0, tiles.meld_row).yaw(if (turn) d.pi / 2 else 0);
             const tile = if (meld.kind == 'c') meld.tile + @as(u8, @intCast(i)) else meld.tile;
-            tiles.draw(expose(m, id, slot, i, sideways, p), if (closed and (i == 0 or i == 3)) null else tile, back);
+            tiles.draw(expose(m, id, slot, i, sideways, p), if (closed and (i == 0 or i == 3)) null else tile, lacquer);
             x += w + tiles.step - tiles.width;
         }
         right -= 0.17;
@@ -158,17 +91,17 @@ fn hand(t: T, m: *const game.State, id: usize, own: bool, back: u32) void {
     for (0..n) |i| {
         const p = tiles.handPose(m, id, i, own);
         const heel = p.move(0, tiles.depth / 2, tiles.length / 2).p;
-        const planted = d.clamp(1 - (heel[1] - mat.p[1]) * 2);
+        const planted = d.clamp(1 - heel[1] * 2);
         if (planted > 0) {
             var base = t;
-            base.p = d.v(heel[0], mat.p[1] + tiles.felt + 0.003, heel[2]);
+            base.p = d.v(heel[0], 0.006, heel[2]);
             d.shadow(base.move(0, 0, -0.04), 0.37, 0.255, @intFromFloat(52 * planted));
             d.shadow(base.move(0, 0.002, -0.06), 0.32, 0.217, @intFromFloat(111 * planted));
             if (own and m.selected == i) {
                 panel(base.move(0, 0.003, 0.241), tiles.width, 0.045, gold, .lit);
             }
         }
-        if (own) tiles.draw(p, m.tiles[i], back) else art.tinted(p, .riichi_bone, back);
+        if (own) tiles.draw(p, m.tiles[i], lacquer) else art.tinted(p, .riichi_bone, lacquer);
     }
 }
 
@@ -193,22 +126,30 @@ fn localHand(g: *const r.Game) void {
 }
 
 pub fn draw(g: *const r.Game) void {
-    const ember = @import("table_catalog.zig").builtinKey(g.tableKey()).? == 3;
-    const c = if (ember)
-        Court{ .field = 0x81283b, .border = 0x411b28, .inlay = 0xdf7b43, .back = 0xbf3321, .thread = 0x91374b }
-    else
-        Court{ .field = 0x195959, .border = 0x10373c, .inlay = 0x58ad90, .back = 0x0e736c, .thread = 0x266b67 };
-    cloth(ember, c);
     const m = &g.mahjong;
     if (m.phase == 0) return;
-    wall(m, c.back);
+    wall(m);
     for (0..4) |i| {
         const t = seat(i);
-        compass(t, m, i, g.clock);
-        river(m, i, c.back);
-        hand(t, m, i, i == g.localPlayer(), c.back);
+        if (m.ready[i]) riichiStick(t);
+        river(m, i);
+        hand(t, m, i, i == g.localPlayer());
     }
     localHand(g);
+}
+
+test "scene riichi leaves the tavern board bare before the deal" {
+    var buffer: [12000]d.Vertex = undefined;
+    var frame = d.Frame{ .vertices = &buffer, .count = 0, .split = 0, .camera = undefined, .quit = 0 };
+    defer d.scene = .{};
+    for ([_]usize{ 2, 3 }) |key| {
+        const g = r.Game{ .phase = .wait, .variant = key, .role = 1 };
+        view(&g).show(&g, &frame);
+        art.begin();
+        draw(&g);
+        art.finish(&frame);
+        try @import("std").testing.expect(frame.count == 0 and frame.instanceCount == 0);
+    }
 }
 
 test "scene riichi public faces stay clear of the HUD from all four seats" {
@@ -221,7 +162,7 @@ test "scene riichi public faces stay clear of the HUD from all four seats" {
     var g = r.Game{};
     // Fill all public slots, even combinations that exceed a physical deck.
     const m = &g.mahjong;
-    m.* = .{ .phase = 'r', .offer = 'd', .remaining = 70, .counts = @splat(1), .dora = .{ 0, 9, 18, 27, 33 }, .ready_at = .{ 31, 0, 10, 17 } };
+    m.* = .{ .phase = 'r', .offer = 'd', .remaining = 70, .counts = @splat(1), .dora = .{ 0, 9, 18, 27, 33 }, .ready = @splat(true), .ready_at = .{ 31, 0, 10, 17 } };
     m.tiles[0] = 2;
     for (0..4) |i| {
         for (&m.rivers[i], 0..) |*tile, j| tile.* = @intCast((i * 9 + j) % 34);
@@ -243,7 +184,7 @@ test "scene riichi public faces stay clear of the HUD from all four seats" {
         try expect(frame.instanceCount > 250 and frame.instanceCount < d.instanceLimit);
         try expect(frame.failure == null and frame.count < 60000);
         // The inlays now use the indexed asset bank. Check their actual
-        // projected corners in addition to the immediate wind markings.
+        // projected corners alongside the riichi sticks.
         const shell = @import("collection").catalog[@backingInt(art.Id.riichi_bone)];
         for (frame.batches.?[0..frame.batchCount]) |batch| {
             if (batch.firstIndex == shell.start) continue;
@@ -259,10 +200,10 @@ test "scene riichi public faces stay clear of the HUD from all four seats" {
         }
         for (buffer[0..frame.count]) |vertex| {
             if (vertex.kind != fl(@backingInt(d.Mat.ink)) and vertex.kind != fl(@backingInt(d.Mat.lit))) continue;
-            // Translucent contact shadows belong under each tile, not on the dial.
+            // Translucent contact shadows belong under each tile.
             if (vertex.rgba >> 24 < 255) {
                 try expect(@abs(vertex.p[0]) < 7 and @abs(vertex.p[2]) < 7);
-                try expect(@abs(vertex.p[1] - mat.p[1] - tiles.felt) < 0.01);
+                try expect(@abs(vertex.p[1]) < 0.01);
                 continue;
             }
             const p = d.project(vertex.p);
@@ -281,7 +222,7 @@ test "scene riichi concealed hands expose no faces or hand glyphs" {
     var g = r.Game{ .role = 1 };
     view(&g).show(&g, &frame);
     art.begin();
-    hand(seat(1), &m, 1, false, 0x128874);
+    hand(seat(1), &m, 1, false);
     art.finish(&frame);
     // All fourteen are shell instances. No private face mesh enters a batch.
     try std.testing.expect(frame.instanceCount == 14);
@@ -289,14 +230,14 @@ test "scene riichi concealed hands expose no faces or hand glyphs" {
     for (frame.batches.?[0..frame.batchCount]) |batch| try std.testing.expectEqual(shell.start, batch.firstIndex);
 }
 
-test "scene riichi hands share wall dimensions and rest on the cloth through selection" {
+test "scene riichi hands share wall dimensions and rest on the oak through selection" {
     const check = @import("std").testing.expectApproxEqAbs;
     const shell = @import("collection").catalog[@backingInt(art.Id.riichi_bone)];
     try check(tiles.width, 2 * shell.half[0], 0.0002);
     try check(tiles.depth, 2 * shell.half[1], 0.0002);
     try check(tiles.length, 2 * shell.half[2], 0.0002);
     var m = game.State{ .counts = @splat(14) };
-    const bottom = mat.p[1] + tiles.felt;
+    const bottom: f32 = 0;
     for (0..4) |id| {
         const first_stack = tiles.wallPose(id, 0);
         try check(bottom, first_stack.p[1], 0.00001);
