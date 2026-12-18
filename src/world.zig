@@ -169,7 +169,8 @@ test "scene keeps all four seats level and rotates the serving wave with the vie
                 if (id == viewer) {
                     try expect(d.dot(home.p - chair.pos, home.p - chair.pos) < 1e-8);
                 } else {
-                    try expect(r.arriveTime(&g, id) + r.cupRelease <= r.arriveSeconds + 0.00001);
+                    const delay = d.fl(r.arrivalIndex(&g, id)) * r.guestStagger;
+                    try expect(delay + r.guestSeconds <= r.arriveSeconds + 0.00001);
                 }
             }
             const server = staging.inRoom(&g, staging.service(&g, 0.7).root);

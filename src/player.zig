@@ -1,20 +1,16 @@
-const shapes = @import("shapes.zig");
-// Hands and tankard are in the same world coordinates as the counter,
-// chairs and playing pieces. A hand follows the handle, never the reverse.
+// First-person arms stay in room space up to the chair, then use the board frame.
 const std = @import("std");
 const d = @import("draw.zig");
 const r = @import("rules.zig");
 const hands = @import("hands.zig");
 const hand = hands.hand;
 const journey = @import("journey.zig");
-const m = @import("models.zig");
 const T = d.T;
 const V = d.V;
 const v = d.v;
 const s = d.s;
 const mix = d.mix;
 const ease = d.ease;
-const bar = @import("bar.zig");
 
 fn palm(p: V, right: V) T {
     return .{ .p = p, .x = right, .z = d.cross(d.Y, right) };
@@ -40,36 +36,36 @@ fn pushDoor(g: *const r.Game) void {
     hand(wrist, near(1.13 + 0.15 * arc, -1.31 + 0.17 * reach, 0.29), 1, .{ .flat = true });
 }
 
-fn barPalm(side: f32) T {
-    const at = r.bar.at(v(0.73 + side * 0.78, 0.413, 0.74));
-    return palm(at, r.bar.x).yaw(-0.19 - 0.24 * side);
+const Swing = struct {
+    wrist: T,
+    root: V,
+    curl: f32,
+};
+
+// The shoulder turns with the torso. Changing the camera pitch only changes
+// which part of the hanging arm is visible. The wrist lags behind the elbow.
+fn swing(g: *const r.Game, side: f32, settle: f32) Swing {
+    const scale: f32 = if (g.phase == .returning) 1.0 / @import("inn.zig").tableScale else 1;
+    const body = palm(d.scene.eye, d.scene.right).scale(scale);
+    const beat = side * g.inn.stride;
+    const step = beat * @sin(g.inn.gait);
+    const trail = beat * @sin(g.inn.gait - 0.36);
+    const rise = @max(0, trail);
+    const breath = 0.017 * @sin(g.clock * 2.1);
+    // Tuck both arms beside the lap while sitting down. On the way back to
+    // the aisle the same arc runs in reverse, in the larger board units.
+    const frame = body.move(side * (0.96 + 0.25 * settle), breath, -1.46 * settle);
+    const root = frame.move(0.09 * side, -1.25 + 0.12 * step, -0.14 + 0.34 * step);
+    const wrist = frame.move(side * (0.03 + 0.17 * rise), -1.86 + 0.72 * rise * rise + 0.08 * trail * trail, 0.26 + 0.92 * trail)
+        .yaw(-side * (0.10 + 0.12 * rise)).pitch(1.14 - 0.87 * trail).roll(-side * (1.07 - 0.22 * rise));
+    return .{ .wrist = wrist, .root = root.p, .curl = 0.33 - 0.09 * trail };
 }
 
-fn barHand(side: f32, secondsLeft: f32, home: T) void {
-    const reach = ease(1 - (secondsLeft + 0.05 * side - 0.06) / 0.61);
-    if (reach == 0) return;
-    var wrist = home;
-    const k = home.y[1];
-    wrist.p = mix(near(side * 1.25 * k, -1.58 * k, 1.13 * k), wrist.p, reach) + home.y * s(0.28 * @sin(reach * d.pi));
-    hand(wrist, near(1.37 * side * k, -1.21 * k, 0.58 * k), side, .{ .curl = 0.17 * (1 - reach) });
-}
-// The shoulders follow yaw, not pitch. Looking up leaves the arms low in
-// world space. Each wrist trails its own elbow over the walking cycle.
 fn walkingHands(g: *const r.Game, settle: f32) void {
-    if (settle == 1 or d.scene.front[1] > 0.12) return;
-    const right = d.scene.right;
-    const forward = d.cross(d.Y, right);
-    const shoulders = d.scene.eye - d.Y * s(1.17 + 0.89 * settle);
+    if (settle == 1) return;
     for (r.sides) |side| {
-        if (side > 0 and (g.inn.hasAle or (g.inn.seat == null and g.inn.sit > 0))) continue;
-        const swing = side * g.inn.stride;
-        const step = swing * @sin(g.inn.gait);
-        const trail = swing * @sin(g.inn.gait - 0.36);
-        const root = shoulders + right * s(1.04 * side) + forward * s(0.19 * step) - d.Y * s(0.39);
-        const at = shoulders + right * s(side * (0.81 - 0.056 * trail)) +
-            forward * s(0.64 + 0.23 * trail) + d.Y * s(0.089 * trail + 0.018 * @sin(2.1 * g.clock));
-        const wrist = palm(at, right).yaw(-side * (0.25 + 0.08 * trail)).pitch(0.38 - 0.20 * step).roll(-0.42 * side);
-        hand(wrist, root, side, .{ .curl = 0.39 - 0.055 * trail });
+        const arm = swing(g, side, settle);
+        hand(arm.wrist, arm.root, side, .{ .curl = arm.curl });
     }
 }
 
@@ -77,7 +73,7 @@ fn rest(g: *const r.Game, side: f32) T {
     const i = g.localPlayer();
     const inward = journey.inward(i);
     const across = d.cross(inward, d.Y);
-    // Both layouts rotate the same rail and mug clearance with the seat.
+    // Anchor each glove on the near rail for every seat and layout.
     const pivot = -inward * s(r.halfL + 0.02) + across * s(1.14 * side) + d.Y * s(0.122);
     return palm(pivot, across).yaw(-side * 0.46);
 }
@@ -87,63 +83,18 @@ fn elbow(side: f32) V {
     return near(side * 1.53, -2.08, 0.72);
 }
 
-// The hall is life size. The table is rendered at the lobby scale. The camera,
-// cup and hands cross that boundary together, with no jump in screen size.
-fn inverseScale(g: *const r.Game) f32 {
-    const x = r.stage(g).x;
-    return 1 / @sqrt(d.dot(x, x));
-}
-fn carrying(g: *const r.Game, size: f32) T {
-    const sway = 0.029 * @sin(g.clock * 4.1);
-    var p = near((1.01 + sway) * size, (-0.62 + sway * 0.81) * size, 2.34 * size);
-    // The lowered seat camera looks down far enough that a screen-space
-    // offset alone would sink the cup through the wood before placement.
-    p[1] = @max(p[1], (shapes.cupBase + 0.11 + sway * 0.52) * size);
-    return (T{ .p = p }).yaw(std.math.atan2(-d.scene.right[2], d.scene.right[0]) - 0.24).scale(size);
-}
-
-fn turnToward(a: T, b: T, amount: f32) T {
-    const yaw = std.math.atan2(-a.x[2], a.x[0]);
-    const turn = @mod(std.math.atan2(-b.x[2], b.x[0]) - yaw + d.pi, d.tau) - d.pi;
-    return (T{}).yaw(yaw + turn * amount);
-}
-
-fn moveMug(a: T, b: T, amount: f32, height: f32) T {
-    var mug = turnToward(a, b, amount).scale(a.y[1] + (b.y[1] - a.y[1]) * amount);
-    mug.p = mix(a.p, b.p, amount) + d.Y * s(height * @sin(amount * d.pi));
-    return mug;
-}
-
-// The thumb and four fingers straddle the vertical handle.
-fn grip(mug: T, home: T, root: V, away: V, release: f32) void {
-    const retract = ease((release - 0.245) / 0.755);
-    const size = @sqrt(d.dot(mug.x, mug.x));
-    // Open the fingers before pulling the hand through the handle. The
-    // shoulder retreats first, then the freed hand turns palm-down.
-    const free = ease((release - 0.082) / 0.27);
-    const clear = mug.move(shapes.grip + 0.34 * free, 0, 0).p + away * s(ease((release - 0.14) / 0.45));
-    const pos = mix(clear, home.p, retract) + d.Y * s(0.22 * size * @sin(d.pi * retract));
-    const axis = turnToward(mug, home, retract).x;
-    const wrist = palm(pos, axis).roll(-d.pi * 0.5 * (1 - retract)).scale(size);
-    const forearm = mix(near(1.56 * size, -1.07 * size, 0.38 * size), root, ease(release));
-    hand(wrist, forearm, 1, .{ .curl = 1 - ease(release / 0.29) });
-}
-
-fn brace(g: *const r.Game, reach: f32) void {
-    if (reach == 0) return;
-    var left = rest(g, -1);
-    left.p = mix(near(-1.4, -1.25, 1.19), left.p, reach) + d.Y * s(0.23 * @sin(reach * d.pi));
-    hand(left, elbow(-1), -1, .{ .curl = 0.055 * (1 - reach) });
-}
-
-fn seatDrink(g: *const r.Game, time: f32) void {
-    const i = g.localPlayer();
-    const since = time - r.placeTime;
-    const size = 1 + (inverseScale(g) - 1) * ease(1 - time / r.placeTime);
-    const mug = moveMug(carrying(g, size), r.cupAnchor(g.table, i), ease(1 + since / 0.77), 0.172);
-    if (since < 0) m.mug(mug);
-    grip(mug, rest(g, 1), elbow(1), -journey.inward(i) * s(1.54), since / (r.walkSeconds - r.placeTime));
-    brace(g, ease((since + 0.88) / 0.84));
+// The left hand finds the rail first. Both hands finish in exactly the
+// same pose as the wait and arrival phases, independent of seat rotation.
+fn tableHands(g: *const r.Game, progress: f32) void {
+    for (r.sides) |side| {
+        const reach = ease(if (side < 0) progress / 0.86 else (progress - 0.14) / 0.86);
+        if (reach == 0) continue;
+        var wrist = rest(g, side);
+        const arc = @sin(d.pi * reach);
+        wrist.p = mix(near(side * 1.45, -1.81, 0.47), wrist.p, reach) + d.Y * s(0.27 * arc);
+        wrist = wrist.pitch(0.46 * (1 - reach)).roll(-0.29 * side * (1 - reach));
+        hand(wrist, elbow(side), side, .{ .curl = 0.21 * (1 - reach) });
+    }
 }
 
 fn aimingWrist(resting: T, contact: V, across: V, edge: f32, shot: V, pose: hands.Pose, flick: hands.Flick) T {
@@ -298,68 +249,90 @@ fn plantSword(g: *const r.Game) void {
     hand(rest(g, -1), elbow(-1), -1, .{});
 }
 
-fn drinkInHall(g: *const r.Game) void {
-    const a = g.inn;
-    const atBar = a.seat == null;
-    const landing = bar.handoff(if (atBar) a.sit else 0);
-    if (!a.hasAle and (!atBar or a.sit == 0)) {
-        m.mug(landing);
-        return;
-    }
-    const right = d.scene.right;
-    const yaw = std.math.atan2(-right[2], right[0]) - 0.24;
-    const step = @sin(a.gait) * a.stride;
-    // Keep the liquid upright and the wrist below the horizon on a look up.
-    var travel = (T{ .p = d.scene.eye + right * s(1.086 + step * 0.032) +
-        d.cross(d.Y, right) * s(1.82) - d.Y * s(1.04 + 0.046 * step) }).yaw(yaw);
-    if (!atBar) travel = moveMug(travel, carrying(g, 1), ease(a.sit), 0);
-    const mug = if (atBar and a.hasAle) moveMug(landing, travel, ease(1 - a.sit), 0.18) else if (a.hasAle) travel else landing;
-    m.movingMug(mug, right * s(step * 0.25));
-    const curl = if (a.hasAle) 1 else ease((a.sit - 0.53) / 0.46);
-    const handle = mug.move(shapes.grip, 0, 0);
-    var wrist = palm(handle.p, handle.x).roll(-d.pi * 0.5);
-    if (!a.hasAle) {
-        wrist.p = mix(near(1.07, -1.52, 0.785), handle.p, ease(a.sit / 0.84));
-        wrist.p += right * s(0.236 * @sin(d.pi * a.sit));
-    }
-    hand(wrist, near(1.56, -1.07, 0.38), 1, .{ .curl = curl });
-    if (atBar and a.sit > 0) barHand(-1, 1 - a.sit, barPalm(-1).move(-0.74, 0, 0));
-}
-
 pub fn draw(g: *const r.Game) void {
     switch (g.phase) {
         .opening => {
             pushDoor(g);
             walkingHands(g, ease((r.openSeconds - g.time) / 0.63));
         },
-        .welcome, .choose => {
-            drinkInHall(g);
-            walkingHands(g, ease(g.inn.sit / 0.25));
-        },
-        .walk => seatDrink(g, g.time),
+        .welcome, .choose => walkingHands(g, ease(g.inn.sit / 0.61)),
+        .walk => tableHands(g, g.time / r.walkSeconds),
         .setting => plantSword(g),
-        .wait, .arrive => for (r.sides) |side| hand(rest(g, side), elbow(side), side, .{}),
+        .wait, .arrive => tableHands(g, 1),
         .aim, .rolling => takeAim(g),
-
-        .settle, .finish, .returning => {},
+        .returning => {
+            const progress = g.time / r.returnSeconds;
+            const reach = switch (g.leftFrom) {
+                .walk => g.leftAt / r.walkSeconds,
+                .wait, .arrive => 1,
+                else => 0,
+            };
+            tableHands(g, reach * (1 - ease(progress / 0.34)));
+            walkingHands(g, ease((1 - progress) / 0.39));
+        },
+        .settle, .finish => {},
     }
 }
 
-test "scene carried tankard clears the wood on the approach from every seat" {
-    var g = r.Game{ .phase = .walk };
+test "scene idle hands hang below the horizon and strides alternate at the lower edge" {
+    const expect = std.testing.expect;
+    const vertices = try std.testing.allocator.alloc(d.Vertex, d.vertexLimit);
+    defer std.testing.allocator.free(vertices);
+    defer d.scene = .{};
+    var frame = d.Frame{ .vertices = vertices.ptr, .count = 0, .split = 0, .camera = undefined, .quit = 0 };
+    var g = r.Game{ .phase = .welcome };
+    for ([_]f32{ -0.69, 0, 0.92 }) |pitch| {
+        g.inn.pitch = pitch;
+        for ([_]f32{ 0, 1, -1 }) |leading| {
+            g.inn.stride = @abs(leading);
+            g.inn.gait = 0.36 + leading * d.pi / 2;
+            journey.enter(&g).show(&g, &frame);
+            draw(&g);
+            try expect(frame.failure == null);
+            var visible = false;
+            for (vertices[0..frame.count]) |vertex| {
+                if (!d.visible(vertex.p)) continue;
+                const at = d.project(vertex.p);
+                if (at.y >= d.viewport.height or at.x < 0 or at.x >= d.viewport.width) continue;
+                visible = true;
+                if (pitch == 0) {
+                    try expect(at.y > d.viewport.height * 0.85);
+                    try expect((at.x - d.viewport.cx) * leading > 0);
+                }
+            }
+            try expect(visible == (pitch > 0 or (pitch == 0 and leading != 0)));
+        }
+    }
+}
+
+test "scene walking wrists stay level on head motion and rejoin the aisle from every chair" {
+    const expect = std.testing.expect;
     var frame = d.Frame{ .vertices = undefined, .count = 0, .split = 0, .camera = undefined, .quit = 0 };
     defer d.scene = .{};
-    for (0..r.maxPlayers) |id| {
-        g.role = @intCast(id + 1);
-        for (0..2) |map| {
-            g.table = @intCast(map);
-            for (0..50) |tick| {
-                g.time = d.fl(tick) * r.placeTime / 49;
-                @import("camera.zig").update(&g, &frame, 1.0 / 30.0);
-                const size = 1 + (inverseScale(&g) - 1) * ease(1 - g.time / r.placeTime);
-                const pose = moveMug(carrying(&g, size), r.cupAnchor(map, id), ease(1 + (g.time - r.placeTime) / 0.77), 0.172);
-                try std.testing.expect(pose.p[1] >= shapes.cupBase * pose.y[1] - 0.001);
-            }
+    var g = r.Game{ .phase = .welcome };
+    const aisle = journey.enter(&g);
+    for (r.sides) |side| {
+        aisle.show(&g, &frame);
+        const home = swing(&g, side, 0);
+        for ([_]f32{ -0.69, 0.92 }) |pitch| {
+            var glance = aisle;
+            glance.pitch = pitch;
+            glance.show(&g, &frame);
+            const arm = swing(&g, side, 0);
+            try std.testing.expectEqual(home, arm);
         }
+        for (@import("inn.zig").desks) |desk| for (desk.chairs()) |seat| {
+            g.phase = .returning;
+            g.time = r.returnSeconds;
+            g.inn.mode = seat.mode;
+            g.inn.seat = seat;
+            g.inn.sit = 1;
+            journey.leave(&g, aisle).show(&g, &frame);
+            const arm = swing(&g, side, 0);
+            const delta = r.stage(&g).at(arm.wrist.p) - home.wrist.p;
+            try expect(d.dot(delta, delta) < 1e-9);
+            g.phase = .welcome;
+            g.inn = g.inn.standing();
+        };
     }
 }

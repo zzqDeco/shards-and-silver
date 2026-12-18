@@ -207,8 +207,8 @@ def verify(seats, args):
         assert "restarted=" + str(int(args.rematch)) in log
         assert log.count("Phase=2 ") == 1 and log.count("Phase=12 ") == 1 + int(args.rematch)
         assert log.count("Phase=11 ") == 1 and (seats[seat] / "23-floor.png").is_file()
-        cups = re.findall(r"^cup landing .* positionError=(\S+)", log, re.M)
-        assert cups and all(0 <= float(x) < tolerance for x in cups)
+        seats_at_setup = re.findall(r"^Phase=(?:3|12) .* placed=(\d+)", log, re.M)
+        assert seats_at_setup == [str(mask)] * (2 + int(args.rematch))
         inputs = re.findall(rf"Input release seat={seat} serial=(\d+)", log)
         serials.extend(map(int, inputs))
         if args.ranked:

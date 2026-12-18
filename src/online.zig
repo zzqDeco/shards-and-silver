@@ -521,14 +521,8 @@ fn guest(g: *r.Game, in: d.Input) void {
             if (r.tracing()) _ = printf("LAN table=%u bodies=%u role=%d\n", p.gesture.table, @as(u32, @intCast(g.n)), role);
         } else if (role != g.role) {
             if (g.net.locked or role < 2 or role >= g.role) return leave(g, .rejected);
-            // Same chair in the room. Keep the walk and handoff on their
-            // current frame while rotating the board to the new seat.
-            const landed = g.seated(g.localPlayer());
+            // Pre-match promotions rotate the board without restarting the walk.
             g.role = @intCast(role);
-            if (landed) {
-                g.placed = 0;
-                g.putDown(g.localPlayer());
-            }
             if (r.tracing()) _ = printf("LAN reseated role=%u placed=%u\n", role, g.placed);
         }
         if (g.net.locked and p.players != g.players) return leave(g, .rejected);

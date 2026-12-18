@@ -553,7 +553,7 @@ fn arrived(g: *const r.Game) void {
     }
     for (0..g.players) |i| {
         if (i == g.localPlayer()) continue;
-        const age = g.time + 1.35 - r.arriveTime(g, i);
+        const age = g.time - fl(r.arrivalIndex(g, i)) * r.guestStagger - 0.32;
         if (age < 0) continue;
         const x = view.cx + (2 * fl(r.arrivalIndex(g, i)) + 2 - fl(g.players)) * 80;
         const y = 646 + @round(18 * (1 - d.ease(age / 0.24)));

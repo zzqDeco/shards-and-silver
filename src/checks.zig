@@ -180,21 +180,8 @@ fn testCreationFailure() !void {
     _ = printf("PASS failed table and every piece slot stop setup before seating, launching or stepping\n");
 }
 
-fn testFrameBoundaries() !void {
+fn testHostHelp() !void {
     var g = r.Game{ .role = 1, .net = .{ .mode = .host } };
-    g.beginMatch(r.maxPlayers);
-    // At seat 2's 1.99 s landing, reconstructing the previous float by
-    // subtracting dt skips at 60 Hz and doubles the cue at 90 Hz.
-    const t = r.arriveTime(&g, 2);
-    g.time = @bitCast(@as(u32, @bitCast(t)) - 1);
-    r.update(&g, idle);
-    if (!g.seated(2)) return error.SkippedLanding;
-    g.time = t;
-    g.placed = 0;
-    var tick = idle;
-    tick.dt = 1.0 / 90.0;
-    r.update(&g, tick);
-    if (g.seated(2)) return error.DoubledLanding;
     g.layout();
     g.net.live = true;
     g.fire(d.X * d.s(3));
@@ -204,7 +191,7 @@ fn testFrameBoundaries() !void {
     if (!g.help or g.time < 2 * idle.dt or g.bodies[g.player].pos()[0] <= before[0]) return error.HostPausedPhysics;
     r.update(&g, click(ui.back));
     if (g.help or g.phase != .rolling) return error.DismissedThroughHelp;
-    _ = printf("PASS one cup landing across float boundaries and host help keeps physics live\n");
+    _ = printf("PASS host help keeps physics live\n");
 }
 
 fn testFloorInput() !void {
@@ -434,25 +421,22 @@ fn testMenu() !void {
     _ = printf("PASS walk, look, sit, check-in, stand, LAN join, layout, return to the same aisle\n");
 }
 
-fn landing(g: *r.Game, i: usize, seconds: f32) !void {
-    const cup = &g.bodies[r.cupIndex(i)];
-    const host = g.role == 1;
-    const mask = g.placed;
-    if (g.seated(i) or (host and body_added(cup.id) != 0)) return error.CupNotCarried;
-    for (0..400) |_| {
-        if (g.placed != mask) break;
-        step(g, idle);
+fn checkMapCups(g: *const r.Game, mask: u32) !void {
+    if (g.placed != mask) return error.WrongSeatMask;
+    const physics = g.role <= 1 and g.net.mode != .guest;
+    for (0..r.maxPlayers) |i| {
+        const active = g.seated(i);
+        const crest = g.bodies[i];
+        const cup = g.bodies[r.cupIndex(i)];
+        if (crest.alive != active or cup.alive != active) return error.WrongSeatBodies;
+        if (physics and ((body_added(crest.id) != 0) != active or (body_added(cup.id) != 0) != active)) return error.WrongSeatPhysics;
+        if (!active) continue;
+        var pose = cup.pose;
+        if (physics) body_read(cup.id, &pose);
+        const at = r.cupAnchor(g.table, i);
+        const offset = pose.pos() - at.p;
+        if (pose.speed != 0 or d.dot(offset, offset) > 1e-6 or d.dot(d.rigid(pose).x, at.x) < 0.99999) return error.WrongCupAnchor;
     }
-    const expected = mask | (@as(u32, 1) << @intCast(i));
-    if (g.placed != expected or @abs(g.time - seconds) > 0.02) return error.CupSequence;
-    const at = r.cupAnchor(g.table, i);
-    var pose = cup.pose;
-    if (host) {
-        if (body_added(cup.id) == 0) return error.CupNotAdded;
-        body_read(cup.id, &pose);
-    }
-    const offset = pose.pos() - at.p;
-    if (d.dot(offset, offset) > 1e-6 or d.dot(d.rigid(pose).x, at.x) < 0.99999) return error.CupLanding;
 }
 
 fn start(g: *r.Game, role: u8, table: usize, players: usize) !void {
@@ -475,16 +459,14 @@ fn start(g: *r.Game, role: u8, table: usize, players: usize) !void {
     const ahead = r.boardPoint(g, d.scene.eye + d.scene.front);
     camera.update(g, d.scene.out, idle.dt);
     try checkView(eye, d.norm(ahead - eye));
-    const seat = g.localPlayer();
-    try landing(g, seat, r.placeTime);
     try finishPhase(g, .walk, r.walkSeconds, .wait);
     rest(g, 30 * 60);
-    if (g.phase != .wait or g.totalShots != 0 or g.placed != @as(u32, 1) << @intCast(seat)) return error.StartedWithoutPeer;
+    if (g.phase != .wait or g.totalShots != 0 or g.placed != 0) return error.StartedWithoutPeer;
+    if (role == 1) for (0..r.maxPlayers) |i| {
+        if (body_added(g.bodies[r.cupIndex(i)].id) != 0) return error.LobbyCup;
+    };
     g.beginMatch(players);
-    for (0..players) |i| {
-        if (i == seat) continue;
-        try landing(g, i, r.arriveTime(g, i));
-    }
+    try checkMapCups(g, (@as(u32, 1) << @intCast(players)) - 1);
     try finishPhase(g, .arrive, r.arriveSeconds, .setting);
     try setup(g, role, table, players);
 }
@@ -509,7 +491,7 @@ fn testCups() !void {
         if (g.shots[0] != 1 or g.phase != .aim or g.scores[0] != 0) return error.CupPenalty;
         rest(&g, 30 * 60);
         if (g.player != 1 or g.totalShots != 1 or g.phase != .aim) return error.GuestFiredWithoutInput;
-        _ = printf("PASS cup layout=%zu id=%d landed=(%.2f,%.2f) first strike moved=%.3f\n", table, cup.id, @as(f64, at[0]), @as(f64, at[2]), @as(f64, @sqrt(d.dot(delta, delta))));
+        _ = printf("PASS cup layout=%zu id=%d spawn=(%.2f,%.2f) first strike moved=%.3f\n", table, cup.id, @as(f64, at[0]), @as(f64, at[2]), @as(f64, @sqrt(d.dot(delta, delta))));
         try returnToInn(&g);
     }
 }
@@ -659,10 +641,10 @@ fn checkSeats(g: *const r.Game, players: usize) !void {
 
 fn setup(g: *r.Game, role: u8, table: usize, players: usize) !void {
     try checkSeats(g, players);
+    try checkMapCups(g, (@as(u32, 1) << @intCast(players)) - 1);
     if (g.phase != .setting or g.table != table or g.role != role) return error.WrongSetup;
     if (g.round != 0 or g.player != 0 or g.totalShots != 0) return error.MatchNotReset;
     for (0..players) |i| {
-        if (!g.seated(i) or !g.bodies[i].alive or !g.bodies[r.cupIndex(i)].alive) return error.MissingSeat;
         if (g.scores[i] != 0 or g.shots[i] != 0 or g.gains[i] != 0) return error.StaleMatch;
     }
     for (g.awarded, g.coins(), r.maps[table].coins[0]) |owner, coin, at| {
@@ -1334,12 +1316,11 @@ fn testTables() !void {
         for (0..r.maxPlayers) |seat| {
             var lobby = r.Game{ .role = @intCast(1 + seat), .phase = .wait, .table = table, .inn = .{ .mode = .lan } };
             lobby.prepare();
-            lobby.putDown(seat);
             var range = Range{};
             range.start(&lobby);
             const board = &range.board;
             if (board.localPlayer() != seat or board.player != seat) return error.WrongPracticeSeat;
-            for (0..r.maxPlayers) |i| if (board.bodies[i].alive != (i == seat)) return error.ForeignCrest;
+            try checkMapCups(board, @as(u32, 1) << @intCast(seat));
             rest(board, 170);
             for (0..5) |_| {
                 if (board.phase != .aim or !board.bodies[seat].alive) return error.PracticeLimit;
@@ -1351,7 +1332,9 @@ fn testTables() !void {
             board.fire(d.X * d.s(6));
             rest(board, 4);
             if (board.phase != .rolling) return error.NoPracticeShot;
+            if (lobby.placed != 0) return error.PracticeLeak;
             lobby.beginMatch(r.maxPlayers);
+            try checkMapCups(&lobby, r.fullMask);
             if (lobby.totalShots != 0 or lobby.player != 0 or lobby.drag or lobby.power != 0 or lobby.phase != .arrive) return error.LeakedTurn;
             for (lobby.bodies[0..r.maxPlayers], 0..) |b, i| {
                 const offset = b.pos() - r.spawn(table, i);
@@ -1478,7 +1461,7 @@ pub fn run() !void {
     var f: d.Frame = undefined;
     d.scene.out = &f;
     try testCreationFailure();
-    try testFrameBoundaries();
+    try testHostHelp();
     try testFloorInput();
     try testRanked();
     try testRestoredMatch();

@@ -36,7 +36,7 @@ fn length(a: V) f32 {
 }
 
 // The imported sleeves, greaves and vambraces span [-.5, .5] along Y.
-// Use the actual pose joints so a grip always reaches the physics handle.
+// Stretch each piece between its animated joint positions.
 fn limb(base: T, a: V, b: V) T {
     var t = link(base, a, b);
     t.y *= s(length(b - a));
@@ -163,9 +163,6 @@ const Motion = struct {
     push: V,
     legs: f32,
     finger: V,
-    handle: T = .{},
-    hold: f32 = 0,
-    serve: f32 = 0,
     lean: f32 = 0,
     tilt: f32 = 0,
     nod: f32 = 0,
@@ -220,15 +217,6 @@ fn arm(base: T, body: T, id: usize, side: f32, a: Motion) void {
         hand += v(-0.09, 0.146, 0.175) * s(guide);
         forward = d.norm(d.mix(forward, base.dir(sight), guide));
     }
-    // Roll the wrist around the handle. Pull back before lowering the hand.
-    const grip = if (side > 0) a.hold else 0;
-    if (grip > 0) {
-        const release = @sin(d.pi * grip);
-        hand = d.mix(hand, localPoint(base, a.handle.p), grip) + v(0, 0.172 * release, -0.325 * release);
-        const bent = (hand + shoulder) * s(0.5) + v(0.132 * side, -0.413 + 0.52 * a.serve, -0.23);
-        elbow = d.mix(elbow, bent, grip);
-        forward = d.norm(d.mix(forward, -d.norm(a.handle.z), grip));
-    }
     const pinch = if (side < 0) a.pinch else 0;
     if (pinch > 0) {
         hand = d.mix(hand, localPoint(base, a.sword.p), pinch);
@@ -246,10 +234,10 @@ fn arm(base: T, body: T, id: usize, side: f32, a: Motion) void {
     cyl(joint.move(0, -side * 0.261, 0), 0.137, 0.043, 8, gold, .brass);
     art.tinted(limb(base, hand, elbow), .knight_bracer, steel);
     const palm = T{ .p = base.at(hand), .x = d.cross(d.Y, forward), .y = base.y, .z = forward };
-    const bend = (1.1 * (1 - a.sit) + angle * point) * (1 - grip) - 0.74 * cheer;
-    var pose = palm.pitch(bend).roll(roll - side * d.pi * 0.5 * grip);
+    const bend = 1.1 * (1 - a.sit) + angle * point - 0.74 * cheer;
+    var pose = palm.pitch(bend).roll(roll);
     if (pinch > 0) pose = rig.blend(pose, a.sword, pinch);
-    gauntlet(pose, id, side, a.windup, grip + cheer, if (side < 0) a.coil else 0, pinch);
+    gauntlet(pose, id, side, a.windup, cheer, if (side < 0) a.coil else 0, pinch);
 }
 
 fn figure(base: T, id: usize, time: f32, a: Motion) void {
@@ -257,42 +245,20 @@ fn figure(base: T, id: usize, time: f32, a: Motion) void {
     const clock = time + fl(id) * 1.37;
     const hip = v(0, hipHeight - hipDrop * a.sit - 0.047 * @abs(a.gait), 0);
     const lean = 0.067 * a.sit + 0.28 * a.sit * (1 - a.sit) + 0.234 * a.windup + 0.067 * a.release + a.lean;
-    const twist = 0.162 * a.gait - (0.285 * a.windup + 0.28 * a.serve) * a.gaze;
-    const stance = base.move(hip[0], hip[1], hip[2] - 0.217 * a.windup - 0.113 * a.serve).yaw(twist).pitch(lean).roll(a.tilt);
+    const twist = 0.162 * a.gait - 0.285 * a.windup * a.gaze;
+    const stance = base.move(hip[0], hip[1], hip[2] - 0.217 * a.windup).yaw(twist).pitch(lean).roll(a.tilt);
     const body = rig.compose(stance, rig.motion(.knight_breath, clock));
     legs(base, hip, a.gait, a.legs, plates[id]);
     mantle(body, id, a.gait, a.sit, time);
     cuirass(body, id, a.sit);
     for (r.sides) |side| arm(base, body, id, side, a);
-    const nod = 0.148 * a.sit + 0.024 * a.windup - 0.104 * a.release + 0.12 * a.serve;
+    const nod = 0.148 * a.sit + 0.024 * a.windup - 0.104 * a.release;
     const head = body.move(0, 2.106, 0.051).yaw(a.gaze).pitch(nod + a.nod);
     helm(rig.compose(head, rig.motion(.knight_look, clock)), id, time, a.recoil);
 }
 
-fn carry(g: *const r.Game, base: T, id: usize, age: f32, motion: *Motion) void {
-    const carried = base.at(v(0.828, 3.244 + 0.036 * motion.gait, 1.203 + 0.061 * motion.gait));
-    const anchor = staging.inRoom(g, r.cupAnchor(g.table, id));
-    const set = d.ease(1 + (age - r.cupLanding) / 0.49);
-    const axis = d.norm(d.mix(base.dir(v(-0.765, 0, -0.644)), d.norm(anchor.x), set));
-    const cup = (T{
-        .p = d.mix(carried, anchor.p, set) + v(0, 0.237 * @sin(set * d.pi), 0),
-        .x = axis,
-        .z = d.cross(axis, d.Y),
-    }).scale(inn.tableScale);
-    // Jolt takes the mug at r.arriveTime. Keep following its handle while
-    // the gauntlet uncurls, even after the physics body becomes visible.
-    if (!g.seated(id)) m.mug(cup);
-    motion.handle = cup.move(0.654, 0.22, 0.12);
-    motion.hold = 1 - d.ease((age - r.cupLanding) / r.cupRelease);
-    motion.serve = d.ease((age - 1.19) / 0.41) * motion.hold;
-    const aside = localPoint(base, anchor.p)[0];
-    motion.gaze += 0.285 * aside * motion.serve;
-    motion.lean = 0.15 * motion.serve;
-    motion.tilt = -0.122 * aside * motion.serve;
-}
-
 // A descending band of light reveals the real geometry, including the
-// moving gauntlets, the guest's own mug and the ornament on their belt.
+// moving gauntlets and the ornament on the belt.
 fn materialize(first: u32, base: T, id: usize, age: f32) void {
     const glow = r.colors[id];
     const reveal = d.ease(age / 0.39);
@@ -387,8 +353,10 @@ fn respond(g: *const r.Game, id: usize, base: T, distance: f32, a: *Motion) void
 }
 
 pub fn actors(g: *r.Game, dt: f32) void {
-    switch (g.phase) {
-        .arrive, .setting, .aim, .rolling, .settle, .finish, .returning => {},
+    // Leaving the queue before arrivals must not materialize other players.
+    const phase = if (g.phase == .returning) g.leftFrom else g.phase;
+    switch (phase) {
+        .arrive, .setting, .aim, .rolling, .settle, .finish => {},
         else => return,
     }
     const stage = r.stage(g);
@@ -409,7 +377,7 @@ pub fn actors(g: *r.Game, dt: f32) void {
     const pull = d.ease(g.windup.raise) * (1 - d.ease((launch - 0.097) / 0.389));
     const flick = Flick.sample(g.windup.tension, launch);
     const launchDir = if (g.phase == .rolling) d.norm(stage.dir(g.shotVelocity)) else g.windup.direction;
-    const arriving = g.phase == .arrive or (g.phase == .returning and g.leftFrom == .arrive);
+    const arriving = phase == .arrive;
     const elapsed = if (g.phase == .returning) g.leftAt else g.time;
     for (0..g.players) |id| {
         if (id == g.localPlayer()) continue;
@@ -438,10 +406,7 @@ pub fn actors(g: *r.Game, dt: f32) void {
             .finger = localPoint(base, g.windup.contactPoint),
             .legs = d.ease((age - 0.52) / 0.33),
         };
-        if (arriving) {
-            if (age < r.cupLanding + r.cupRelease) carry(g, base, id, age, &motion);
-            staging.wear(id, base.move(0, hipHeight - hipDrop * sit, 0), 1 - sit);
-        }
+        if (arriving) staging.wear(id, base.move(0, hipHeight - hipDrop * sit, 0), 1 - sit);
         respond(g, id, base, length(local), &motion);
         figure(base, id, g.clock, motion);
         if (age < 0.39) materialize(first, base, id, age);
@@ -549,7 +514,6 @@ pub fn keeper(base: T, g: *const r.Game) void {
     const checking_in = g.phase == .welcome and g.inn.mode == .gift;
     const reply = if (checking_in) g.inn.reply else 0;
     const sit = if (g.phase == .welcome and g.inn.seat == null) g.inn.sit else 0;
-    const serving = d.ease(sit / 0.33) * (1 - d.ease((sit - 0.79) / 0.21));
     const work = (1 - d.ease(sit / 0.29)) * d.ease((time - 5.07) / 0.76);
     const beat = @mod(time + 1.66, 9.6);
     const tidy = d.ease((beat - 3.6) / 0.73) * (1 - d.ease((beat - 5.36) / 0.89));
@@ -567,21 +531,18 @@ pub fn keeper(base: T, g: *const r.Game) void {
     const facing = d.norm(visitor);
     const attention = if (checking_in) 1 else d.ease((6.3 - length(visitor)) / 2.3) * d.ease((facing[2] - 0.51) / 0.43);
     const yaw = -0.116 + attention * (0.116 + 0.75 * facing[0]) + (1 - attention) * work * (0.36 * tidy + 0.24 * @sin(time * 0.61));
-    const chin = neck.yaw(yaw - 0.22 * serving).pitch(0.048 + 0.182 * nod - 0.49 * attention * facing[1] + 0.31 * serving + 0.22 * (1 - attention) * task);
+    const chin = neck.yaw(yaw).pitch(0.048 + 0.182 * nod - 0.49 * attention * facing[1] + 0.22 * (1 - attention) * task);
     const smile = 0.31 + 0.32 * attention + 0.37 * @sin(reply * d.pi);
     innkeeperFace(rig.compose(chin, rig.motion(.keeper_look, time)), time, smile, attention);
 
     // A single greeting as the door opens, then a nod at check-in.
     const salute = d.ease((time - 3.21) / 0.53) * (1 - d.ease((time - 4.62) / 0.74));
     const wave = @sin(4.45 * time) * 0.13 * salute;
-    const waveAt = v(-1.044 - 0.145 * salute + wave, 3.105 + 0.661 * salute, 0.72 - 0.114 * salute);
-    const vessel = @import("bar.zig").handoff(sit);
-    const edge = localPoint(base, vessel.move(-0.462, -0.037, 0).p);
-    const wrist = d.mix(waveAt, edge, serving);
+    const wrist = v(-1.044 - 0.145 * salute + wave, 3.105 + 0.661 * salute, 0.72 - 0.114 * salute);
     const shoulder = localPoint(base, torso.at(v(-0.821, 1.139, 0.033)));
-    sleeve(base, shoulder, v(-1.133 - 0.19 * serving, 2.86 + 0.14 * salute, 0.18 + 0.64 * serving), wrist);
-    const palm = base.move(wrist[0], wrist[1], wrist[2]).roll(2.75 + wave - 1.18 * serving).pitch(1.327 * salute);
-    palmOpen(palm, -1, 0.316 * (1 - salute) + 0.264 * serving);
+    sleeve(base, shoulder, v(-1.133, 2.86 + 0.14 * salute, 0.18), wrist);
+    const palm = base.move(wrist[0], wrist[1], wrist[2]).roll(2.75 + wave).pitch(1.327 * salute);
+    palmOpen(palm, -1, 0.316 * (1 - salute));
 
     // Work on the smaller cup beside the copper service. The cloth and
     // palm follow the rim, then the hand reaches over to square a flask.
