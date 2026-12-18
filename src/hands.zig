@@ -25,7 +25,7 @@ pub const Flick = struct {
     pub fn pose(self: Flick, reach: f32) Pose {
         return .{
             .point = reach,
-            .load = 0.17 + 0.83 * self.power,
+            .load = self.power,
             .extension = self.snap * (0.52 + 0.48 * self.power),
         };
     }
@@ -43,7 +43,8 @@ pub const Flick = struct {
 pub const Pose = struct {
     curl: f32 = 0,
     point: f32 = 0,
-    load: f32 = 0,
+    // The guide points throughout. Even at zero pull the striking hand pinches.
+    load: ?f32 = null,
     extension: f32 = 0,
     flat: bool = false,
 
@@ -51,7 +52,8 @@ pub const Pose = struct {
         if (self.flat) return rig.pose(bone, .flat);
         const rest = rig.pose(bone, .rest);
         if (self.point > 0) {
-            const cocked = rig.blend(rig.pose(bone, .point), rig.pose(bone, .cocked), self.load);
+            const power = self.load orelse return rig.blend(rest, rig.pose(bone, .point), self.point);
+            const cocked = rig.blend(rig.pose(bone, .ready), rig.pose(bone, .cocked), power);
             const strike = rig.blend(cocked, rig.pose(bone, .extended), self.extension);
             return rig.blend(rest, strike, self.point);
         }
@@ -59,10 +61,14 @@ pub const Pose = struct {
         return rest;
     }
 
-    pub fn fingertip(self: Pose) d.V {
+    fn tip(self: Pose, finger: usize, distance: f32) d.V {
         var joint = self.local(.hand_palm);
-        for (digits[1]) |bone| joint = rig.compose(joint, self.local(bone));
-        return joint.move(0, 0, 0.116).p;
+        for (digits[finger]) |bone| joint = rig.compose(joint, self.local(bone));
+        return joint.move(0, 0, distance).p;
+    }
+
+    pub fn fingertip(self: Pose) d.V {
+        return self.tip(1, 0.116);
     }
 };
 
@@ -110,7 +116,29 @@ pub fn hand(wrist: d.T, forearm: d.V, side: f32, pose: Pose) void {
     }
 }
 
-test "scene keeps the fingertip at the crest and the fingers wrapped around the handle" {
+test "scene pinches at every pull, keeps three fingers spread and releases the index" {
+    const expect = @import("std").testing.expect;
+    for (0..11) |step| {
+        const power = d.fl(step) / 10;
+        const held = Flick.sample(power, 0).pose(1);
+        const open = Flick.sample(power, 0.066).pose(1);
+        // The two rounded pads touch when their centres are 0.056 apart.
+        const gap = held.tip(0, 0.086) - held.tip(1, 0.085);
+        try expect(@abs(@sqrt(d.dot(gap, gap)) - 0.056) < 0.003);
+        const free = open.tip(0, 0.086) - open.tip(1, 0.085);
+        try expect(d.dot(free, free) > 0.12 * 0.12);
+        for ([_]Pose{ held, open }) |pose| {
+            const middle = pose.tip(2, 0.11);
+            const ring = pose.tip(3, 0.10);
+            const pinky = pose.tip(4, 0.09);
+            try expect(middle[0] < ring[0] and ring[0] < pinky[0]);
+            try expect(d.dot(middle - ring, middle - ring) > 0.1 * 0.1);
+            try expect(d.dot(pinky - ring, pinky - ring) > 0.1 * 0.1);
+        }
+    }
+}
+
+test "scene points the guide index and wraps fingers around the handle" {
     const expect = @import("std").testing.expect;
     const shapes = @import("shapes.zig");
     for ([_]Pose{ .{ .point = 1 }, .{ .curl = 1 } }) |pose| {

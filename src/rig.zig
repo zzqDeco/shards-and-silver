@@ -18,7 +18,7 @@ fn transform(cols: [4][3]f32) d.T {
     return .{ .x = cols[0], .y = cols[1], .z = cols[2], .p = cols[3] };
 }
 
-pub const HandPose = enum { rest, flat, point, grip, cocked, extended };
+pub const HandPose = enum { rest, flat, point, grip, cocked, extended, ready };
 pub fn pose(bone: Id, state: HandPose) d.T {
     return transform(bank.hand(bone, @backingInt(state)));
 }
