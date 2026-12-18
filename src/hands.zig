@@ -74,7 +74,13 @@ fn sleeve(root: d.V, palm: d.T, flat: bool) void {
     // The forearm can align with the palm normal while pushing the door.
     // In that pose the thumb gives us a stable roll axis instead.
     const x = d.norm(if (flat) d.cross(d.cross(palm.x, z), z) else d.cross(palm.y, z));
-    art.draw(.{ .p = root, .x = x * size, .y = d.cross(z, x) * size, .z = reach }, .hand_sleeve);
+    const arm = d.T{ .p = root, .x = x * size, .y = d.cross(z, x) * size, .z = reach };
+    // Bring the cuff toward the resting angle of the glove. Anchor the
+    // centre of the wrist and let the upper forearm keep its full length.
+    var cuff = arm;
+    cuff.z = d.mix(reach, d.norm(palm.z) * d.s(@sqrt(d.dot(reach, reach))), 0.21);
+    cuff.p = joint - cuff.z;
+    art.flex(arm, .hand_sleeve, cuff, d.Z * d.s(3.2), -2.2);
 }
 
 const digits = [_][3]art.Id{
@@ -94,8 +100,12 @@ pub fn hand(wrist: d.T, forearm: d.V, side: f32, pose: Pose) void {
     for (digits) |digit| {
         var parent = palm;
         for (digit) |bone| {
-            parent = rig.compose(parent, pose.local(bone));
-            art.draw(parent, bone);
+            const joint = rig.compose(parent, pose.local(bone));
+            // Soften only the proximal seam. The fingertip pad and metal
+            // segments follow the authored joint exactly, even at full load.
+            const socket = rig.compose(parent, rig.pose(bone, .rest));
+            art.flex(joint, bone, socket, -d.Z * d.s(6), 0.31);
+            parent = joint;
         }
     }
 }

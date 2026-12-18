@@ -17,8 +17,9 @@ layout(location=4) out vec2 atlasUV;
 layout(push_constant) uniform Scene {vec4 eye,right,up,front,key,fill;} c;
 void main(){
 #ifdef INSTANCED
-    pos=meshPoint(position);
-    n=meshNormal(normal);
+    mat3 basis;
+    pos=meshPoint(position,material,basis);
+    n=meshNormal(normal,basis);
     // Asset alpha tags the dye channel. Instance alpha is the actual opacity.
     tint=vec4(color.a==0. ? color.rgb*dye.rgb : color.rgb,dye.a);
 #else
