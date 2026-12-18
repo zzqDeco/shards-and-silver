@@ -286,6 +286,42 @@ test "queue authentication loss exits practice for the sign-in door" {
     try expect(g.phase == .welcome);
 }
 
+test "switching tabs cancels the profile request and preserves the chosen casual court" {
+    f = .{ .status = 2 };
+    var g = r.Game{ .phase = .welcome, .inn = .{ .mode = .online } };
+    online.update(&g, tap(ui.gameChoice));
+    online.update(&g, tap(ui.mapChoice));
+    try expect(g.choice == 3 and f.opens == 0);
+    online.update(&g, tap(ui.rankedTab));
+    try expect(g.inn.mode == .entry and f.opens == 1 and f.op == 'P');
+    for ([_]ui.Rect{ ui.rankedTab, ui.gameChoice, ui.mapChoice, ui.startMatch }) |target| {
+        online.update(&g, tap(target));
+        try expect(g.phase == .welcome and g.inn.profile.loading() and g.choice == 3 and f.opens == 1);
+    }
+    online.update(&g, tap(ui.casualTab));
+    try expect(f.closes == 1 and !g.inn.profile.loading() and g.inn.mode == .online);
+    online.update(&g, tap(ui.casualTab));
+    try expect(g.phase == .welcome and g.choice == 3 and f.opens == 1);
+    online.update(&g, tap(ui.startMatch));
+    step(&g, r.walkSeconds, 0);
+    try expect(f.opens == 2 and f.op == 'S' and f.requested == 3 and f.reference == 0);
+}
+
+test "ranked requires confirmation and never submits the casual selection" {
+    f = .{};
+    var g = r.Game{ .phase = .welcome, .choice = 3, .inn = .{ .mode = .online } };
+    online.update(&g, tap(ui.rankedTab));
+    try expect(f.op == 'P' and g.net.offer == 0);
+    g.inn.profile = .{ .status = .ready, .offer = 19, .eligible = true };
+    for ([_]ui.Rect{ ui.rankedTab, ui.gameChoice, ui.mapChoice }) |target| {
+        online.update(&g, tap(target));
+        try expect(g.phase == .welcome and g.choice == 3 and g.net.offer == 0 and f.opens == 1);
+    }
+    online.update(&g, tap(ui.startMatch));
+    step(&g, r.walkSeconds, 0);
+    try expect(f.opens == 2 and f.op == 'R' and f.requested == 255 and f.reference == 19);
+}
+
 test "casual selects a court and does not create a Crest practice board" {
     f = .{ .status = 2, .key = 3 };
     var g = r.Game{ .phase = .welcome, .inn = .{ .mode = .online } };
@@ -293,7 +329,7 @@ test "casual selects a court and does not create a Crest practice board" {
     try expect(g.choice == 2);
     r.update(&g, tap(ui.mapChoice));
     try expect(g.choice == 3);
-    r.update(&g, tap(ui.host));
+    r.update(&g, tap(ui.startMatch));
     var range = @import("warmup.zig").Range{};
     var input = std.mem.zeroes(d.Input);
     input.dt = 0.05;
