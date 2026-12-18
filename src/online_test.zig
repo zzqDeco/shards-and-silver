@@ -286,25 +286,25 @@ test "queue authentication loss exits practice for the sign-in door" {
     try expect(g.phase == .welcome);
 }
 
-test "switching tabs cancels the profile request and preserves the chosen casual court" {
+test "switching tabs cancels the profile request and preserves the chosen casual game" {
     f = .{ .status = 2 };
     var g = r.Game{ .phase = .welcome, .inn = .{ .mode = .online } };
     online.update(&g, tap(ui.gameChoice));
-    online.update(&g, tap(ui.mapChoice));
-    try expect(g.choice == 3 and f.opens == 0);
+
+    try expect(g.choice == 2 and f.opens == 0);
     online.update(&g, tap(ui.rankedTab));
     try expect(g.inn.mode == .entry and f.opens == 1 and f.op == 'P');
     for ([_]ui.Rect{ ui.rankedTab, ui.gameChoice, ui.mapChoice, ui.startMatch }) |target| {
         online.update(&g, tap(target));
-        try expect(g.phase == .welcome and g.inn.profile.loading() and g.choice == 3 and f.opens == 1);
+        try expect(g.phase == .welcome and g.inn.profile.loading() and g.choice == 2 and f.opens == 1);
     }
     online.update(&g, tap(ui.casualTab));
     try expect(f.closes == 1 and !g.inn.profile.loading() and g.inn.mode == .online);
     online.update(&g, tap(ui.casualTab));
-    try expect(g.phase == .welcome and g.choice == 3 and f.opens == 1);
+    try expect(g.phase == .welcome and g.choice == 2 and f.opens == 1);
     online.update(&g, tap(ui.startMatch));
     step(&g, r.walkSeconds, 0);
-    try expect(f.opens == 2 and f.op == 'S' and f.requested == 3 and f.reference == 0);
+    try expect(f.opens == 2 and f.op == 'S' and f.requested == 2 and f.reference == 0);
 }
 
 test "ranked requires confirmation and never submits the casual selection" {
@@ -322,23 +322,34 @@ test "ranked requires confirmation and never submits the casual selection" {
     try expect(f.opens == 2 and f.op == 'R' and f.requested == 255 and f.reference == 19);
 }
 
-test "casual selects a court and does not create a Crest practice board" {
-    f = .{ .status = 2, .key = 3 };
+test "casual changes maps for Crest and starts Riichi without a map selection" {
+    var g = r.Game{ .phase = .welcome, .inn = .{ .mode = .online } };
+    r.update(&g, tap(ui.mapChoice));
+    try expect(g.choice == 1);
+    r.update(&g, tap(ui.gameChoice));
+    try expect(g.choice == 2);
+    try expect(@import("inn.zig").nextChoice(g.choice, .map, .casual) == null);
+    r.update(&g, tap(ui.mapChoice));
+    try expect(g.choice == 2);
+    r.update(&g, tap(ui.gameChoice));
+    try expect(g.choice == 0);
+}
+
+test "casual joins the single Riichi queue without creating a Crest practice board" {
+    f = .{ .status = 2, .key = 2 };
     var g = r.Game{ .phase = .welcome, .inn = .{ .mode = .online } };
     r.update(&g, tap(ui.gameChoice));
     try expect(g.choice == 2);
-    r.update(&g, tap(ui.mapChoice));
-    try expect(g.choice == 3);
     r.update(&g, tap(ui.startMatch));
     var range = @import("warmup.zig").Range{};
     var input = std.mem.zeroes(d.Input);
     input.dt = 0.05;
     for (0..80) |_| _ = range.update(&g, input);
-    try expect(f.op == 'S' and f.requested == 3 and f.opens == 1);
+    try expect(f.op == 'S' and f.requested == 2 and f.opens == 1);
     try expect(g.phase == .wait and !range.active and g.riichi() and g.net.connected == 2);
     f.status = 4;
     _ = range.update(&g, input);
-    try expect(g.phase == .aim and g.net.mode == .guest and g.net.matchID == 0 and g.tableKey() == 3);
+    try expect(g.phase == .aim and g.net.mode == .guest and g.net.matchID == 0 and g.tableKey() == 2);
 }
 
 test "ranked ignores the casual selection and rejoins the assigned court" {
@@ -612,14 +623,17 @@ test "a cancelled pull sends a neutral preview without losing the local strike" 
     }
 }
 
-test "LAN East advertises both courts and heartbeats never count as discards" {
+test "LAN hosts a single East layout and accepts both current and legacy invitations" {
     var menu = r.Game{ .phase = .welcome, .inn = .{ .mode = .lan } };
     r.update(&menu, tap(ui.lanGame));
     try expect(menu.nextTable == 2 and menu.choice == 0);
     r.update(&menu, tap(ui.layout));
-    try expect(menu.nextTable == 3);
+    try expect(menu.nextTable == 2);
+    try expect(@import("inn.zig").nextChoice(menu.nextTable, .map, .lan) == null);
     r.update(&menu, tap(ui.lanGame));
     try expect(menu.nextTable == 0);
+    r.update(&menu, tap(ui.layout));
+    try expect(menu.nextTable == 1);
     for (2..4) |key| {
         f = .{ .welcome = @intCast(key * 256 + 2) };
         var g = r.Game{ .phase = .choose, .inn = .{ .mode = .lan }, .net = .{ .mode = .joining }, .joining = true };

@@ -109,3 +109,20 @@ func TestReactionDeadline(t *testing.T) {
 		t.Fatal("only the disconnected seat should pass after five seconds")
 	}
 }
+
+func TestSeatKeysStayBoundAcrossTurns(t *testing.T) {
+	now := time.Now()
+	keys := [4]byte{2, 3, 2, 3}
+	table := DealForSeats(keys, now)
+	for seat, key := range keys {
+		if table.Packet(seat, false, now)[3] != key {
+			t.Fatal("seat received another client's wire key")
+		}
+		cmd := make([]byte, MoveBytes)
+		cmd[0], cmd[4], cmd[8] = byte(seat+1), keys[(seat+1)%4], 'J'
+		le.PutUint32(cmd[12:], table.Game.Serial)
+		if table.Move(seat, cmd, now) {
+			t.Fatal("wrong wire key accepted", seat)
+		}
+	}
+}

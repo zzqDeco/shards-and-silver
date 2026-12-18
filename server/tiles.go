@@ -12,6 +12,14 @@ func dealTiles(key byte, now time.Time) *tileTable {
 	return &tileTable{riichi.Deal(key, now)}
 }
 
+func dealCasualTiles(peers [seats]*player, now time.Time) *tileTable {
+	var keys [seats]byte
+	for i, p := range peers {
+		keys[i] = p.casualKey
+	}
+	return &tileTable{riichi.DealForSeats(keys, now)}
+}
+
 func (t *tileTable) advance(peers [seats]*player, missing [seats]time.Time, now time.Time) {
 	var absent uint8
 	for i, p := range peers {

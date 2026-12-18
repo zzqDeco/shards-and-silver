@@ -17,7 +17,7 @@ var le = binary.LittleEndian
 // Table handles a single match. The owner serializes events. The wall and
 // concealed hands never enter a shared frame, including on replay/reconnect.
 type Table struct {
-	key                         byte
+	keys                        [4]byte
 	Game                        *Game
 	readyAt, deadline, lastSent time.Time
 	Completed                   [4]int32
@@ -26,7 +26,13 @@ type Table struct {
 }
 
 func Deal(key byte, now time.Time) *Table {
-	t := &Table{key: key, Game: New(), readyAt: now, Completed: [4]int32{25000, 25000, 25000, 25000}, Dirty: true}
+	return DealForSeats([4]byte{key, key, key, key}, now)
+}
+
+// DealForSeats keeps each casual client's original wire key for the entire
+// hand. The lobby has already grouped compatible keys into one queue.
+func DealForSeats(keys [4]byte, now time.Time) *Table {
+	t := &Table{keys: keys, Game: New(), readyAt: now, Completed: [4]int32{25000, 25000, 25000, 25000}, Dirty: true}
 	t.deadline = now.Add(turnWindow)
 	return t
 }
@@ -55,7 +61,7 @@ func (t *Table) changed(serial, result uint32, now time.Time) {
 }
 
 func (t *Table) Move(i int, b []byte, now time.Time) bool {
-	if i < 0 || i >= 4 || len(b) != MoveBytes || le.Uint32(b) != uint32(i+1) || le.Uint32(b[4:]) != uint32(t.key) || le.Uint32(b[8:]) != 'J' {
+	if i < 0 || i >= 4 || len(b) != MoveBytes || le.Uint32(b) != uint32(i+1) || le.Uint32(b[4:]) != uint32(t.keys[i]) || le.Uint32(b[8:]) != 'J' {
 		return false
 	}
 	g := t.Game
@@ -115,7 +121,7 @@ func (t *Table) Packet(i int, final bool, now time.Time) []byte {
 	g := t.Game
 	b := make([]byte, FrameBytes)
 	copy(b, "MJ\x01")
-	b[3] = t.key
+	b[3] = t.keys[i]
 	le.PutUint32(b[4:], g.Serial)
 	b[8], b[9], b[10], b[11] = g.Phase, byte(g.Actor), byte(g.Dealer), byte(g.Hand)
 	b[12], b[13], b[14], b[15], b[16] = byte(g.Honba), byte(g.Sticks), byte(g.Remaining), g.Last, 255
