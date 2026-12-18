@@ -3,12 +3,12 @@
 The game reads the exported [GLBs and paint sheets](../src/art/) at build time. See [the close-ups and performance notes](../docs/art-review.md) for the current review.
 A normal Mac or iPhone build needs no Blender installation.
 
-The [Riichi tile study](studies/README.md) has its own offline Mac preview. Its models stay out of the playable builds.
+The [Riichi gallery](studies/README.md) shows all 34 faces and a live hand. Its offline Mac preview uses the same GLB and shaders as the playable builds.
 
 | Source | Contents |
 | --- | --- |
 | [pieces](pieces.blend) | One- and three-point silver, four reliefs, the die and the tankard |
-| [Riichi](riichi.blend) | A shared bevelled bone tile with a lacquer back, gilt compass and 34 separate face inlays, including a bird on One Bamboo and a rosette on One Circle |
+| [Riichi](riichi.blend) | A shared bevelled shell with a jade green back, a blank cap for concealed tiles and 34 engraved faces, including a bird on One Bamboo and a rosette on One Circle |
 | [relic](relic.blend) | Broken sword, guard and splintered wood at the point of impact |
 | [timber](timber.blend) | The piers, arch and bridge span for both tables |
 | [furniture](furniture.blend) | Oak tables, two stool patterns, the L-shaped counter, taps, four bottle shapes and a cup rack |
