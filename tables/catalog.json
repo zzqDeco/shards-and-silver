@@ -1,0 +1,70 @@
+{
+  "schema_version": 1,
+  "games": [
+    {
+      "id": "crest",
+      "source": "official",
+      "title": {"en": "Crest", "zh": "家徽弹射"},
+      "rules": "crest_three_rounds",
+      "rule_version": 1,
+      "modes": {
+        "lan": {"players": [2, 3, 4], "authority": "host"},
+        "casual": {"players": [4], "authority": "host"},
+        "ranked": {"players": [4], "authority": "server"}
+      }
+    },
+    {
+      "id": "riichi",
+      "source": "official",
+      "title": {"en": "Riichi East", "zh": "立直麻将东风战"},
+      "rules": "riichi_east",
+      "rule_version": 1,
+      "modes": {
+        "casual": {"players": [4], "authority": "server"},
+        "ranked": {"players": [4], "authority": "server"}
+      }
+    }
+  ],
+  "maps": [
+    {
+      "key": 0,
+      "id": "gatehouse",
+      "source": "official",
+      "game": "crest",
+      "rule_version": 1,
+      "builtin": "crest_gatehouse",
+      "title": {"en": "Gatehouse", "zh": "门楼"},
+      "modes": ["lan", "casual", "ranked"]
+    },
+    {
+      "key": 1,
+      "id": "twin_span",
+      "source": "official",
+      "game": "crest",
+      "rule_version": 1,
+      "builtin": "crest_twin_span",
+      "title": {"en": "Twin Span", "zh": "双跨桥"},
+      "modes": ["lan", "casual", "ranked"]
+    },
+    {
+      "key": 2,
+      "id": "jade_court",
+      "source": "official",
+      "game": "riichi",
+      "rule_version": 1,
+      "builtin": "riichi_jade",
+      "title": {"en": "Jade Court", "zh": "青玉庭"},
+      "modes": ["casual", "ranked"]
+    },
+    {
+      "key": 3,
+      "id": "ember_court",
+      "source": "official",
+      "game": "riichi",
+      "rule_version": 1,
+      "builtin": "riichi_ember",
+      "title": {"en": "Ember Court", "zh": "赤枫庭"},
+      "modes": ["casual", "ranked"]
+    }
+  ]
+}
