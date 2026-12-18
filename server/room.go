@@ -30,7 +30,9 @@ type player struct {
 
 type floor struct {
 	mu      sync.Mutex
-	lines   [2][]*player
+	lines   [tableCount][]*player
+	tiles   *tileTable
+	timer   *time.Timer
 	table   [seats]*player
 	started time.Time
 	bytes   int64
@@ -40,7 +42,7 @@ type floor struct {
 func (f *floor) join(p *player, layout byte) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.table[0] != nil {
+	if !casualTable(layout) || f.table[0] != nil {
 		return false
 	}
 	line := &f.lines[layout]
@@ -57,6 +59,12 @@ func (f *floor) join(p *player, layout byte) bool {
 		seat.out <- []byte{'S', byte(i + 1)}
 	}
 	*line = nil
+	if isRiichi(layout) {
+		table := dealTiles(layout, f.started)
+		f.tiles = table
+		table.publish(f.table, f.started)
+		f.timer = time.AfterFunc(100*time.Millisecond, func() { f.tickTiles(table) })
+	}
 	return true
 }
 
@@ -81,6 +89,10 @@ func (f *floor) leave(p *player) {
 			}
 		}
 	} else if f.table[p.seat-1] == p {
+		if f.timer != nil {
+			f.timer.Stop()
+			f.tiles, f.timer = nil, nil
+		}
 		for i, seat := range f.table {
 			close(seat.out)
 			f.table[i] = nil
@@ -109,6 +121,16 @@ func (f *floor) forward(p *player, b []byte) bool {
 	defer f.mu.Unlock()
 	if p.seat == 0 || f.table[p.seat-1] != p || !p.spend(len(b), time.Now()) {
 		return false
+	}
+	if t := f.tiles; t != nil {
+		now := time.Now()
+		if !t.move(p.seat-1, b, now) {
+			return false
+		}
+		if t.dirty {
+			t.publish(f.table, now)
+		}
+		return true
 	}
 	to := 1
 	if p.seat == 1 {

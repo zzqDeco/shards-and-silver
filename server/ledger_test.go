@@ -62,7 +62,7 @@ func group(t *testing.T, a *house) ([seats]string, [seats]uint64) {
 	for i, name := range []string{"one", "two", "three", "four"} {
 		id, _ := fixtureUser(t, a, name)
 		ids[i] = id
-		offers[i] = a.quote(a.book.Ledger.Players[id], 0)
+		offers[i] = a.quote(a.book.Ledger.Players[id])
 	}
 	return ids, offers
 }

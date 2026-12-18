@@ -37,10 +37,10 @@ func TestRankedHandshakeIsolation(t *testing.T) {
 	url := strings.Replace(h.URL, "http:", "ws:", 1)
 	// Leave each upgraded socket waiting for its hello, then verify that
 	// the next socket from the same class really is refused.
-	fill := func(token string) {
+	fill := func(token string, slots int) {
 		t.Helper()
 		opt := websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + token}}}
-		for range 12 {
+		for range slots {
 			conn, _, err := websocket.Dial(ctx, url+rankedPath, &opt)
 			if err != nil {
 				t.Fatal(err)
@@ -56,7 +56,7 @@ func TestRankedHandshakeIsolation(t *testing.T) {
 			t.Fatal("unexpected handshake rejection", err)
 		}
 	}
-	fill(strings.Repeat("x", 43))
+	fill(strings.Repeat("x", 43), visitorSlots)
 	s := &arena{T: t, ctx: ctx}
 	s.urls[0], s.sessions[0] = url+playPath, member.Session
 	profile := s.open(0, 'P', 0, 0)
@@ -64,7 +64,7 @@ func TestRankedHandshakeIsolation(t *testing.T) {
 		t.Fatal("visitor sockets denied a signed-in player")
 	}
 	profile.CloseNow()
-	fill(member.Session)
+	fill(member.Session, 12)
 	s.sessions[0] = seated.Session
 	if got := s.read(s.open(0, 'U', 0, 12)); got[0] != 'S' || got[1] != 1 {
 		t.Fatal("reserved reconnect socket unavailable")
@@ -160,7 +160,8 @@ func TestMatchAndReplay(t *testing.T) {
 
 func TestOnlyYourSeatCanMove(t *testing.T) {
 	b := local(t)
-	b.closed(b.connect(2), websocket.StatusPolicyViolation)
+	b.closed(b.connect(tableCount), websocket.StatusPolicyViolation)
+	b.closed(b.connect(randomTable), websocket.StatusPolicyViolation)
 	premature := b.connect(0)
 	b.expect(premature, 'W', 1)
 	b.send(premature, make([]byte, moveBytes))

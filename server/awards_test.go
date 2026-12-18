@@ -108,7 +108,7 @@ func TestRankedReauthenticationAndTimeout(t *testing.T) {
 		ids[i] = id
 		s.urls[i] = strings.Replace(h.URL, "http:", "ws:", 1) + playPath
 		s.sessions[i] = auth.Session
-		s.offers[i] = a.quote(a.book.Ledger.Players[id], 0)
+		s.offers[i] = a.quote(a.book.Ledger.Players[id])
 	}
 	device := rememberUser(t, a, "login", loginRequest{Name: "ben", Password: "isolated test input ben"}, 200)
 	s.sessions[1] = device.Session

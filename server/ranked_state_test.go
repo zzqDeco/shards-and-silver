@@ -198,11 +198,12 @@ func TestRankedDepartureBeforeSeatingAndShutdown(t *testing.T) {
 	gate := &delayedAdmission{a, make(chan struct{}), make(chan struct{})}
 	ctx, cancel := context.WithCancel(context.Background())
 	l := newLeague(ctx, gate, a.book, worker)
+	l.pick = func() byte { return 0 }
 	defer func() { cancel(); l.wait() }()
 	var players [seats]*player
 	for i, id := range ids {
 		players[i] = rankedPeer(id, offers[i])
-		if !l.queue(players[i], 0) {
+		if !l.queue(players[i]) {
 			t.Fatal("queue rejected")
 		}
 	}
@@ -215,16 +216,16 @@ func TestRankedDepartureBeforeSeatingAndShutdown(t *testing.T) {
 	close(gate.proceed)
 	l.running.Wait()
 	balances(t, a.book, ids, [seats]int64{10, 10, 10, 10})
-	if l.active != nil || len(l.lines[0]) != seats-1 {
+	if l.active != nil || len(l.line) != seats-1 {
 		t.Fatal("remaining players were not requeued")
 	}
-	for i, p := range l.lines[0] {
+	for i, p := range l.line {
 		if p != players[i] || p.seat != 0 {
 			t.Fatal("surviving queue order changed")
 		}
 	}
 	players[3] = rankedPeer(ids[3], offers[3])
-	if !l.queue(players[3], 0) {
+	if !l.queue(players[3]) {
 		t.Fatal("replacement rejected")
 	}
 	for i, p := range players {
@@ -249,7 +250,7 @@ func TestRankedTimeoutCommitAndReplay(t *testing.T) {
 		t.Helper()
 		for i := range players {
 			players[i] = rankedPeer(ids[i], 51)
-			if !l.queue(players[i], 0) {
+			if !l.queue(players[i]) {
 				t.Fatal("queue rejected")
 			}
 		}

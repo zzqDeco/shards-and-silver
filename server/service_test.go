@@ -94,7 +94,7 @@ func TestProcessLedger(t *testing.T) {
 	s := &arena{T: t, ctx: ctx}
 	probe := func(i int, op byte, order uint64) []byte {
 		s.urls[i] = "ws://" + url + playPath
-		c := s.open(i, op, 0, order)
+		c := s.open(i, op, s.dealt, order)
 		defer c.CloseNow()
 		return s.read(c)
 	}
@@ -122,18 +122,29 @@ func TestProcessLedger(t *testing.T) {
 			t.Fatal("hold missing")
 		}
 		m := make([]byte, moveBytes)
-		m[0], m[8] = byte(i+1), 4
-		s.send(c[i], m)
+		if !isRiichi(s.dealt) {
+			m[0], m[4], m[8] = byte(i+1), s.dealt, 4
+			s.send(c[i], m)
+		}
 	}
-	s.until(c[0], seats)
+	if isRiichi(s.dealt) {
+		s.until(c[0], 'M')
+	} else {
+		s.until(c[0], seats)
+	}
 	c[1].CloseNow()
-	if frame := s.read(c[0]); len(frame) != snapshotBytes || frame[28] != 4 {
+	frame := s.read(c[0])
+	if isRiichi(s.dealt) {
+		if len(frame) != 512 || frame[8] != 'd' {
+			t.Fatal("East did not continue")
+		}
+	} else if len(frame) != snapshotBytes || frame[28] != 4 {
 		t.Fatal("disconnect paused the active seat")
 	}
 	if probe(2, 'U', id)[0] != 'U' {
 		t.Fatal("occupied seat was not retryable")
 	}
-	c[1] = s.open(1, 'U', 0, id)
+	c[1] = s.open(1, 'U', s.dealt, id)
 	if s.until(c[1], 'S')[1] != 2 || amount(probe(1, 'P', 0)) != "35" {
 		t.Fatal("resume charged twice")
 	}

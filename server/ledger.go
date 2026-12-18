@@ -109,19 +109,19 @@ func (s *standings) cancel(id uint64) error {
 	return s.commitLedger(v)
 }
 
-func (a *house) quote(w wallet, layout byte) uint64 {
-	digest := sha256.Sum256([]byte(fmt.Sprintf("%s/%d/%d/%x", w.ID, layout, a.rules.Entry, w.Login.Salt)))
+func (a *house) quote(w wallet) uint64 {
+	digest := sha256.Sum256([]byte(fmt.Sprintf("%s/%d/%d/%x", w.ID, randomTable, a.rules.Entry, w.Login.Salt)))
 	return le.Uint64(digest[:]) | 1
 }
-func (a *house) profile(w wallet, layout byte, day uint64) profile {
+func (a *house) profile(w wallet, day uint64) profile {
 	return profile{
-		period: day, offer: a.quote(w, layout),
+		period: day, offer: a.quote(w),
 		claimed: w.Claimed >= day, eligible: w.Balance >= a.rules.Entry,
 		balance: strconv.FormatInt(w.Balance, 10),
 		gift:    strconv.FormatInt(a.rules.Daily, 10), fee: strconv.FormatInt(a.rules.Entry, 10),
 	}
 }
-func (a *house) view(_ context.Context, id string, layout byte) (profile, error) {
+func (a *house) view(_ context.Context, id string, _ byte) (profile, error) {
 	s := a.book
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -129,9 +129,9 @@ func (a *house) view(_ context.Context, id string, layout byte) (profile, error)
 	if !ok || s.failed != nil {
 		return profile{}, errUnavailable
 	}
-	return a.profile(w, layout, a.rules.period(a.now())), nil
+	return a.profile(w, a.rules.period(a.now())), nil
 }
-func (a *house) claim(_ context.Context, id string, layout byte, day uint64) (profile, error) {
+func (a *house) claim(_ context.Context, id string, _ byte, day uint64) (profile, error) {
 	s := a.book
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -147,7 +147,7 @@ func (a *house) claim(_ context.Context, id string, layout byte, day uint64) (pr
 			return profile{}, err
 		}
 	}
-	return a.profile(s.Ledger.Players[id], layout, day), nil
+	return a.profile(s.Ledger.Players[id], day), nil
 }
 
 var errUnavailable = errors.New("account service unavailable")
@@ -166,12 +166,12 @@ func (a *house) authorize(ctx context.Context, id uint64, layout byte, ids [seat
 		}
 		return errAdmission
 	}
-	if id == 0 || id <= s.LegacyThrough || id != s.Next || layout > 1 {
+	if id == 0 || id <= s.LegacyThrough || id != s.Next || !rankedTable(layout) {
 		return errAdmission
 	}
 	for i, who := range ids {
 		w, ok := s.Ledger.Players[who]
-		if !ok || who == "" || slices.Contains(ids[:i], who) || a.quote(w, layout) != offers[i] || w.Balance < a.rules.Entry {
+		if !ok || who == "" || slices.Contains(ids[:i], who) || a.quote(w) != offers[i] || w.Balance < a.rules.Entry {
 			return errAdmission
 		}
 	}

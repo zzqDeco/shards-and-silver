@@ -162,7 +162,7 @@ func (p *provider) authorize(ctx context.Context, id uint64, layout byte, ids [s
 	ctx, cancel := context.WithTimeout(ctx, p.client.Timeout)
 	defer cancel()
 	for i, account := range ids {
-		v, err := p.view(ctx, account, layout)
+		v, err := p.view(ctx, account, randomTable)
 		if err != nil || !v.eligible || v.offer == 0 || v.offer != offers[i] {
 			return errAdmission
 		}

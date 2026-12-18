@@ -173,7 +173,7 @@ func (v *ledger) consistent(state season) bool {
 	}
 	for id, h := range v.Admissions {
 		r, finished := state.Receipts[id]
-		if id == 0 || id > state.Next || h.Price <= 0 || (finished && r.Result.Players != h.Players) {
+		if !rankedTable(h.Layout) || id == 0 || id > state.Next || h.Price <= 0 || (finished && r.Result.Players != h.Players) {
 			return false
 		}
 		switch h.Status {
@@ -182,6 +182,13 @@ func (v *ledger) consistent(state season) bool {
 				return false
 			}
 		case "distributed":
+			if isRiichi(h.Layout) {
+				if !validEastPoints(r.Points, r.Forfeits) || r.Result.Scores != eastOrder(r.Points) {
+					return false
+				}
+			} else if r.Points != [seats]int32{} {
+				return false
+			}
 			if !finished || id <= state.LegacyThrough || h.Price > 1_000_000 || r.Forfeits >= (1<<seats)-1 || r.Awards != prizes(id, h.Price, r.Result.Scores, r.Forfeits) {
 				return false
 			}
