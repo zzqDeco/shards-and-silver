@@ -136,7 +136,7 @@ pub fn pick(g: *const r.Game, in: d.Input) ?usize {
     }
     if (picked != null) return picked;
     // A second press may land at the tile's old footprint. Finger taps
-    // also get a narrow margin above the cap or along the felt.
+    // also get a narrow margin above the cap or along the wood.
     if (m.selected) |i| {
         if (faces.hit(faces.handPose(m, id, i, false), ray) != null) return i;
     }
