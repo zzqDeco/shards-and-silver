@@ -29,7 +29,7 @@ pub const Beat = struct {
     start: d.T,
     taken: u8 = 255,
     slot: usize = 0,
-    from_draw: bool = false,
+    left: f32 = 0,
 };
 
 fn advance(beat: *?Beat, dt: f32, end: f32) void {
@@ -67,7 +67,7 @@ pub const Motion = struct {
         const discarded = river < 32 and after.rivers[who][river] < 34 and !after.called[who][river];
         if (discarded and n > 0) {
             // Never infer a private slot for another player.
-            var origin = tiles.concealed(before, who, n - 1).move(0, tiles.depth, 0).pitch(d.pi);
+            var origin = tiles.standing(before, who, n - 1, false);
             var slot: usize = n - 1;
             if (who == me) {
                 const tile = after.rivers[who][river];
@@ -77,7 +77,7 @@ pub const Motion = struct {
                 origin = tiles.standing(before, who, j, before.selected == j);
             }
             next.impact(.discard, who, discard_contact);
-            next.thrown = .{ .who = who, .index = river, .kind = 'd', .start = origin, .slot = slot, .from_draw = before.draw < 34 };
+            next.thrown = .{ .who = who, .index = river, .kind = 'd', .start = origin, .slot = slot, .left = tiles.row(before, who).left };
         }
         const owner = after.actor;
         var supplement = false;

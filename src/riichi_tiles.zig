@@ -6,10 +6,10 @@ const std = @import("std");
 const State = @import("riichi.zig").State;
 const T = d.T;
 const fl = d.fl;
-pub const width: f32 = 0.488;
-pub const length: f32 = 0.664;
-pub const depth: f32 = 0.231;
-pub const step: f32 = width + 0.03;
+pub const width: f32 = 0.52;
+pub const length: f32 = 0.69;
+pub const depth: f32 = 0.34;
+pub const step: f32 = width + 0.019;
 pub const mat = d.tr(0, 0.09, 0);
 pub fn seat(id: usize) T {
     return mat.yaw(fl(id) * d.pi / 2);
@@ -37,11 +37,11 @@ fn stamp(t: T, glyph: anytype, w: f32, h: f32, c: u32) void {
     const n = glyph.len;
     const x_step = w / fl(n);
     const y_step = h / fl(n);
-    for (glyph, 0..) |row, y| {
+    for (glyph, 0..) |bits, y| {
         var i: usize = 0;
         while (i < n) : (i += 1) {
             const start = i;
-            while (i < n and row & (@as(u16, 1) << @intCast(n - 1 - i)) != 0) i += 1;
+            while (i < n and bits & (@as(u16, 1) << @intCast(n - 1 - i)) != 0) i += 1;
             if (i > start) paint(t, (fl(i + start) * x_step - w) / 2, (fl(y) + 0.5) * y_step - h / 2, fl(i - start) * x_step, y_step, c);
         }
     }
@@ -77,74 +77,82 @@ pub fn draw(t: T, tile: ?u8, back: u32) void {
     if (tile) |id| art.draw(bone, inlays[id]);
 }
 
-// A near, sloping rack on the rail makes the local tiles thumb-sized.
-// The mesh, the pointer ray and the lift all share this board-space pose.
-const scale = 1.84;
-const spacing = step * scale;
-const tilt = 0.81;
+// Tile origins sit at the centre of the lacquer back. The front is
+// depth units along +Y. Tilt about the lower edge resting on the felt.
+pub const felt: f32 = 0.003;
+pub const hand_row: f32 = 6.46;
+pub const meld_row: f32 = 5.95;
+// First full-length ring on the rounded lacquer back in riichi.blend.
+pub const back_bevel: f32 = 0.038;
+const tilt = d.pi / 2 - 0.207;
+const gap: f32 = 0.155;
 pub const Face = struct {
     pose: T,
     centre: d.Point,
     top: f32,
     bottom: f32,
-    pub fn contains(self: Face, point: d.Point, touch: bool) bool {
-        const margin: f32 = if (touch) 12 else 3;
-        if (point.y < self.top - margin or point.y > self.bottom + margin) return false;
-        const dir = d.ray(point);
-        const plane = self.pose.move(0, depth, 0);
-        const denom = d.dot(plane.y, dir);
-        if (denom >= 0) return false;
-        const ray_length = d.dot(plane.y, plane.p - d.scene.eye) / denom;
-        const hit = d.scene.eye + dir * d.s(ray_length) - plane.p;
-        return ray_length > 0 and @abs(d.dot(hit, plane.x)) <= step * scale * scale / 2;
-    }
 };
+
+// The visible cap and the two side edges belong to the tile as well.
+// Transform the pointer ray to its three local axes and take the
+// nearest intersection where a selected tile overlaps a neighbour.
+pub fn hit(pose: T, dir: d.V) ?f32 {
+    const delta = d.scene.eye - pose.move(0, depth / 2, 0).p;
+    var near: f32 = 0;
+    var far = std.math.inf(f32);
+    inline for (.{ pose.x, pose.y, pose.z }, .{ step / 2, depth / 2, length / 2 }) |axis, half| {
+        const origin = d.dot(delta, axis);
+        const slope = d.dot(dir, axis);
+        if (@abs(slope) < 0.00001) {
+            if (@abs(origin) > half) return null;
+        } else {
+            const a = (-half - origin) / slope;
+            const b = (half - origin) / slope;
+            near = @max(near, @min(a, b));
+            far = @min(far, @max(a, b));
+        }
+    }
+    return if (far >= near) near else null;
+}
 
 pub fn meldWidth(meld: @import("riichi.zig").Meld) f32 {
     const quad = meld.kind == 'a' or meld.kind == 'k';
     return (if (quad) 4 * step else 3 * step) + (if (meld.kind == 'a') 0 else length - width);
 }
 
-pub fn halfTray(m: *const State, id: usize) f32 {
-    var width_used = fl(m.counts[id]) * spacing + (if (m.draw < 34) @as(f32, 0.26) else 0);
+// Centre ordinary hands. A row with several quads can extend towards
+// the left corner while its exposed end stays clear of the next seat.
+pub const Row = struct { left: f32, right: f32 };
+pub fn row(m: *const State, id: usize) Row {
+    var width_used = fl(m.counts[id]) * step + (if (m.draw < 34 and m.actor == id) gap else 0);
     for (m.melds[id]) |meld| {
         if (meld.kind == 0) break;
         width_used += meldWidth(meld) + 0.17;
     }
-    return width_used * 0.5;
+    const right = @min(4.71, width_used * 0.5);
+    return .{ .left = right - width_used, .right = right };
 }
 
-pub fn standing(m: *const State, id: usize, i: usize, raised: bool) T {
-    const gap: f32 = if (m.draw < 34 and i + 1 == m.counts[id]) 0.26 else 0;
-    const x = (fl(i) + 0.5) * spacing - halfTray(m, id) + gap;
-    const half = length * scale / 2;
-    const lift: f32 = if (raised) 0.24 else 0;
-    return seat(id).move(x, 0.104 + half * @sin(tilt), 7.065 - half * @cos(tilt)).pitch(tilt).move(0, 0, -lift).scale(scale);
+pub fn standing(m: *const State, id: usize, i: usize, selected: bool) T {
+    const n = m.counts[id];
+    const split: f32 = if (m.draw < 34 and m.actor == id and i + 1 == n) gap else 0;
+    const x = (fl(i) + 0.5) * step + row(m, id).left + split;
+    // The chosen tile slides towards the player on its bottom edge.
+    const z = hand_row + (if (selected) @as(f32, 0.195) else 0);
+    const heel = seat(id).move(x, felt, z - depth / 2 + back_bevel * @sin(tilt));
+    return heel.pitch(tilt).move(0, -back_bevel, -length / 2);
 }
 
 pub fn face(m: *const State, id: usize, i: usize) Face {
-    const pose = standing(m, id, i, m.selected == i);
+    const pose = handPose(m, id, i, true);
     const cap = pose.move(0, depth, 0);
-    const bottom = standing(m, id, i, false).move(0, depth, length / 2);
-    return .{ .pose = pose, .centre = d.project(cap.p), .top = d.project(cap.move(0, 0, -length / 2).p).y, .bottom = d.project(bottom.p).y };
-}
-
-pub fn concealed(m: *const State, id: usize, i: usize) T {
-    var right: f32 = 4.785;
-    for (m.melds[id]) |meld| {
-        if (meld.kind == 0) break;
-        right -= meldWidth(meld) + 0.17;
-    }
-    const n = m.counts[id];
-    const left = @min(-fl(n) * step / 2, right - fl(n) * step - 0.17);
-    const split: f32 = if (i + 1 == n and n % 3 == 2) 0.116 else 0;
-    return seat(id).move(left + (fl(i) + 0.5) * step + split, 0.008 + length / 2, 6.49).pitch(-d.pi / 2);
+    return .{ .pose = pose, .centre = d.project(cap.p), .top = d.project(pose.move(0, 0, -length / 2).p).y, .bottom = d.project(cap.move(0, 0, length / 2).p).y };
 }
 
 pub fn wallPose(dealer: usize, i: usize) T {
     const stack = i / 2;
     const t = seat((dealer + stack / 17) % 4);
-    return t.move((fl(stack % 17) - 8) * step, 0.008 + fl(i % 2) * depth, 5.254);
+    return t.move((fl(stack % 17) - 8) * step, felt + fl(i % 2) * depth, 5.045);
 }
 
 pub fn riverLength(m: *const State, id: usize) usize {
@@ -163,14 +171,14 @@ pub fn riverPose(m: *const State, id: usize, index: usize) T {
         if (i < index) count += 1;
         total += 1;
     }
-    const row: usize = @min(count / 6, 3);
-    const col = count - 6 * row;
-    const columns = if (row == 3) @max(total - 18, 6) else 6;
+    const line: usize = @min(count / 6, 3);
+    const col = count - 6 * line;
+    const columns = if (line == 3) @max(total - 18, 6) else 6;
     const turn = index == m.ready_at[id];
-    const shifted = if (turned) |t| t >= 6 * row and t < count else false;
+    const shifted = if (turned) |t| t >= 6 * line and t < count else false;
     const extra: f32 = if (turn) (length - width) * 0.5 else if (shifted) length - width else 0;
     const x = (fl(col) + 0.5 - 0.5 * fl(columns)) * step + extra;
-    return seat(id).move(x, 0.008, 2.11 + fl(row) * 0.706).yaw(if (turn) d.pi / 2 else 0);
+    return seat(id).move(x, felt, 2.126 + fl(line) * (length + 0.017)).yaw(if (turn) d.pi / 2 else 0);
 }
 
 // A short lifted arc clears the two-high wall. Interpolate the yaw through
@@ -184,11 +192,9 @@ pub fn flight(a: T, b: T, u: f32, height: f32) T {
     const yaw = std.math.atan2(-ax[2], ax[0]) + f * std.math.atan2(d.cross(ax, bx)[1], d.dot(ax, bx));
     const start = std.math.atan2(-a.z[1], a.y[1]);
     const finish = std.math.atan2(-b.z[1], b.y[1]);
-    const size_a = @sqrt(d.dot(a.x, a.x));
-    const size_b = @sqrt(d.dot(b.x, b.x));
     const peak = 4 * f * (1 - f);
     const origin = T{ .p = d.mix(a.p, b.p, f) + d.Y * d.s(height * peak) };
-    return origin.yaw(yaw).pitch(start + (finish - start) * f + peak * 0.14).scale(size_a + (size_b - size_a) * f);
+    return origin.yaw(yaw).pitch(start + (finish - start) * f + peak * 0.14);
 }
 
 pub fn discardPose(m: *const State, id: usize, i: usize) T {
@@ -206,13 +212,11 @@ pub fn discardPose(m: *const State, id: usize, i: usize) T {
 }
 
 pub fn handPose(m: *const State, id: usize, i: usize, own: bool) T {
-    const rest = if (own) standing(m, id, i, m.selected == i) else concealed(m, id, i);
+    const rest = standing(m, id, i, own and m.selected == i);
     // Close the gap once the thrown tile has cleared its neighbours.
     if (m.motion.thrown) |b| {
         if (b.who == id and b.age < 0.32) {
-            const interval = if (own) spacing else step;
-            const split: f32 = if (own and b.from_draw) 0.26 else 0;
-            const offset = (if (i >= b.slot) interval else 0) - (interval + split) * 0.5;
+            const offset = b.left - row(m, id).left + (if (i >= b.slot) step else 0);
             var pose = rest;
             pose.p += seat(id).x * d.s(offset * (1 - d.ease((b.age - 0.16) / 0.16)));
             return pose;
@@ -221,10 +225,9 @@ pub fn handPose(m: *const State, id: usize, i: usize, own: bool) T {
     if (m.motion.drawn) |b| {
         if (b.who == id and b.index == i) {
             const u = b.age / @import("riichi_motion.zig").draw_contact;
-            // A local tile turns face-up in the air, about its centre.
+            // Turn the drawn tile about its centre, from back-up to standing.
             const p = flight(b.start, rest, u, 1.35);
-            if (own) return p.move(0, depth / 2, 0).pitch(d.pi * (1 - d.ease((u - 0.15) / 0.69))).move(0, -depth / 2, 0);
-            return p;
+            return p.move(0, depth / 2, 0).pitch(d.pi * (1 - d.ease((u - 0.15) / 0.69))).move(0, -depth / 2, 0);
         }
     }
     return rest;
