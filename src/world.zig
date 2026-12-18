@@ -69,6 +69,7 @@ pub fn draw(g: *r.Game, dt: f32) void {
     if (!g.training) knights.actors(g, dt);
     art.immediate = false;
     if (phase == .setting) knights.server(g, elapsed);
+    player.atTable(g);
     d.exitRoom(stage, boardCamera);
     art.stage = stage;
     defer art.stage = null;

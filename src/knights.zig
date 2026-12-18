@@ -20,7 +20,7 @@ const tube = d.tube;
 const black = 0x141726;
 const gold = 0xdba55c;
 const umber = 0x522f2a;
-const plates = [_]u32{ 0x62758d, 0x748399, 0x4c6285, 0x877654 };
+pub const plates = [_]u32{ 0x62758d, 0x748399, 0x4c6285, 0x877654 };
 const cloaks = [_]u32{ 0x156767, 0xac3422, 0x4c4291, 0xb16b17 };
 const hipHeight = 1.957;
 const hipDrop = hipHeight - (@import("hall.zig").stoolHeight * inn.stoolScale + 0.28);
@@ -37,7 +37,7 @@ fn length(a: V) f32 {
 
 // The imported sleeves, greaves and vambraces span [-.5, .5] along Y.
 // Stretch each piece between its animated joint positions.
-fn limb(base: T, a: V, b: V) T {
+pub fn limb(base: T, a: V, b: V) T {
     var t = link(base, a, b);
     t.y *= s(length(b - a));
     return t;
@@ -87,7 +87,7 @@ fn mantle(body: T, id: usize, gait: f32, sit: f32, time: f32) void {
     }
 }
 
-fn cuirass(t: T, id: usize, sit: f32) void {
+pub fn cuirass(t: T, id: usize, sit: f32) void {
     art.tinted(t, .knight_cuirass, plates[id]);
     art.tinted(t, .knight_tabard, cloaks[id]);
     m.badge(t.move(0, 0.868, 0.703).pitch(d.pi / 2 + 0.156), id, 0.055, 0xffe4a7);
