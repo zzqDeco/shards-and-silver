@@ -123,7 +123,7 @@ fn column(v: V, w: f32) [4]f32 {
     return .{ v[0], v[1], v[2], w };
 }
 
-fn submit(local: d.T, id: Id, rgb: u32, skin: ?Skin) void {
+fn submit(local: d.T, id: Id, rgb: u32, skin: ?Skin, channels: usize) void {
     const cam = &d.scene.out.camera;
     const t = if (stage) |board| @import("rig.zig").compose(board, local) else local;
     const mesh = bank.catalog[@backingInt(id)];
@@ -142,7 +142,7 @@ fn submit(local: d.T, id: Id, rgb: u32, skin: ?Skin) void {
         half = @max(half, extent + @abs(other.at(mesh.center) - p));
     }
     const depth = d.dot(p - vec(cam.eye), vec(cam.front));
-    var mask = passes(p, half, depth, cam);
+    var mask = passes(p, half, depth, cam) & channels;
     if (mask == 0) return;
     const i = queue.count;
     if (i == d.instanceLimit) {
@@ -169,6 +169,19 @@ pub fn draw(t: d.T, id: Id) void {
     tinted(t, id, 0xffffff);
 }
 
+// First-person headgear surrounds the eye. It belongs to the light's view
+// of the knight but must never intersect the near plane of the color pass.
+pub fn cast(t: d.T, id: Id) void {
+    if (!collecting) return;
+    // The light volume stops below the rafters. Shift tall plumes along
+    // the light ray just enough to preserve their whole floor silhouette.
+    const mesh = bank.catalog[@backingInt(id)];
+    const top = t.at(mesh.center)[1] + d.dot(@abs(d.v(t.x[1], t.y[1], t.z[1])), mesh.half);
+    var caster = t;
+    caster.p -= layout.sun * d.s(@max(0, top - layout.shadowCenter[1]) / layout.sun[1]);
+    submit(caster, id, 0xffffff, null, shadow);
+}
+
 fn dye(paint: u32, tint: u32) u32 {
     var colorOut: u32 = 0;
     inline for (.{ 0, 8, 16 }) |k| {
@@ -188,7 +201,7 @@ pub fn flex(t: d.T, id: Id, other: d.T, gradient: V, bias: f32) void {
 }
 
 fn emit(t: d.T, id: Id, rgb: u32, skin: ?Skin) void {
-    if (collecting and !immediate) return submit(t, id, rgb, skin);
+    if (collecting and !immediate) return submit(t, id, rgb, skin, color | shadow);
     // Per-vertex effects and geometry probes share the actual indexed bank.
     const x = d.cross(t.y, t.z);
     const normal = (d.T{ .x = x, .y = d.cross(t.z, t.x), .z = d.cross(t.x, t.y) }).scale(if (d.dot(x, t.x) < 0) -1 else 1);

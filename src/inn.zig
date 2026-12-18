@@ -15,6 +15,7 @@ pub const stoolGap = 1.0;
 pub const stoolOffset = tableRadius + stoolGap;
 pub const stoolScale = 0.86;
 pub const seatedEye = 3.96;
+pub const lookDown = 1.36;
 pub const Seat = struct {
     mode: Mode,
     pos: d.V,
@@ -99,6 +100,8 @@ pub const State = struct {
     sit: f32 = 0,
     gait: f32 = 0,
     stride: f32 = 0,
+    // Last unobstructed path in the knight's local frame (+Z forward, +X left).
+    strideAxis: d.V = d.Z,
     reply: f32 = 0,
     awaitingReply: bool = false,
     seat: ?Seat = null,
@@ -177,7 +180,7 @@ fn walk(self: *State, in: d.Input) void {
     if (self.gesture == .pressed and (@abs(in.x - self.x) > 7 or @abs(in.y - self.y) > 7)) self.gesture = .look;
     if (self.gesture == .look and in.cancel == 0) {
         self.yaw += (in.x - self.x) * 0.005;
-        self.pitch = math.clamp(self.pitch + (in.y - self.y) * 0.004, -0.69, 0.92);
+        self.pitch = math.clamp(self.pitch + (in.y - self.y) * 0.004, -0.69, lookDown);
         self.x = in.x;
         self.y = in.y;
     }
@@ -185,7 +188,7 @@ fn walk(self: *State, in: d.Input) void {
     const stick = movement(in);
     // Relative motion is a distance since the last frame, not a velocity.
     self.yaw += in.turn * dt * 2.26 + in.lookX * 0.0032;
-    self.pitch = math.clamp(self.pitch - in.lift * dt * 1.45 + in.lookY * 0.0032, -0.69, 0.92);
+    self.pitch = math.clamp(self.pitch - in.lift * dt * 1.45 + in.lookY * 0.0032, -0.69, lookDown);
     const dx = d.fl((in.keys >> 9) & 1) - d.fl((in.keys >> 7) & 1) + stick[0];
     const dz = d.fl((in.keys >> 8) & 1) - d.fl((in.keys >> 6) & 1) + stick[2];
     const vel = v(dx * @cos(self.yaw) - dz * @sin(self.yaw), 0, dx * @sin(self.yaw) + dz * @cos(self.yaw));
@@ -202,6 +205,11 @@ fn walk(self: *State, in: d.Input) void {
     // Sound follows actual distance. Sliding along a wall retains only the
     // unobstructed component, while a blocked step just eases out the sway.
     const distance = @sqrt(distance2(start, self.pos));
+    if (distance > 0) {
+        const stepDir = (self.pos - start) / d.s(distance);
+        const right = v(@cos(self.yaw), 0, @sin(self.yaw));
+        self.strideAxis = v(-d.dot(stepDir, right), 0, d.dot(stepDir, d.cross(d.Y, right)));
+    }
     self.stride += (@min(distance / fullStep, 1) - self.stride) * (1 - @exp(-dt * 10));
     const phase = self.gait;
     self.gait += distance * (10.8 / 6.35);

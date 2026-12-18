@@ -84,6 +84,7 @@ struct HostProfile {
 };
 struct Session {
     HostProfile profile;
+    bool body=false;
     bool touch=TARGET_OS_IPHONE,replay=true,host=false,second=false,film=false;
     int shortRoom=0;
     bool rematch=false,restarted=false,left=false,back=false,first=true,exitGuest=false;
@@ -104,6 +105,7 @@ struct Session {
                 if(arg=="--desk")replay=false;
                 dir=argv[++i];
             }
+            else if(arg=="--body"){body=true;touch=true;}
             else if(arg=="--tour"){tour=true;film=true;host=true;}
             else if(arg=="--profile")profile.enabled=true;
             else if(arg=="--ranked")ranked=true;
@@ -142,6 +144,8 @@ struct Session {
         SDL_free(folder);
 #endif
         if(dir.empty())throw std::runtime_error("Specify --out or --desk");
+        if(body && (!replay || relay_configured()))
+            throw std::runtime_error("--body requires offline replay");
         dir+="/";
         std::filesystem::create_directories(dir);
         if(profile.enabled)return profile.start(dir);
@@ -262,6 +266,41 @@ struct Session {
         }
         if(aimAge>start+duration+at(5))throw std::runtime_error("Release not accepted");
     }
+    // Look along the floor shadow and down to the boots, then walk up
+    // to the bar and sit. Use the same touch deltas as the handheld build.
+    bool inspectBody(const ObservedFrame &f){
+        if(f.state==Door)return false;
+        if(f.state!=Bar)throw std::runtime_error("Left the inn during body replay");
+        if(age==3)push(571,299,1);
+        if(age==4)push(939,204,0);
+        if(age==10)push(939,434,0);
+        if(age==17)push(939,544,0);
+        if(age==18)push(939,544,2);
+        if(age==25)push(140,530,1);
+        if(age==26)push(140,450,0);
+        if(age==38)push(140,450,2);
+        if(age==44)click(ui::interact);
+        if(age==59){
+            if(f.inn!=3)throw std::runtime_error("Body replay missed the bar stool");
+            click(ui::stand);
+        }
+        return age>=74;
+    }
+    const char* bodyFrame(const ObservedFrame &f){
+        if(f.state!=Bar)return nullptr;
+        switch(age){
+        case 7:return "body-level";
+        case 14:return "body-shadow";
+        case 22:return "body-feet";
+        case 28:return "body-step";
+        case 32:return "body-stride";
+        case 47:return "body-sitting";
+        case 56:return "body-seated";
+        case 65:return "body-rising";
+        case 72:return "body-standing";
+        default:return nullptr;
+        }
+    }
     // Follow the east aisle to the bar, then walk west past the south seats.
     // The stick delta takes the entrance heading (-0.88 rad) into account.
     void approach(bool online){
@@ -312,6 +351,10 @@ struct Session {
     bool before(const ObservedFrame &f){
         if(!replay)return desk();
         if(!frames)return false;
+        if(body){
+            if(f.state==Bar)age++;
+            return inspectBody(f);
+        }
         if(frames>at(480))throw std::runtime_error("Client stalled");
         // A casual host advances by 1/fps, regardless of GPU speed. Keep the
         // real relay on that clock. Never catch up by bursting old snapshots.
@@ -512,7 +555,7 @@ struct Session {
         }
         // The ranked referee owns simulation time.
         if(ranked && f.state!=Bar && f.state!=Door && f.state!=Walk)SDL_Delay(31);
-        auto name=snapshot(f);
+        auto name=body?bodyFrame(f):snapshot(f);
         if(profile.enabled){
             profile.present(f,frames,fps,name);
             frames++;
