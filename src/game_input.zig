@@ -8,7 +8,7 @@ pub fn walking(game: *const r.Game, locked: bool) bool {
 
 // Publish the visible buttons with their frame. generate.zig emits their
 // padded edges from ui.zig so a second finger needs no call into the game.
-pub const Button = enum(u5) { help, mute, language, pause, interact, back, reset, duo };
+pub const Button = enum(u5) { help, mute, language, pause, interact, back, reset, duo, skipStory };
 pub const anywhere = ~@as(u32, 0);
 pub fn bit(button: Button) u32 {
     return @as(u32, 1) << @backingInt(button);
@@ -22,7 +22,8 @@ pub fn menuMask(game: *const r.Game, board: *const r.Game, locked: bool) u32 {
         .welcome => {
             if (game.inn.mode != .floor) return anywhere;
             var mask = toolbar | bit(.language) | bit(.pause);
-            if (game.inn.nearby() != null) mask |= bit(.interact);
+            if (game.lesson.step != .off) mask |= bit(.skipStory);
+            if (game.inn.target(game.lesson.step) != null) mask |= bit(.interact);
             return mask;
         },
         .wait => {
