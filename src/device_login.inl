@@ -53,7 +53,8 @@ static NSURL *previousGameServer(NSURL *active, NSString *bundled, NSString *pre
 
 static NSString *loadDevice(NSURL *file,bool &unavailable);
 
-static NSURL *loginPath(NSURL *folder,NSURL *server,NSURL *previous) {
+static NSURL *loginPath(NSURL *folder,NSURL *server,NSURL *previous,bool *migrationUnavailable=nullptr) {
+    if(migrationUnavailable)*migrationUnavailable=false;
     NSURL *file=[folder URLByAppendingPathComponent:originKey(server)];
     struct stat st;
     if(!lstat(file.fileSystemRepresentation,&st) || errno!=ENOENT)return file;
@@ -65,16 +66,23 @@ static NSURL *loginPath(NSURL *folder,NSURL *server,NSURL *previous) {
     for(NSString *name in candidates) {
         if(![names containsObject:name])continue;
         NSURL *old=[folder URLByAppendingPathComponent:name];
-        bool unavailable;
-        if(!loadDevice(old,unavailable))return unavailable ? nil : file;
-        if(renamex_np(old.fileSystemRepresentation,file.fileSystemRepresentation,RENAME_EXCL) &&
-           errno!=EEXIST)return nil;
-        break;
+        struct stat oldSt;
+        if(lstat(old.fileSystemRepresentation,&oldSt) || !S_ISREG(oldSt.st_mode))continue;
+        bool candUnavailable=false;
+        if(loadDevice(old,candUnavailable)) {
+            if(!renamex_np(old.fileSystemRepresentation,file.fileSystemRepresentation,RENAME_EXCL) ||
+               errno==EEXIST)break;
+            if(errno==ENOENT)continue;
+            if(migrationUnavailable)*migrationUnavailable=true;
+            continue;
+        }
+        if(candUnavailable && migrationUnavailable)*migrationUnavailable=true;
     }
     return file;
 }
 
-static NSURL *loginFile() {
+static NSURL *loginFile(bool *migrationUnavailable=nullptr) {
+    if(migrationUnavailable)*migrationUnavailable=false;
     NSURL *server=endpoint();
     if(!server)return nil;
 #ifdef SHARDS_TEST
@@ -97,13 +105,15 @@ static NSURL *loginFile() {
     NSBundle *app=NSBundle.mainBundle;
     NSURL *previous=previousGameServer(server,[app objectForInfoDictionaryKey:@"ShardsOnlineURL"],
                                       [app objectForInfoDictionaryKey:@"ShardsPreviousOnlineURL"]);
-    return loginPath(folder,server,previous);
+    return loginPath(folder,server,previous,migrationUnavailable);
 }
 
 static NSString *loadDevice(NSURL *file,bool &unavailable) {
     unavailable=false;
     if(!file)return nil;
-    int fd=open(file.fileSystemRepresentation,O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
+    int fd;
+    do { fd=open(file.fileSystemRepresentation,O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK); }
+    while(fd<0 && errno==EINTR);
     if(fd<0) {
         unavailable=errno!=ENOENT;
         return nil;
@@ -113,9 +123,16 @@ static NSString *loadDevice(NSURL *file,bool &unavailable) {
     NSString *token=nil;
     if(!fstat(fd,&st) && S_ISREG(st.st_mode) && st.st_uid==geteuid() &&
        st.st_nlink==1 && (st.st_mode&077)==0 && st.st_size==sizeof(data)) {
-        if(read(fd,data,sizeof(data))==sizeof(data))
+        size_t got=0;
+        while(got<sizeof(data)) {
+            ssize_t n=read(fd,data+got,sizeof(data)-got);
+            if(n>0){got+=size_t(n);continue;}
+            if(n<0 && errno==EINTR)continue;
+            unavailable=true;
+            break;
+        }
+        if(got==sizeof(data))
             token=[[NSString alloc] initWithBytes:data length:sizeof(data) encoding:NSASCIIStringEncoding];
-        else unavailable=true;
     }
     close(fd);
     return validToken(token) ? token : nil;
@@ -125,9 +142,12 @@ static bool saveDevice(NSString *token) {
     if(!validToken(token))return false;
     NSURL *file=loginFile();
     if(!file)return false;
-    NSURL *temp=[file.URLByDeletingLastPathComponent URLByAppendingPathComponent:NSUUID.UUID.UUIDString];
+    NSURL *folder=file.URLByDeletingLastPathComponent;
+    NSURL *temp=[folder URLByAppendingPathComponent:NSUUID.UUID.UUIDString];
     const char *path=temp.fileSystemRepresentation;
-    int fd=open(path,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0600);
+    int fd;
+    do { fd=open(path,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0600); }
+    while(fd<0 && errno==EINTR);
     if(fd<0)return false;
     bool ok=[temp setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
 #if TARGET_OS_IPHONE
@@ -135,8 +155,29 @@ static bool saveDevice(NSString *token) {
                                              ofItemAtPath:temp.path error:nil];
 #endif
     // The only payload is a fixed-size ASCII grant. Never publish a short write.
-    ok=ok && write(fd,token.UTF8String,43)==43 && fsync(fd)==0;
-    if(close(fd)==0 && ok && !rename(path,file.fileSystemRepresentation))return true;
+    const char *bytes=token.UTF8String;
+    size_t written=0;
+    while(ok && written<43) {
+        ssize_t n=write(fd,bytes+written,43-written);
+        if(n>0){written+=size_t(n);continue;}
+        if(n<0 && errno==EINTR)continue;
+        ok=false;
+    }
+    if(ok) {
+        int synced;
+        do { synced=fsync(fd); } while(synced!=0 && errno==EINTR);
+        ok=synced==0;
+    }
+    if(close(fd)==0 && ok && !rename(path,file.fileSystemRepresentation)) {
+        int dirfd;
+        do { dirfd=open(folder.fileSystemRepresentation,O_RDONLY|O_DIRECTORY|O_CLOEXEC); }
+        while(dirfd<0 && errno==EINTR);
+        if(dirfd>=0) {
+            fsync(dirfd);
+            close(dirfd);
+        }
+        return true;
+    }
     unlink(path);
     return false;
 }

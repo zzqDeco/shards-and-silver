@@ -41,6 +41,7 @@ static void accountPost(NSString *op, NSDictionary *body, NSString *bearer,
     cfg.HTTPCookieStorage=nil;
     cfg.URLCache=nil;
     cfg.timeoutIntervalForRequest=12;
+    cfg.timeoutIntervalForResource=20;
     NSURLSession *connection=[NSURLSession sessionWithConfiguration:cfg delegate:[SSRelay new] delegateQueue:nil];
     [[connection dataTaskWithRequest:req completionHandler:^(NSData *data,NSURLResponse *response,NSError *error) {
         id value=data.length ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nullptr] : nil;
@@ -99,20 +100,25 @@ static void clearLogin() {
 // Keep a failed local removal retryable even after a successful server
 // revocation. A delayed HTTP completion must not reset another login.
 static NSString *pendingRemoval;
+static NSURL *pendingRemovalFile;
+static NSString *unrevokedBearer;
 static unsigned logoutAttempt;
 static void rejectLogin() {
     pendingRemoval=deviceToken && !forgetDevice(deviceToken) ? deviceToken : nil;
+    pendingRemovalFile=nil;
+    unrevokedBearer=nil;
     clearLogin();
     status=pendingRemoval ? ClearFailed : Ready;
 }
 
 extern "C" void account_restore() {
-    if(status==Restoring || playerSession || pendingRemoval)return;
-    NSURL *file=loginFile();
-    bool unavailable;
+    if(status==Restoring || status==Sending || playerSession || pendingRemoval || pendingRemovalFile)return;
+    bool migrationUnavailable=false;
+    NSURL *file=loginFile(&migrationUnavailable);
+    bool unavailable=false;
     deviceToken=loadDevice(file,unavailable);
     if(!deviceToken) {
-        status=unavailable ? RetryRestore : Ready;
+        status=(unavailable || migrationUnavailable) ? RetryRestore : Ready;
         return;
     }
     status=Restoring;
@@ -231,7 +237,7 @@ static void removeEditors() {
 }
 extern "C" void account_page(int mode) {
     if(mode<Login || mode>Recover)return;
-    if(status==Sending || status==Restoring || issuedCode || pendingRemoval)return;
+    if(status==Sending || status==Restoring || issuedCode || pendingRemoval || pendingRemovalFile)return;
     account_select(-1);
     setValue(editors[1],@"");
     setValue(editors[2],@"");
@@ -244,7 +250,7 @@ static Status rememberLogin() {
 }
 static void submitCredentials(NSString *name,NSString *password,NSString *code) {
     if(page<Login || page>Recover)return;
-    if(status==Sending || status==Restoring || playerSession || pendingRemoval)return;
+    if(status==Sending || status==Restoring || playerSession || pendingRemoval || pendingRemovalFile)return;
     if(!endpoint()){status=Offline;return;}
     name=[name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     NSCharacterSet *allowed=[NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"];
@@ -285,32 +291,63 @@ extern "C" void account_submit() {
     submitCredentials(value(editors[0]),value(editors[1]),value(editors[2]));
 }
 extern "C" void account_acknowledge() {
+    if(status==Sending || status==Restoring || pendingRemoval || pendingRemovalFile)return;
     removeEditors();
     status=issuedCode ? rememberLogin() : Ready;
     issuedCode=nil;
 }
 extern "C" void account_logout() {
     if(status==Sending || status==Restoring)return;
-    if(pendingRemoval){
-        if(!forgetDevice(pendingRemoval))return;
+    if(pendingRemoval || pendingRemovalFile) {
+        bool cleared=pendingRemoval ? forgetDevice(pendingRemoval)
+                                    : (unlink(pendingRemovalFile.fileSystemRepresentation)==0 || errno==ENOENT);
+        if(!cleared)return;
         pendingRemoval=nil;
+        pendingRemovalFile=nil;
+        if(unrevokedBearer) {
+            NSString *bearer=unrevokedBearer;
+            unrevokedBearer=nil;
+            const unsigned attempt=++logoutAttempt;
+            status=LogoutUnconfirmed;
+            accountPost(@"logout",@{},bearer,^(NSInteger http,NSDictionary *) {
+                if(attempt==logoutAttempt && status==LogoutUnconfirmed && (http==204 || http==401))status=Ready;
+            });
+            return;
+        }
         status=Ready;
         return;
     }
     if(status==RetryRestore && !deviceToken) {
         // A previously unreadable file may have become accessible.
-        bool unavailable;
+        bool unavailable=false;
         NSURL *file=loginFile();
         deviceToken=loadDevice(file,unavailable);
-        if(unavailable || !file)return;
+        if(!deviceToken) {
+            if(file && unlink(file.fileSystemRepresentation)!=0 && errno!=ENOENT) {
+                clearLogin();
+                pendingRemovalFile=file;
+                status=ClearFailed;
+                return;
+            }
+            rejectLogin();
+            status=Ready;
+            return;
+        }
     }
     NSString *bearer=deviceToken ?: playerSession;
     rejectLogin();
     if(!bearer)return;
     const unsigned attempt=++logoutAttempt;
-    if(!pendingRemoval)status=LogoutUnconfirmed;
+    if(pendingRemoval) {
+        unrevokedBearer=bearer;
+        accountPost(@"logout",@{},bearer,^(NSInteger http,NSDictionary *) {
+            if(attempt==logoutAttempt && (http==204 || http==401))unrevokedBearer=nil;
+        });
+        return;
+    }
+    status=LogoutUnconfirmed;
     accountPost(@"logout",@{},bearer,^(NSInteger http,NSDictionary *) {
-        if(attempt==logoutAttempt && status==LogoutUnconfirmed && http==204)status=Ready;
+        if(attempt==logoutAttempt && status==LogoutUnconfirmed && (http==204 || http==401))status=Ready;
     });
 }
 

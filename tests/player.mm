@@ -53,6 +53,13 @@ static void privateFile(){
     require([loadDevice(file,unavailable) isEqual:deviceToken] && ![playerSession isEqual:deviceToken],"device token only");
 }
 
+static void writeRawFile(NSURL *file,const char *bytes,size_t len) {
+    int fd=open(file.fileSystemRepresentation,O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC|O_NOFOLLOW,0600);
+    require(fd>=0,"create test fixture");
+    if(len)require(write(fd,bytes,len)==ssize_t(len),"write test fixture");
+    require(close(fd)==0,"close test fixture");
+}
+
 static void gatewayTransition(NSString *fixture) {
     NSString *current=@"wss://game.example:9445/shards/v1/play";
     NSString *previous=@"wss://game.example/shards/v1/play";
@@ -83,9 +90,35 @@ static void gatewayTransition(NSString *fixture) {
     require([loginPath(testLoginRoot,target,source) isEqual:to] &&
             [loadDevice(to,unavailable) isEqual:fixture],"new login takes priority");
     require(!rename(to.fileSystemRepresentation,original.fileSystemRepresentation),"restore fixture");
-    loginPath(testLoginRoot,target,source);
-    require(!lstat(from.fileSystemRepresentation,&after) && S_ISLNK(after.st_mode),"refuse linked source");
+    bool migUnavail=true;
+    require([loginPath(testLoginRoot,target,source,&migUnavail) isEqual:to] && !migUnavail,"symlink legacy keeps destination");
+    require(!lstat(from.fileSystemRepresentation,&after) && S_ISLNK(after.st_mode) &&
+            access(to.fileSystemRepresentation,F_OK)!=0,"refuse linked source");
     unlink(from.fileSystemRepresentation);
+
+    // Corrupt/0-byte legacyName(server) must be skipped so valid originKey(previous) migrates.
+    NSURL *corruptLegacy=[testLoginRoot URLByAppendingPathComponent:legacyName(target)];
+    writeRawFile(corruptLegacy,"",0);
+    require(!rename(original.fileSystemRepresentation,from.fileSystemRepresentation),"stage originKey previous");
+    migUnavail=true;
+    require([loginPath(testLoginRoot,target,source,&migUnavail) isEqual:to] && !migUnavail,"skip 0-byte legacy to originKey previous");
+    require([loadDevice(to,unavailable) isEqual:fixture] &&
+            access(from.fileSystemRepresentation,F_OK)!=0,"migrated originKey previous past 0-byte legacy");
+    unlink(corruptLegacy.fileSystemRepresentation);
+
+    // Corrupt legacyName(server) and 0-byte originKey(previous) must be skipped so valid legacyName(previous) migrates.
+    NSURL *oldLegacy=[testLoginRoot URLByAppendingPathComponent:legacyName(source)];
+    NSString *badToken=[@"!" stringByPaddingToLength:43 withString:@"!" startingAtIndex:0];
+    writeRawFile(corruptLegacy,badToken.UTF8String,43);
+    writeRawFile(from,"",0);
+    require(!rename(to.fileSystemRepresentation,oldLegacy.fileSystemRepresentation),"stage legacyName previous");
+    migUnavail=true;
+    require([loginPath(testLoginRoot,target,source,&migUnavail) isEqual:to] && !migUnavail,"skip corrupt candidates to legacyName previous");
+    require([loadDevice(to,unavailable) isEqual:fixture] &&
+            access(oldLegacy.fileSystemRepresentation,F_OK)!=0,"migrated legacyName previous");
+    unlink(corruptLegacy.fileSystemRepresentation);
+    unlink(from.fileSystemRepresentation);
+    require(!rename(to.fileSystemRepresentation,original.fileSystemRepresentation),"restore fixture after candidate loop");
 }
 
 static void storageTransitions(){
@@ -114,6 +147,83 @@ static void storageTransitions(){
     testLoginRoot=dir;
     account_logout();
     require(status==Ready && access(file.fileSystemRepresentation,F_OK)!=0 && errno==ENOENT,"retry removal");
+
+    // A symlink legacy file must not break loginFile() or cause SaveFailed lockout.
+    NSURL *symLegacy=[dir URLByAppendingPathComponent:legacyName(endpoint())];
+    require(!symlink("/dev/null",symLegacy.fileSystemRepresentation),"stage symlink legacy");
+    bool migUnavail=true;
+    NSURL *dest=loginFile(&migUnavail);
+    require(dest!=nil && !migUnavail,"symlink legacy does not fail loginFile");
+    struct stat st;
+    require(!lstat(symLegacy.fileSystemRepresentation,&st) && S_ISLNK(st.st_mode) &&
+            access(dest.fileSystemRepresentation,F_OK)!=0,"symlink legacy not migrated");
+    require(saveDevice(fixture),"saveDevice succeeds despite symlink legacy");
+    bool unavail=true;
+    require([loadDevice(dest,unavail) isEqual:fixture] && !unavail,"saved token readable alongside symlink legacy");
+    unlink(dest.fileSystemRepresentation);
+    unlink(symLegacy.fileSystemRepresentation);
+
+    // Locked/unreadable legacy candidate sets migrationUnavailable -> account_restore enters RetryRestore.
+    NSURL *lockedDir=[dir URLByAppendingPathComponent:@"locked-legacy"];
+    testLoginRoot=lockedDir;
+    require(saveDevice(fixture),"stage token for locked legacy");
+    NSURL *lockedDest=loginFile();
+    NSURL *lockedLegacy=[lockedDir URLByAppendingPathComponent:legacyName(endpoint())];
+    require(!rename(lockedDest.fileSystemRepresentation,lockedLegacy.fileSystemRepresentation),"move to legacy");
+    require(!chmod(lockedLegacy.fileSystemRepresentation,0000),"lock legacy candidate");
+    migUnavail=false;
+    require([loginFile(&migUnavail) isEqual:lockedDest] && migUnavail,"locked legacy sets migrationUnavailable");
+    clearLogin();
+    status=Ready;
+    account_restore();
+    require(status==RetryRestore && !playerSession && !deviceToken,"locked legacy triggers RetryRestore");
+    require(!chmod(lockedLegacy.fileSystemRepresentation,0600),"unlock legacy candidate");
+    migUnavail=true;
+    require([loginFile(&migUnavail) isEqual:lockedDest] && !migUnavail,"unlocked legacy migrates");
+    require([loadDevice(lockedDest,unavail) isEqual:fixture] && !unavail,"unlocked legacy token intact");
+    unlink(lockedDest.fileSystemRepresentation);
+    rmdir(lockedDir.fileSystemRepresentation);
+
+    // RetryRestore on an unreadable 0000 token file must not deadlock Switch account (account_logout).
+    NSURL *unreadableDir=[dir URLByAppendingPathComponent:@"unreadable-token"];
+    testLoginRoot=unreadableDir;
+    require(saveDevice(fixture),"stage unreadable token");
+    NSURL *unreadableFile=loginFile();
+    require(!chmod(unreadableFile.fileSystemRepresentation,0000),"make token unreadable");
+    clearLogin();
+    status=Ready;
+    account_restore();
+    require(status==RetryRestore && !playerSession && !deviceToken,"unreadable token enters RetryRestore");
+    account_logout();
+    require(status==Ready && !playerSession && !deviceToken && !pendingRemoval && !pendingRemovalFile,
+            "switch account escapes RetryRestore deadlock");
+    require(access(unreadableFile.fileSystemRepresentation,F_OK)!=0 && errno==ENOENT,
+            "unreadable token file unlinked");
+
+    // If directory permissions block unlink during RetryRestore switch, ClearFailed retries cleanly.
+    require(saveDevice(fixture),"stage stuck unreadable token");
+    require(!chmod(unreadableFile.fileSystemRepresentation,0000),"make stuck token unreadable");
+    clearLogin();
+    status=Ready;
+    account_restore();
+    require(status==RetryRestore && !deviceToken,"stuck token enters RetryRestore");
+    require(!chmod(unreadableDir.fileSystemRepresentation,0500),"freeze directory for unlink failure");
+    account_logout();
+    require(status==ClearFailed && pendingRemovalFile!=nil && !pendingRemoval,"failed unlink enters ClearFailed");
+    account_page(Register);
+    account_acknowledge();
+    account_restore();
+    require(status==ClearFailed && page==Login,"guards preserve ClearFailed");
+    require(!chmod(unreadableDir.fileSystemRepresentation,0700),"thaw directory for retry");
+    account_logout();
+    require(status==Ready && !pendingRemovalFile &&
+            access(unreadableFile.fileSystemRepresentation,F_OK)!=0 && errno==ENOENT,
+            "ClearFailed retry unlinks unreadable token");
+    rmdir(unreadableDir.fileSystemRepresentation);
+
+    testLoginRoot=dir;
+    clearLogin();
+    status=Ready;
 }
 
 int main(int argc,char **argv){
@@ -172,6 +282,53 @@ int main(int argc,char **argv){
         require(!account_signed_in(),"local logout");
         expectStatus(Ready);
         profile('P',0,-1,false);
+        // ClearFailed retry after failed offline /logout must still revoke on server once permissions return.
+        account_page(Login);
+        submitCredentials(@"probe",password,nil);
+        expectStatus(Ready);
+        privateFile();
+        NSString *stuckToken=deviceToken;
+        NSURL *stuckFile=loginFile();
+        NSString *realURL=NSProcessInfo.processInfo.environment[@"SHARDS_ONLINE_URL"];
+        require(!chmod(testLoginRoot.fileSystemRepresentation,0000),"lock login directory");
+        setenv("SHARDS_ONLINE_URL","ws://127.0.0.1:1/shards/v1/play",1);
+        account_logout();
+        require(status==ClearFailed && [pendingRemoval isEqual:stuckToken] && [unrevokedBearer isEqual:stuckToken],
+                "offline ClearFailed retains unrevoked bearer");
+        for(int i=0;i<25;i++)pump();
+        require(status==ClearFailed && [unrevokedBearer isEqual:stuckToken],
+                "failed offline logout preserves unrevoked bearer");
+        setenv("SHARDS_ONLINE_URL",realURL.UTF8String,1);
+        require(!chmod(testLoginRoot.fileSystemRepresentation,0700),"restore login directory permissions");
+        account_logout();
+        require(status==LogoutUnconfirmed && !pendingRemoval && !unrevokedBearer &&
+                access(stuckFile.fileSystemRepresentation,F_OK)!=0 && errno==ENOENT,
+                "ClearFailed retry deletes file and dispatches logout");
+        expectStatus(Ready);
+        require(saveDevice(stuckToken),"stage token to verify revocation");
+        account_restore();
+        expectStatus(Ready);
+        require(!account_signed_in() && access(stuckFile.fileSystemRepresentation,F_OK)!=0 && errno==ENOENT,
+                "ClearFailed retry revoked token on server");
+
+        // ClearFailed with an online server revokes in the background while staying in ClearFailed until unlinked.
+        account_page(Login);
+        submitCredentials(@"probe",password,nil);
+        expectStatus(Ready);
+        privateFile();
+        stuckToken=deviceToken;
+        stuckFile=loginFile();
+        require(!chmod(testLoginRoot.fileSystemRepresentation,0500),"make directory read-only");
+        account_logout();
+        require(status==ClearFailed && [pendingRemoval isEqual:stuckToken],"online ClearFailed preserves local retry");
+        for(int i=0;i<200 && unrevokedBearer;i++)pump();
+        require(status==ClearFailed && !unrevokedBearer,"background logout cleared unrevoked bearer");
+        require(!chmod(testLoginRoot.fileSystemRepresentation,0700),"restore directory write permission");
+        account_logout();
+        require(status==Ready && !pendingRemoval &&
+                access(stuckFile.fileSystemRepresentation,F_OK)!=0 && errno==ENOENT,
+                "ClearFailed retry finishes Ready when already revoked");
+
         account_page(Login);
         submitCredentials(@"probe",password,nil);
         expectStatus(Ready);
