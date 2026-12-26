@@ -1,9 +1,8 @@
 ## What's new
 
-- Play **Crest** and four-player **Riichi East** (Jade Court and Ember Court) online in Casual and Ranked tables, or host both games locally on Table II over LAN.
-- Explore the Blender-authored 3D tavern with updated room geometry, lighting, character motion, crests, tiles and stereo ambience shared across Mac and iPhone.
-- Connect through the dedicated `:9445` game gateway with remembered sign-in across app and server restarts. Each device stores its own revocable token, with same-host `:443 -> :9445` login migration support.
-- Ranked reconnects wait for a fresh board, preserve queue order on admission disconnects and keep settled ratings across late results.
+- **First Snow tutorial & puzzles** — Guided first visit from the winter street door into the tavern through three live Jolt physics puzzles with spatial tankard and laughter audio, keeper and guest performances, and per-account local checkpoints.
+- **Carved 34-tile Riichi East on the tavern table** — Play four-player Riichi East directly on the tavern oak table with 34 engraved tiles, direct tile picking, animated draws/discards/melds, positional tile sound, a 10-second call window with an adjacent countdown bar, and unified single-table selection across LAN, Casual, and Ranked while preserving legacy invitations and seat keys.
+- **Gateway, login & runtime hardening** — Connect through the dedicated `:9445` game gateway with `:443 -> :9445` remembered-login migration and hardened device-token durability; includes Vulkan blocker-pass culling, carved-tile shadow/LOD optimizations, yakuman & cutoff wire hardening, and 120s ranked reconnect grace across Mac and iPhone.
 
 ## Play
 
