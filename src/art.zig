@@ -207,15 +207,19 @@ fn dye(paint: u32, tint: u32) u32 {
 }
 
 pub fn tinted(t: d.T, id: Id, rgb: u32) void {
-    emit(t, id, rgb, null);
+    emit(t, id, rgb, null, color | shadow);
+}
+
+pub fn colorOnly(t: d.T, id: Id, rgb: u32) void {
+    emit(t, id, rgb, null, color);
 }
 
 pub fn flex(t: d.T, id: Id, other: d.T, gradient: V, bias: f32) void {
-    emit(t, id, 0xffffff, .{ .other = other, .gradient = gradient, .bias = bias });
+    emit(t, id, 0xffffff, .{ .other = other, .gradient = gradient, .bias = bias }, color | shadow);
 }
 
-fn emit(t: d.T, id: Id, rgb: u32, skin: ?Skin) void {
-    if (collecting and !immediate) return submit(t, id, rgb, skin, color | shadow);
+fn emit(t: d.T, id: Id, rgb: u32, skin: ?Skin, channels: usize) void {
+    if (collecting and !immediate) return submit(t, id, rgb, skin, channels);
     // Per-vertex effects and geometry probes share the actual indexed bank.
     const x = d.cross(t.y, t.z);
     const normal = (d.T{ .x = x, .y = d.cross(t.z, t.x), .z = d.cross(t.x, t.y) }).scale(if (d.dot(x, t.x) < 0) -1 else 1);

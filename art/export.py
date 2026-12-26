@@ -1,11 +1,12 @@
-"""Export the currently open art/*.blend in Blender 4.5 with Run Script."""
+"""Export a game .blend in Blender 4.5 with Run Script."""
 from pathlib import Path
 import bpy
 
 path = Path(bpy.data.filepath)
-if path.parent.name != 'art' or path.suffix != '.blend':
+if path.parent.name == 'art' and path.suffix == '.blend':
+    output = path.parents[1] / 'src/art' / (path.stem + '.glb')
+else:
     raise ValueError("Save the source in art/ before export")
-output = path.parents[1] / 'src/art' / (path.stem + '.glb')
 scene = bpy.context.scene
 scene.frame_set(scene.frame_start)
 bpy.ops.export_scene.gltf(

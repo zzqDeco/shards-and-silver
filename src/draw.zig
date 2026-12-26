@@ -271,8 +271,8 @@ pub fn project(p: V) Point {
 pub fn packedColor(c: u32, alpha: u32) u32 {
     return ((c & 255) << 16) | (c & 0xff00) | ((c >> 16) & 255) | (alpha << 24);
 }
-pub const Mat = enum(u8) { flat, wood, metal, lit, ink, beam, stone, leather, cloth, wax, silver, ember, oak, brass, foam, plaster, inlay, pane };
-fn put(p: V, n: V, c: u32, k: f32) void {
+pub const Mat = enum(u8) { flat, wood, metal, lit, ink, beam, stone, leather, cloth, wax, silver, ember, oak, brass, foam, plaster, inlay, pane, bone, enamel };
+pub fn put(p: V, n: V, c: u32, k: f32) void {
     if (scene.out.count == vertexLimit) {
         scene.out.failure = "Scene exceeds the vertex buffer";
         return;
