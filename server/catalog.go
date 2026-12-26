@@ -11,16 +11,15 @@ const randomTable byte = 255
 const tableCount = 4
 
 type tableEntry struct {
-	gameID, mapID, source, rules string
-	ruleVersion, builtin         byte
-	lan, casual, ranked          bool
+	gameID, source string
+	casual, ranked bool
 }
 
 var tableCatalog = [tableCount]tableEntry{
-	{"crest", "gatehouse", "official", "crest_three_rounds", 1, 0, true, true, true},
-	{"crest", "twin_span", "official", "crest_three_rounds", 1, 1, true, true, true},
-	{"riichi", "jade_court", "official", "riichi_east", 1, 2, true, true, true},
-	{"riichi", "ember_court", "official", "riichi_east", 1, 3, true, true, true},
+	{"crest", "official", true, true},
+	{"crest", "official", true, true},
+	{"riichi", "official", true, true},
+	{"riichi", "official", true, true},
 }
 
 func tableInfo(key byte) tableEntry {
@@ -28,10 +27,6 @@ func tableInfo(key byte) tableEntry {
 		return tableEntry{}
 	}
 	return tableCatalog[key]
-}
-
-func builtinTable(key byte) (byte, bool) {
-	return tableInfo(key).builtin, key < tableCount
 }
 
 func isRiichi(key byte) bool    { return tableInfo(key).gameID == "riichi" }

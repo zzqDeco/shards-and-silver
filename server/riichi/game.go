@@ -453,8 +453,16 @@ func (g *Game) end(res ResultInfo) {
 	repeat := (res.Winners|res.Tenpai)&(1<<g.Dealer) != 0
 	done := !repeat && g.Hand == 3
 	if done && g.Sticks > 0 {
-		// Any unclaimed pool goes to the highest score, then lowest seat ID.
-		leader := slices.Index(g.Scores[:], slices.Max(g.Scores[:]))
+		// Any unclaimed pool goes to the highest score, breaking ties by
+		// starting seat wind order (initial East, South, West, North).
+		startEast := (g.Dealer - g.Hand + 4) % 4
+		leader := startEast
+		for off := 1; off < 4; off++ {
+			seat := (startEast + off) % 4
+			if g.Scores[seat] > g.Scores[leader] {
+				leader = seat
+			}
+		}
 		g.Scores[leader] += 1000 * g.Sticks
 		g.Sticks = 0
 	}

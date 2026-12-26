@@ -21,20 +21,25 @@ type Table struct {
 	Completed                   [4]int32
 	recap                       bool
 	Dirty                       bool
+	DirtySeats                  byte
 }
 
 func Deal(key byte, now time.Time) *Table {
-	t := &Table{key: key, Game: New(), readyAt: now, Completed: [4]int32{25000, 25000, 25000, 25000}, Dirty: true}
+	t := &Table{key: key, Game: New(), readyAt: now, Completed: [4]int32{25000, 25000, 25000, 25000}, Dirty: true, DirtySeats: 0x0f}
 	t.deadline = now.Add(20 * time.Second)
 	return t
 }
 
-func (t *Table) changed(serial, result uint32, now time.Time) {
+func (t *Table) changed(actor int, serial, result uint32, now time.Time) {
 	g := t.Game
 	t.Dirty = true
 	if g.Serial == serial && !g.IsDone() {
+		// Partial Phase 'r' reply: only refresh the replying seat so
+		// opponents cannot observe when others answer a claim prompt.
+		t.DirtySeats |= 1 << actor
 		return
-	} // partial response
+	}
+	t.DirtySeats = 0x0f
 	t.readyAt = now
 	if result != g.LastResult.Serial {
 		for i, v := range g.Scores {
@@ -64,16 +69,18 @@ func (t *Table) Move(i int, b []byte, now time.Time) bool {
 	if g.Apply(i, b[16], b[17]) != nil {
 		return false
 	}
-	t.changed(s, r, now)
+	t.changed(i, s, r, now)
 	return true
 }
 
 // A disconnected player never blocks unrelated turns or claims. Timeout
 // discards the drawn tile (or a legal discard after calling) or declines a call.
-func (t *Table) Advance(now time.Time, absent uint8, missing [4]time.Time, turnWait time.Duration) {
+// Returns the bitmask of connected seats whose turn timer ('d' phase) expired.
+func (t *Table) Advance(now time.Time, absent uint8, missing [4]time.Time, turnWait time.Duration) (timedOut byte) {
 	if t.recap && !now.Before(t.readyAt) {
 		t.recap = false
 		t.Dirty = true
+		t.DirtySeats = 0x0f
 	}
 	g := t.Game
 	serial, result := g.Serial, g.LastResult.Serial
@@ -94,13 +101,18 @@ func (t *Table) Advance(now time.Time, absent uint8, missing [4]time.Time, turnW
 		if now.Before(end) {
 			continue
 		}
+		phase := g.Phase
 		if g.Timeout(i) == nil {
-			t.changed(serial, result, now)
+			if phase == 'd' && absent&(1<<i) == 0 {
+				timedOut |= 1 << i
+			}
+			t.changed(i, serial, result, now)
 		}
 		if g.Serial != serial {
 			break
 		}
 	}
+	return timedOut
 }
 
 func tenths(d time.Duration) uint16 {
@@ -116,8 +128,8 @@ func (t *Table) Packet(i int, final bool, now time.Time) []byte {
 	b[3] = t.key
 	le.PutUint32(b[4:], g.Serial)
 	b[8], b[9], b[10], b[11] = g.Phase, byte(g.Actor), byte(g.Dealer), byte(g.Hand)
-	b[12], b[13], b[14], b[15], b[16] = byte(g.Honba), byte(g.Sticks), byte(g.Remaining), g.Last, 255
-	if i == g.Actor && g.Phase == 'd' {
+	b[12], b[13], b[14], b[15], b[16] = byte(min(max(g.Honba, 0), 255)), byte(min(max(g.Sticks, 0), 255)), byte(g.Remaining), g.Last, NoTile
+	if !final && i == g.Actor && g.Phase == 'd' {
 		b[16] = g.Draw
 	}
 	if g.Furiten(i) {
@@ -164,6 +176,9 @@ func (t *Table) Packet(i int, final bool, now time.Time) []byte {
 		le.PutUint32(b[32+4*seat:], uint32(v))
 		if !final || g.IsDone() {
 			le.PutUint32(b[48+4*seat:], uint32(g.LastResult.Delta[seat]))
+			res := g.LastResult.Results[seat]
+			b[28+seat] = byte(min(max(res.Yakuman, 0), 255))
+			b[76+seat], b[80+seat] = byte(min(max(res.Han, 0), 255)), byte(min(max(res.Fu, 0), 255))
 		}
 		if g.Riichi[seat] {
 			b[64+seat] = 1
@@ -172,8 +187,6 @@ func (t *Table) Packet(i int, final bool, now time.Time) []byte {
 		for _, v := range g.Hands[seat] {
 			b[72+seat] += v
 		}
-		res := g.LastResult.Results[seat]
-		b[76+seat], b[80+seat] = byte(res.Han), byte(res.Fu)
 		for j, x := range g.Rivers[seat] {
 			if g.Called[seat][j] {
 				x |= 128
@@ -188,12 +201,29 @@ func (t *Table) Packet(i int, final bool, now time.Time) []byte {
 	return b
 }
 
-// Due coalesces moves and refreshes the countdown once per second.
-func (t *Table) Due(now time.Time) bool {
-	if !t.Dirty && now.Sub(t.lastSent) < time.Second {
-		return false
+// DueMask returns the bitmask of seats due for a packet, coalescing moves and
+// refreshing all seats' countdowns once per second without delaying 1 Hz ticks
+// when a single seat sends a partial Phase 'r' reply.
+func (t *Table) DueMask(now time.Time) byte {
+	mask := t.DirtySeats
+	if t.Dirty && mask == 0 {
+		mask = 0x0f
+	}
+	if now.Sub(t.lastSent) >= time.Second {
+		mask = 0x0f
+	}
+	if mask == 0 {
+		return 0
 	}
 	t.Dirty = false
-	t.lastSent = now
-	return true
+	t.DirtySeats = 0
+	if mask == 0x0f {
+		t.lastSent = now
+	}
+	return mask
+}
+
+// Due coalesces moves and refreshes the countdown once per second.
+func (t *Table) Due(now time.Time) bool {
+	return t.DueMask(now) != 0
 }

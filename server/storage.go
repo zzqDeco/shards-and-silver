@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 )
 
 type snapshotFile struct {
@@ -226,10 +228,36 @@ func (v *ledger) consistent(state season) bool {
 	return len(holds) == 0 && len(refunds) == 0 && len(awards) == 0
 }
 
+var (
+	pendingMu     sync.Mutex
+	activePending = map[string]struct{}{}
+)
+
+func cleanPending(dir string) {
+	dir = filepath.Clean(dir)
+	pendingMu.Lock()
+	defer pendingMu.Unlock()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), ".pending-") || !e.Type().IsRegular() {
+			continue
+		}
+		full := filepath.Join(dir, e.Name())
+		if _, busy := activePending[full]; busy {
+			continue
+		}
+		_ = os.Remove(full)
+	}
+}
+
 func loadStandings(path string) (*standings, error) {
 	s := &standings{path: path}
-	b, err := os.ReadFile(path)
+	b, err := readPage(path)
 	if errors.Is(err, os.ErrNotExist) {
+		cleanPending(filepath.Dir(path))
 		s.Ratings = map[string]rating{}
 		s.Receipts = map[uint64]receipt{}
 		return s, nil
@@ -238,6 +266,9 @@ func loadStandings(path string) (*standings, error) {
 		return nil, err
 	}
 	s.season, err = decodeSnapshot(b, path, false)
+	if err == nil {
+		cleanPending(filepath.Dir(path))
+	}
 	return s, err
 }
 
@@ -249,11 +280,22 @@ func writeState(path string, data []byte, replace bool, syncDir func(*os.File) e
 		return false, err
 	}
 	defer dir.Close()
-	f, err := os.CreateTemp(dir.Name(), ".pending-*")
+	dirPath := filepath.Clean(dir.Name())
+	pendingMu.Lock()
+	f, err := os.CreateTemp(dirPath, ".pending-*")
+	if err == nil {
+		activePending[f.Name()] = struct{}{}
+	}
+	pendingMu.Unlock()
 	if err != nil {
 		return false, err
 	}
-	defer os.Remove(f.Name())
+	defer func() {
+		os.Remove(f.Name())
+		pendingMu.Lock()
+		delete(activePending, f.Name())
+		pendingMu.Unlock()
+	}()
 	if _, err = f.Write(data); err == nil {
 		err = f.Sync()
 	}
@@ -275,21 +317,20 @@ func writeState(path string, data []byte, replace bool, syncDir func(*os.File) e
 	return true, syncDir(dir)
 }
 
-func (s *standings) commit(next season) error {
-	return s.commitWithSync(next, (*os.File).Sync)
+func (s *standings) commit(next season) (bool, error) {
+	return s.commitWithSync(next, s.dirSync())
 }
 
-func (s *standings) commitWithSync(next season, syncDir func(*os.File) error) error {
+func (s *standings) commitWithSync(next season, syncDir func(*os.File) error) (published bool, err error) {
 	if s.failed != nil {
-		return s.failed
+		return false, s.failed
 	}
-	if err := next.sealPages(s.path, syncDir); err != nil {
-		s.failed = err
-		return err
+	if err = next.sealPages(s.path, syncDir); err != nil {
+		s.setFailed(err)
+		return false, err
 	}
 	b, err := encodeSeason(next)
 	if err == nil {
-		var published bool
 		published, err = writeState(s.path, b, true, syncDir)
 		if published {
 			// Rename has already changed the visible inode. A directory
@@ -297,8 +338,10 @@ func (s *standings) commitWithSync(next season, syncDir func(*os.File) error) er
 			s.season = next
 		}
 	}
-	s.failed = err
-	return err
+	if err != nil {
+		s.setFailed(err)
+	}
+	return published, err
 }
 
 // Snapshot and restore never replace an existing destination. An online

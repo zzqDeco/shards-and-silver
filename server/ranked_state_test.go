@@ -1,11 +1,19 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"log"
+	"math/bits"
 	"os"
 	"strconv"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"shards-and-silver/relay/riichi"
 )
 
 func rankedPeer(id string, offer uint64) *player {
@@ -324,5 +332,266 @@ func TestRankedTimeoutCommitAndReplay(t *testing.T) {
 	l.leave(old)
 	if seat := l.seatFor("0"); seat == nil || seat.Match != 2 || len(players[0].out) != 0 {
 		t.Fatal("receipt socket affected new table")
+	}
+}
+
+func TestCrestTurnGraceCappedAt45s(t *testing.T) {
+	l, c := aimingTable()
+	c.frame = nil
+	frame := make([]byte, snapshotBytes)
+	frame[0], frame[28] = seats, 4
+	l.publish(c, frame)
+	rem := time.Until(c.deadline)
+	if rem < 40*time.Second || rem > crestTurnGrace+time.Second {
+		t.Fatalf("default Crest turn deadline = %v, want ~%v", rem, crestTurnGrace)
+	}
+	l.grace = 100 * time.Millisecond
+	next := make([]byte, snapshotBytes)
+	next[0], next[28], next[32] = seats, 4, 1
+	l.publish(c, next)
+	rem = time.Until(c.deadline)
+	if rem <= 0 || rem > 250*time.Millisecond {
+		t.Fatalf("short test grace override not respected: %v", rem)
+	}
+}
+
+type countingAccounts struct {
+	accounts
+	authCalls atomic.Int32
+}
+
+func (c *countingAccounts) authorize(ctx context.Context, id uint64, layout byte, ids [seats]string, offers [seats]uint64) error {
+	c.authCalls.Add(1)
+	return c.accounts.authorize(ctx, id, layout, ids, offers)
+}
+
+func TestPreSeatingDropSkipsAllocateAndAuthorize(t *testing.T) {
+	for _, layout := range []byte{0, 2} {
+		a := testHouse(t, demoRules)
+		ids, offers := group(t, a)
+		counted := &countingAccounts{accounts: a}
+		l := newLeague(context.Background(), counted, a.book, "/nonexistent-referee")
+		c := &contest{layout: layout, ids: ids, offers: offers, wake: make(chan struct{}, 1)}
+		for i := range seats - 1 {
+			c.peers[i] = rankedPeer(ids[i], offers[i])
+			c.peers[i].seat = i + 1
+		}
+		// Seat 3 dropped before l.run starts.
+		l.active = c
+		l.running.Add(1)
+		l.run(c)
+		if a.book.Next != 0 || counted.authCalls.Load() != 0 {
+			t.Fatalf("layout %d: pre-seating drop still allocated (%d) or authorized (%d)", layout, a.book.Next, counted.authCalls.Load())
+		}
+		if l.active != nil || len(l.line) != seats-1 {
+			t.Fatalf("layout %d: surviving peers not requeued (len=%d)", layout, len(l.line))
+		}
+	}
+}
+
+func TestFinishPublishedSyncErrorDoesNotCancelOrLogRefundPending(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		layout byte
+	}{
+		{"crest", 0},
+		{"riichi", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := testHouse(t, demoRules)
+			ids, offers := group(t, a)
+			id, err := a.book.allocate()
+			if err != nil || a.authorize(context.Background(), id, tc.layout, ids, offers) != nil {
+				t.Fatal("setup admission failed")
+			}
+			l := newLeague(context.Background(), a, a.book, "")
+			c := &contest{id: id, layout: tc.layout, ids: ids, offers: offers}
+			for i := range seats {
+				c.peers[i] = rankedPeer(ids[i], offers[i])
+			}
+			var final *rankedTick
+			if isRiichi(tc.layout) {
+				c.tiles = dealTiles(tc.layout, time.Now())
+				final = &rankedTick{}
+			} else {
+				frame := make([]byte, snapshotBytes)
+				frame[0], frame[28] = seats, 7
+				le.PutUint32(frame[64:], 9)
+				le.PutUint32(frame[68:], 6)
+				le.PutUint32(frame[72:], 3)
+				final = &rankedTick{frame: frame}
+			}
+			l.active = c
+			a.book.syncDir = func(*os.File) error { return errors.New("simulated syncDir failure") }
+
+			var logBuf bytes.Buffer
+			prevOut := log.Writer()
+			log.SetOutput(&logBuf)
+			l.finish(c, id, final)
+			log.SetOutput(prevOut)
+
+			if strings.Contains(logBuf.String(), "ranked refund pending") {
+				t.Fatalf("falsely logged refund pending after published settlement: %s", logBuf.String())
+			}
+			if !a.book.failedAtomic.Load() {
+				t.Fatal("failedAtomic not latched")
+			}
+			disk, err := loadStandings(a.book.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := disk.Receipts[id]; !ok || disk.Ledger.Admissions[id].Status != "distributed" {
+				t.Fatal("published settlement missing or wrongly refunded on disk")
+			}
+		})
+	}
+}
+
+func advanceGameToFinalDiscard(t *testing.T, g *riichi.Game) (actor int, discard byte) {
+	t.Helper()
+	for step := range 10000 {
+		if g.IsDone() {
+			t.Fatal("game finished before reaching final discard")
+		}
+		if g.Hand == 3 && g.Remaining == 0 && g.Phase == 'd' && !riichi.Tenpai(g.Hands[g.Dealer], g.Melds[g.Dealer]) {
+			for _, a := range g.Actions(g.Actor) {
+				if a.Kind == 'd' {
+					return g.Actor, a.Tile
+				}
+			}
+		}
+		seat := bits.TrailingZeros8(g.Pending)
+		if err := g.Timeout(seat); err != nil {
+			t.Fatalf("step %d timeout failed: %v", step, err)
+		}
+	}
+	t.Fatal("did not reach East 4 final discard")
+	return 0, 0
+}
+
+func TestRankedRiichiPostWinCtxDoneSettlesInsteadOfRefund(t *testing.T) {
+	a := testHouse(t, demoRules)
+	ids, offers := group(t, a)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	l := newLeague(ctx, a, a.book, "")
+	l.pick = func() byte { return 2 }
+	l.tick = 10 * time.Second // ticker must not be needed after final move
+
+	var players [seats]*player
+	for i, id := range ids {
+		players[i] = rankedPeer(id, offers[i])
+		if !l.queue(players[i]) {
+			t.Fatal("queue rejected")
+		}
+	}
+	for _, p := range players {
+		rankedPacket(t, p, 'S')
+	}
+
+	l.mu.Lock()
+	c := l.active
+	actor, tile := advanceGameToFinalDiscard(t, c.tiles.Game)
+	for i, s := range c.tiles.Game.Scores {
+		c.tiles.Completed[i] = int32(s)
+	}
+	cmd := make([]byte, moveBytes)
+	cmd[0], cmd[4], cmd[8], cmd[16], cmd[17] = byte(actor+1), 2, 'J', 'd', tile
+	le.PutUint32(cmd[12:], c.tiles.Game.Serial)
+	l.mu.Unlock()
+
+	if !l.move(players[actor], cmd) {
+		t.Fatal("final move rejected")
+	}
+	// Immediately cancel match context before the 10s ticker can fire.
+	cancel()
+	l.wait()
+
+	a.book.mu.Lock()
+	defer a.book.mu.Unlock()
+	if len(a.book.Receipts) != 1 || a.book.Ledger.Admissions[1].Status != "distributed" {
+		t.Fatalf("post-win ctx.Done refunded instead of settling: receipts=%d status=%s",
+			len(a.book.Receipts), a.book.Ledger.Admissions[1].Status)
+	}
+}
+
+func TestRankedRiichiAFKTurnTimeoutForfeit(t *testing.T) {
+	// Unit-check consecutive (3) and cumulative (6) thresholds plus voluntary reset.
+	c := &contest{}
+	if c.recordTurnTimeouts(1<<1) != 0 || c.recordTurnTimeouts(1<<1) != 0 {
+		t.Fatal("forfeited before 3 consecutive timeouts")
+	}
+	if c.recordTurnTimeouts(1<<1) != 1<<1 {
+		t.Fatal("did not forfeit on 3rd consecutive timeout")
+	}
+	c2 := &contest{}
+	for range 2 {
+		if c2.recordTurnTimeouts(1<<2) != 0 || c2.recordTurnTimeouts(1<<2) != 0 {
+			t.Fatal("forfeited early")
+		}
+		c2.consecutiveTimeouts[2] = 0 // voluntary move resets consecutive count
+	}
+	if c2.recordTurnTimeouts(1<<2) != 0 {
+		t.Fatal("forfeited at 5 total timeouts")
+	}
+	if c2.recordTurnTimeouts(1<<2) != 1<<2 {
+		t.Fatal("did not forfeit at 6 cumulative timeouts")
+	}
+
+	// End-to-end through l.run: stale wrong-serial moves must not reset consecutive
+	// timeouts, and hitting the limit forfeits the AFK seat.
+	a := testHouse(t, demoRules)
+	ids, offers := group(t, a)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	l := newLeague(ctx, a, a.book, "")
+	l.pick = func() byte { return 2 }
+	l.tick = 5 * time.Millisecond
+	defer func() { cancel(); l.wait() }()
+
+	var players [seats]*player
+	for i, id := range ids {
+		players[i] = rankedPeer(id, offers[i])
+		if !l.queue(players[i]) {
+			t.Fatal("queue rejected")
+		}
+	}
+	for _, p := range players {
+		rankedPacket(t, p, 'S')
+	}
+
+	l.mu.Lock()
+	active := l.active
+	expired := dealTiles(2, time.Now().Add(-21*time.Second))
+	afk := expired.Game.Actor
+	active.tiles = expired
+	active.consecutiveTimeouts[afk] = maxConsecutiveTurnTimeouts - 1
+	// A stale move with wrong serial must not reset consecutiveTimeouts.
+	stale := make([]byte, moveBytes)
+	stale[0], stale[4], stale[8], stale[16], stale[17] = byte(afk+1), 2, 'J', 'd', expired.Game.Draw
+	le.PutUint32(stale[12:], expired.Game.Serial+99)
+	l.mu.Unlock()
+
+	if !l.move(players[afk], stale) {
+		t.Fatal("stale move should be ignored cleanly")
+	}
+	// Wait for settlement receipt on a non-AFK seat.
+	other := (afk + 1) % seats
+	timeout := time.After(3 * time.Second)
+	for {
+		select {
+		case msg, ok := <-players[other].out:
+			if !ok {
+				t.Fatal("socket closed before AFK forfeit receipt")
+			}
+			if msg[0] == 'T' {
+				if msg[13] != 1<<afk {
+					t.Fatalf("forfeit mask = %04b, want %04b", msg[13], 1<<afk)
+				}
+				return
+			}
+		case <-timeout:
+			t.Fatal("timed out waiting for AFK forfeit settlement")
+		}
 	}
 }

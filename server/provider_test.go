@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -29,6 +30,10 @@ func TestPrivateAuthority(t *testing.T) {
 	}
 	pending := make(chan struct{}, 4)
 	release := make(chan struct{})
+	var viewMu sync.Mutex
+	var viewBarrier chan struct{}
+	var viewGate chan struct{}
+	var expectViewLayout byte = randomTable
 	s := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var q request
 		if json.NewDecoder(r.Body).Decode(&q) != nil || r.Header.Get("X-Player") != "" {
@@ -62,6 +67,16 @@ func TestPrivateAuthority(t *testing.T) {
 			if r.Header.Get("Authorization") != "" {
 				w.WriteHeader(400)
 				return
+			}
+			viewMu.Lock()
+			wantLayout, barrier, gate := expectViewLayout, viewBarrier, viewGate
+			viewMu.Unlock()
+			if r.URL.Path == "/view" && wantLayout != randomTable && q.Layout != wantLayout {
+				t.Errorf("/view layout = %d, want concrete %d", q.Layout, wantLayout)
+			}
+			if r.URL.Path == "/view" && barrier != nil {
+				barrier <- struct{}{}
+				<-gate
 			}
 			v.Account = "registered"
 			v.Balance = "4.25"
@@ -173,6 +188,22 @@ func TestPrivateAuthority(t *testing.T) {
 				t.Fatal("authority did not receive four lookups")
 			}
 		}
+		// Malformed or unauthenticated requests must fail before consuming lookup slots.
+		badAuthReq := httptest.NewRequest("POST", accountPath+"active", strings.NewReader("{}"))
+		badAuthReq.Header.Set("Content-Type", "application/json")
+		badAuthW := httptest.NewRecorder()
+		h.ServeHTTP(badAuthW, badAuthReq)
+		if badAuthW.Code != http.StatusUnauthorized {
+			t.Fatalf("missing auth while slots busy = %d, want 401", badAuthW.Code)
+		}
+		badBodyReq := httptest.NewRequest("POST", accountPath+"active", strings.NewReader(`{"extra":1}`))
+		badBodyReq.Header.Set("Authorization", "Bearer fixture")
+		badBodyReq.Header.Set("Content-Type", "application/json")
+		badBodyW := httptest.NewRecorder()
+		h.ServeHTTP(badBodyW, badBodyReq)
+		if badBodyW.Code != http.StatusBadRequest {
+			t.Fatalf("bad body while slots busy = %d, want 400", badBodyW.Code)
+		}
 		status := lookup("fixture")
 		close(release)
 		for range 4 {
@@ -195,13 +226,38 @@ func TestPrivateAuthority(t *testing.T) {
 	}
 	ids := [seats]string{"a", "b", "c", "d"}
 	offers := [seats]uint64{23, 43, 159, 173}
-	if a.authorize(ctx, 11, 1, ids, offers) != nil || a.authorize(ctx, 10, 1, ids, offers) == nil {
+	barrier := make(chan struct{}, seats)
+	gate := make(chan struct{})
+	viewMu.Lock()
+	expectViewLayout, viewBarrier, viewGate = 1, barrier, gate
+	viewMu.Unlock()
+	authErr := make(chan error, 1)
+	go func() { authErr <- a.authorize(ctx, 11, 1, ids, offers) }()
+	for range seats {
+		select {
+		case <-barrier:
+		case <-time.After(2 * time.Second):
+			close(gate)
+			t.Fatal("authorize did not run all four view prechecks concurrently")
+		}
+	}
+	close(gate)
+	viewMu.Lock()
+	viewBarrier, viewGate = nil, nil
+	viewMu.Unlock()
+	if err := <-authErr; err != nil {
+		t.Fatal("concurrent authorize failed:", err)
+	}
+	if a.authorize(ctx, 10, 1, ids, offers) == nil {
 		t.Fatal("invalid admission decision")
 	}
 	ids[3] = "paid"
 	if v, err := a.view(ctx, ids[3], 1); err != nil || v.eligible || a.authorize(ctx, 11, 1, ids, offers) == nil {
 		t.Fatal("unsafe paid admission with the ratings-only provider")
 	}
+	viewMu.Lock()
+	expectViewLayout = randomTable
+	viewMu.Unlock()
 	s.Close()
 	if a.identify(httptest.NewRequest("GET", playPath, nil)) != "" {
 		t.Fatal("no identity authority")

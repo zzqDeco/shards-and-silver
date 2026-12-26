@@ -375,3 +375,114 @@ func TestRankedEastMatch(t *testing.T) {
 	balances(t, restored, ids, want)
 	t.Logf("East match serial %d, points %v, tokens %v, calls %d", le.Uint32(g.views[0][4:]), points, want, g.calls)
 }
+
+func TestCasualRiichiAutoReleaseAndBandwidth(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	f := &floor{}
+	mux := tableRoutes(ctx, f, nil)
+	server := httptest.NewServer(mux)
+	defer func() {
+		cancel()
+		server.Close()
+		mux.sockets.Wait()
+	}()
+	wsURL := strings.Replace(server.URL, "http:", "ws:", 1) + playPath
+	dialCasual := func(key byte) *websocket.Conn {
+		t.Helper()
+		c, _, err := websocket.Dial(ctx, wsURL, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.CloseNow() })
+		if err := c.Write(ctx, websocket.MessageBinary, []byte{'S', 'S', protocolVersion, key}); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	readUntilSeat := func(c *websocket.Conn, want byte) {
+		t.Helper()
+		for {
+			_, b, err := c.Read(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if b[0] == 'W' {
+				continue
+			}
+			if !bytes.Equal(b, []byte{'S', want}) {
+				t.Fatalf("got %v, want S %d", b, want)
+			}
+			return
+		}
+	}
+
+	var c [seats]*websocket.Conn
+	for i := range c {
+		c[i] = dialCasual(2)
+	}
+	for i := range c {
+		readUntilSeat(c[i], byte(i+1))
+		// Drain initial MJ1 frame.
+		_, b, err := c[i].Read(ctx)
+		if err != nil || len(b) != 512 || string(b[:3]) != "MJ\x01" {
+			t.Fatalf("seat %d bad opening deal: %v", i+1, err)
+		}
+	}
+
+	// Casual Riichi seat 1 must NOT receive the 13x Crest-host bandwidth multiplier.
+	f.mu.Lock()
+	if !f.table[0].riichi {
+		f.mu.Unlock()
+		t.Fatal("casual Riichi seat 1 missing riichi flag")
+	}
+	if f.table[0].spend((seats-1)*snapshotBytes, time.Now()) {
+		f.mu.Unlock()
+		t.Fatal("casual Riichi seat 1 received Crest-host snapshot bandwidth")
+	}
+	// Reset credit so seat 1 can still send a normal 44-byte Riichi move.
+	f.table[0].credit = 0
+	f.table[0].updated = time.Now().Add(-time.Second)
+
+	// Fast-forward the active casual game to East 4's final discard.
+	actor, tile := advanceGameToFinalDiscard(t, f.tiles.Game)
+	for i, score := range f.tiles.Game.Scores {
+		f.tiles.Completed[i] = int32(score)
+	}
+	move := make([]byte, moveBytes)
+	move[0], move[4], move[8], move[16], move[17] = byte(actor+1), 2, 'J', 'd', tile
+	le.PutUint32(move[12:], f.tiles.Game.Serial)
+	f.mu.Unlock()
+
+	if err := c[actor].Write(ctx, websocket.MessageBinary, move); err != nil {
+		t.Fatal(err)
+	}
+	// All four seats receive the final MJ1 ('e') frame followed by normal closure.
+	for i := range c {
+		gotFinal := false
+		for {
+			_, b, err := c[i].Read(ctx)
+			if websocket.CloseStatus(err) == websocket.StatusNormalClosure {
+				break
+			}
+			if err != nil {
+				t.Fatalf("seat %d unexpected close before normal closure: %v", i+1, err)
+			}
+			if len(b) == 512 && string(b[:3]) == "MJ\x01" && b[8] == 'e' {
+				gotFinal = true
+			}
+		}
+		if !gotFinal {
+			t.Fatalf("seat %d did not receive final MJ1 frame before close", i+1)
+		}
+	}
+
+	// The sole casual table is already released: a new table on court 3 can start immediately.
+	var next [seats]*websocket.Conn
+	for i := range next {
+		next[i] = dialCasual(3)
+	}
+	for i := range next {
+		readUntilSeat(next[i], byte(i+1))
+	}
+}

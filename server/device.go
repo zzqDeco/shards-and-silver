@@ -9,8 +9,9 @@ import (
 )
 
 const (
-	maxDevices = 8
-	deviceLife = 90 * 24 * time.Hour
+	maxDevices              = 8
+	maxUnrememberedSessions = 8
+	deviceLife              = 90 * 24 * time.Hour
 )
 
 // Only this verifier goes into snapshots. Device lists are immutable in
@@ -43,12 +44,41 @@ func (w *wallet) remember(key [32]byte, now time.Time) (evicted [32]byte) {
 
 // Call with book.mu before house.mu whenever both locks are needed.
 func (a *house) issue(reply *loginResponse, id string, device [32]byte) {
-	a.prune(a.now())
+	now := a.now()
+	a.prune(now)
+	if device == [32]byte{} {
+		a.trimUnremembered(id, maxUnrememberedSessions-1)
+	}
 	reply.player = id
 	reply.Session = base64.RawURLEncoding.EncodeToString(randomBytes(32))
 	life, cancel := context.WithTimeout(context.Background(), 12*time.Hour)
 	a.sessions[sha256.Sum256([]byte(reply.Session))] = session{
-		id: id, device: device, expires: a.now().Add(12 * time.Hour), ctx: life, close: cancel,
+		id: id, device: device, expires: now.Add(12 * time.Hour), ctx: life, close: cancel,
+	}
+}
+
+func (a *house) trimUnremembered(id string, keep int) {
+	for {
+		count := 0
+		var victim [32]byte
+		var victimSess session
+		haveVictim := false
+		for k, s := range a.sessions {
+			if s.id != id || s.device != [32]byte{} {
+				continue
+			}
+			count++
+			if !haveVictim ||
+				(victimSess.bound > 0 && s.bound == 0) ||
+				((victimSess.bound > 0) == (s.bound > 0) && s.expires.Before(victimSess.expires)) {
+				victim, victimSess, haveVictim = k, s, true
+			}
+		}
+		if count <= keep || !haveVictim {
+			return
+		}
+		delete(a.sessions, victim)
+		victimSess.close()
 	}
 }
 
@@ -92,17 +122,20 @@ func (a *house) resumeDevice(key [32]byte) (loginResponse, error) {
 		w.remember(key, now)
 		next := s.Ledger.clone()
 		next.Players[w.ID] = w
-		if err := s.commitLedger(next); err != nil {
+		published, err := s.commitLedger(next)
+		if published {
+			a.index(old, w)
+		}
+		if err != nil {
 			return reply, err
 		}
-		a.index(old, w)
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	// Keep recent replies usable if foreground and reconnect overlap.
-	// Bound the overlap to the per-device request window.
+	// Keep recent replies usable if foreground and reconnect overlap,
+	// and never close a session bound to an active match WebSocket.
 	for k, session := range a.sessions {
-		if session.device == key && !session.expires.After(now.Add(12*time.Hour-time.Minute)) {
+		if session.device == key && session.bound == 0 && !session.expires.After(now.Add(12*time.Hour-time.Minute)) {
 			delete(a.sessions, k)
 			session.close()
 		}
@@ -136,12 +169,12 @@ func (a *house) signOut(key [32]byte) error {
 	w.Devices = slices.Delete(slices.Clone(w.Devices), i, i+1)
 	next := s.Ledger.clone()
 	next.Players[w.ID] = w
-	if err := s.commitLedger(next); err != nil {
-		return err
+	published, err := s.commitLedger(next)
+	if published {
+		delete(a.devices, key)
+		a.mu.Lock()
+		a.endSessions(w.ID, key)
+		a.mu.Unlock()
 	}
-	delete(a.devices, key)
-	a.mu.Lock()
-	a.endSessions(w.ID, key)
-	a.mu.Unlock()
-	return nil
+	return err
 }

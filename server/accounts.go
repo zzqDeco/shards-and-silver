@@ -59,6 +59,7 @@ type session struct {
 	expires time.Time
 	ctx     context.Context
 	close   context.CancelFunc
+	bound   int
 }
 type house struct {
 	book  *standings
@@ -100,14 +101,20 @@ func (a *house) index(old, w wallet) {
 	a.names[w.Name] = w.ID
 }
 
+const maxAttemptEntries = 8192
+
 // Only use the TCP peer. Untrusted forwarding headers must not reset limits.
 // The reverse proxy can be a shared peer, so give it a separate, larger budget.
 func (a *house) allowed(addr, name string) bool {
+	return a.allowedBucket(addr, "peer:", name)
+}
+
+func (a *house) allowedBucket(addr, bucket, name string) bool {
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
 		host = addr
 	}
-	peer := "peer:" + host
+	peer := bucket + host
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := a.now()
@@ -116,13 +123,66 @@ func (a *house) allowed(addr, name string) bool {
 		clear(a.attempts)
 		a.prune(now)
 	}
-	if a.attempts[peer] >= 120 || a.attempts[name] >= 8 || len(a.attempts) >= 8192 {
+	if a.attempts[peer] >= 120 || a.attempts[name] >= 8 {
 		return false
+	}
+	if len(a.attempts) >= maxAttemptEntries {
+		a.evictAttempts(peer, name)
 	}
 	a.attempts[name]++
 	a.attempts[peer]++
 	return true
 }
+
+func (a *house) evictAttempts(keepPeer, keepName string) {
+	const target = maxAttemptEntries / 2
+	for thresh := 1; len(a.attempts) > target; {
+		minAbove := 0
+		for _, includePeers := range []bool{false, true} {
+			for k, c := range a.attempts {
+				if k == keepPeer || k == keepName {
+					continue
+				}
+				isPeer := strings.HasPrefix(k, "peer:") || strings.HasPrefix(k, "invalid-bearer:")
+				if isPeer != includePeers {
+					continue
+				}
+				if c <= thresh {
+					delete(a.attempts, k)
+					if len(a.attempts) <= target {
+						return
+					}
+				} else if minAbove == 0 || c < minAbove {
+					minAbove = c
+				}
+			}
+		}
+		if minAbove == 0 {
+			return
+		}
+		thresh = minAbove
+	}
+}
+
+func (a *house) knownBearer(op string, key [32]byte) bool {
+	if op == "logout" {
+		a.mu.Lock()
+		s, ok := a.sessions[key]
+		validSession := ok && a.now().Before(s.expires)
+		a.mu.Unlock()
+		if validSession {
+			return true
+		}
+	}
+	a.book.mu.Lock()
+	defer a.book.mu.Unlock()
+	w, i := a.findDevice(key)
+	if i < 0 {
+		return false
+	}
+	return op == "logout" || w.Devices[i].Until > a.now().Unix()
+}
+
 func (a *house) prune(now time.Time) {
 	for k, s := range a.sessions {
 		if !now.Before(s.expires) {
@@ -139,6 +199,9 @@ func bearer(r *http.Request) ([32]byte, bool) {
 	return sha256.Sum256([]byte(h[0][7:])), true
 }
 func (a *house) identify(r *http.Request) string {
+	if a.book.failedAtomic.Load() {
+		return ""
+	}
 	key, ok := bearer(r)
 	if !ok {
 		return ""
@@ -155,7 +218,15 @@ func (a *house) identify(r *http.Request) string {
 // Register a connection for immediate revocation on logout or recovery.
 // Disconnecting a socket does not consume the login session.
 func (a *house) bind(r *http.Request, id string, cancel context.CancelFunc) func() {
-	key, _ := bearer(r)
+	if a.book.failedAtomic.Load() {
+		cancel()
+		return func() {}
+	}
+	key, ok := bearer(r)
+	if !ok {
+		cancel()
+		return func() {}
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	s, ok := a.sessions[key]
@@ -163,8 +234,21 @@ func (a *house) bind(r *http.Request, id string, cancel context.CancelFunc) func
 		cancel()
 		return func() {}
 	}
+	s.bound++
+	a.sessions[key] = s
 	unbind := context.AfterFunc(s.ctx, cancel)
-	return func() { unbind() }
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			unbind()
+			a.mu.Lock()
+			if cur, exists := a.sessions[key]; exists && cur.ctx == s.ctx && cur.bound > 0 {
+				cur.bound--
+				a.sessions[key] = cur
+			}
+			a.mu.Unlock()
+		})
+	}
 }
 
 func validLogin(v loginRequest) bool {
@@ -239,10 +323,18 @@ func (a *house) authenticate(action string, v loginRequest, remember bool) (logi
 		if action == "register" {
 			next.post(current.ID, "welcome", 0, a.rules.Initial, a.now())
 		}
-		if err := s.commitLedger(next); err != nil {
+		published, err := s.commitLedger(next)
+		if published {
+			a.index(previous, current)
+		}
+		if err != nil {
+			if published && (action == "recover" || evicted != [32]byte{}) {
+				a.mu.Lock()
+				a.endSessions(current.ID, evicted)
+				a.mu.Unlock()
+			}
 			return loginResponse{}, err
 		}
-		a.index(previous, current)
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -276,19 +368,23 @@ func (a *house) account(w http.ResponseWriter, r *http.Request, l *league) {
 			w.WriteHeader(400)
 			return
 		}
-		if !a.allowed(r.RemoteAddr, op+":"+string(key[:])) {
+		bucket := "peer:"
+		if !a.knownBearer(op, key) {
+			bucket = "invalid-bearer:"
+		}
+		if !a.allowedBucket(r.RemoteAddr, bucket, op+":"+string(key[:])) {
 			w.WriteHeader(429)
 			return
 		}
 		select {
 		case a.deviceGate <- struct{}{}:
+			defer func() { <-a.deviceGate }()
 		default:
 			w.WriteHeader(429)
 			return
 		}
 		if op == "logout" {
 			err := a.signOut(key)
-			<-a.deviceGate
 			switch {
 			case errors.Is(err, errDenied):
 				w.WriteHeader(401)
@@ -300,7 +396,6 @@ func (a *house) account(w http.ResponseWriter, r *http.Request, l *league) {
 			return
 		}
 		body, err := a.resumeDevice(key)
-		<-a.deviceGate
 		respondLogin(w, l, body, err)
 		return
 	}
@@ -322,12 +417,12 @@ func (a *house) account(w http.ResponseWriter, r *http.Request, l *league) {
 	}
 	select {
 	case a.gate <- struct{}{}:
+		defer func() { <-a.gate }()
 	default:
 		w.WriteHeader(429)
 		return
 	}
 	body, err := a.authenticate(op, input, r.Header.Get("X-Shards-Remember") == "1")
-	<-a.gate
 	respondLogin(w, l, body, err)
 }
 

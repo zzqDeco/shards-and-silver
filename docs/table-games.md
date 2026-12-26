@@ -20,7 +20,7 @@ The authority in each cell runs the rules and decides the result. The two Crest 
 
 Casual players choose an eligible map. A new ranked request uses **255**. The server draws an eligible game uniformly, then draws one of its approved official maps uniformly. With the current pools each game has a 50% chance and each map has a 25% chance. Adding maps to one game keeps its game probability unchanged. Use the assigned concrete key for the match and any resume.
 
-The generated lookups reject out-of-range keys, including 255. Check the mode before dispatch. Resolve local content through Zig `builtinKey` or Go `builtinTable` and handle a missing result. Keep the wire key separate from the local preset index even when their numbers coincide.
+The generated lookups reject out-of-range keys, including 255. Check the mode before dispatch. Clients resolve local content through Zig `builtinKey` and handle a missing result. Keep the wire key separate from the local preset index even when their numbers coincide.
 
 ## Riichi East
 
@@ -30,7 +30,7 @@ The original Crest seat reply stays intact. East places the court key above the 
 
 Both courts play a four-player East round with 136 tiles, 25,000 starting points and no red fives. The server shuffles, chooses the initial dealer independently of join order and sends each player only their own concealed tiles. An action must match the acting seat, court, current decision serial and a legal choice. Simultaneous calls are resolved by priority, including multiple ron.
 
-The house uses open tanyao, a 1,000-point riichi deposit, a minimum of four live draws to declare and a 3,000-point noten pool on an exhaustive draw. A winning or tenpai dealer repeats. East 4 ends on dealer rotation. There is no bankruptcy stop, abortive draw or South extension. Remaining deposits go to the highest score, breaking a tie by seat order for the deposit only. Equal final points still share a place. These are house choices. The [engine and tests](../server/riichi/) specify scoring.
+The house uses open tanyao, a 1,000-point riichi deposit, a minimum of four live draws to declare and a 3,000-point noten pool on an exhaustive draw. A winning or tenpai dealer repeats. East 4 ends on dealer rotation. There is no bankruptcy stop, abortive draw or South extension. Remaining deposits go to the highest score, breaking a tie by starting seat wind order (initial East, South, West, North) for the deposit only. Equal final points still share a place. These are house choices. The [engine and tests](../server/riichi/) specify scoring.
 
 Players get 20 seconds to discard and six seconds to respond to a call. Timeout passes or discards the draw, with a legal discard after a call. Ranked seats can reconnect to their private hand. A missing player gets at most five seconds when a decision falls to them. See [ranked play](../server/RANKED.md#play-and-progression) for the 120-second limit, early finishes and payouts.
 

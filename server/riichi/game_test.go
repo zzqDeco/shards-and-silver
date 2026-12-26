@@ -465,6 +465,8 @@ func TestKanLimitsAndDealerWin(t *testing.T) {
 }
 
 func TestFinalDrawAwardsOutstandingDeposits(t *testing.T) {
+	// With Hand=3, Dealer=0, starting East was seat (0-3+4)%4 = 1.
+	// Seats 0, 1, 2 tie at 25,000, so starting East (seat 1) wins the deposits.
 	g := position()
 	g.Sticks = 2
 	g.Scores[3] -= 2000
@@ -477,7 +479,25 @@ func TestFinalDrawAwardsOutstandingDeposits(t *testing.T) {
 	g.turn(0, 5, false, 0)
 	play(t, g, 0, 'd', 5)
 	if !g.IsDone() || g.LastResult.Kind != 'e' || g.LastResult.Sticks != 2 || g.Sticks != 0 ||
-		g.Scores != [4]int{27000, 25000, 25000, 23000} {
-		t.Fatalf("final pool %+v", g.LastResult)
+		g.Scores != [4]int{25000, 27000, 25000, 23000} {
+		t.Fatalf("final pool (startEast=1): scores=%v res=%+v", g.Scores, g.LastResult)
+	}
+
+	// With Hand=3, Dealer=1, starting East=2, South=3, West=0, North=1.
+	// If starting East (2) is behind and South (3) ties with West (0), South (3) wins.
+	g = position()
+	g.Dealer = 1
+	g.Sticks = 1
+	g.Scores = [4]int{26000, 24000, 23000, 26000}
+	g.start = g.Scores
+	g.Remaining = 0
+	for i := range 4 {
+		g.Hands[i] = scoreTiles("123m456p23578s13z")
+	}
+	g.Hands[1][5]++
+	g.turn(1, 5, false, 0)
+	play(t, g, 1, 'd', 5)
+	if !g.IsDone() || g.Sticks != 0 || g.Scores != [4]int{26000, 24000, 23000, 27000} {
+		t.Fatalf("final pool (startEast=2, South beats West): scores=%v res=%+v", g.Scores, g.LastResult)
 	}
 }

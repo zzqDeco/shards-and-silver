@@ -50,26 +50,34 @@ func (l *league) wait() {
 
 // Count a missed turn only after its owner has had five seconds to return.
 // The separate, cumulative reconnect budget still runs during other turns.
-const turnWait = 5 * time.Second
+const (
+	turnWait                   = 5 * time.Second
+	crestTurnGrace             = 45 * time.Second
+	maxConsecutiveTurnTimeouts = 3
+	maxTotalTurnTimeouts       = 6
+)
 
 type contest struct {
-	tiles        *tileTable
-	layout       byte
-	id           uint64 // zero until all offers are authorized and all four sockets remain
-	ids          [seats]string
-	offers       [seats]uint64
-	peers        [seats]*player
-	ready        [seats]bool
-	pending      [seats][moveBytes]byte
-	missingSince [seats]time.Time
-	missingUsed  [seats]time.Duration
-	pausedAt     time.Time // set only while waiting for the current aiming seat
-	deadline     time.Time
-	frame        []byte
-	closing      bool // no more play while settling or refunding outside the lock
-	finished     time.Time
-	receipt      receipt
-	expiry       *time.Timer
+	tiles               *tileTable
+	layout              byte
+	id                  uint64 // zero until all offers are authorized and all four sockets remain
+	ids                 [seats]string
+	offers              [seats]uint64
+	peers               [seats]*player
+	ready               [seats]bool
+	pending             [seats][moveBytes]byte
+	missingSince        [seats]time.Time
+	missingUsed         [seats]time.Duration
+	consecutiveTimeouts [seats]int
+	totalTimeouts       [seats]int
+	pausedAt            time.Time // set only while waiting for the current aiming seat
+	deadline            time.Time
+	wake                chan struct{}
+	frame               []byte
+	closing             bool // no more play while settling or refunding outside the lock
+	finished            time.Time
+	receipt             receipt
+	expiry              *time.Timer
 }
 
 // An authenticated client may need a socket for the game or a final receipt.
@@ -133,7 +141,7 @@ func (l *league) match() {
 	if group[0] != nil {
 		layout := l.pick()
 		l.line = slices.DeleteFunc(l.line, func(p *player) bool { return slices.Contains(group[:], p) })
-		t := &contest{layout: layout, peers: group}
+		t := &contest{layout: layout, peers: group, wake: make(chan struct{}, 1)}
 		for i, q := range group {
 			t.ids[i], t.offers[i], q.seat = q.account, q.offer, i+1
 		}
@@ -219,6 +227,19 @@ func (l *league) resume(p *player, layout byte, id uint64) (joined, retry bool) 
 	return true, false
 }
 
+func (t *contest) recordTurnTimeouts(timedOut byte) (lost byte) {
+	for i := range seats {
+		if timedOut&(1<<i) != 0 {
+			t.consecutiveTimeouts[i]++
+			t.totalTimeouts[i]++
+			if t.consecutiveTimeouts[i] >= maxConsecutiveTurnTimeouts || t.totalTimeouts[i] >= maxTotalTurnTimeouts {
+				lost |= 1 << i
+			}
+		}
+	}
+	return lost
+}
+
 func (t *contest) notify(paused byte) {
 	for _, p := range t.peers {
 		if p != nil {
@@ -233,7 +254,9 @@ func (p *player) control(packets ...[]byte) {
 	if cap(p.out)-len(p.out) < len(packets) {
 		// A blocked control stream uses the same seat-specific reconnect
 		// path as a write timeout. Never stop the referee for one writer.
-		p.stop()
+		if p.stop != nil {
+			p.stop()
+		}
 		return
 	}
 	for _, packet := range packets {
@@ -301,10 +324,24 @@ func (l *league) move(p *player, b []byte) bool {
 		if t.id == 0 || t.closing || t.tiles.Game.IsDone() || t.forfeits(now, l.grace) != 0 {
 			return true
 		}
+		prevSerial, prevPending := t.tiles.Game.Serial, t.tiles.Game.Pending
 		if !t.tiles.Move(p.seat-1, b, now) {
 			return false
 		}
-		if t.tiles.Dirty && !t.tiles.Game.IsDone() {
+		if t.tiles.Game.Serial != prevSerial || t.tiles.Game.Pending != prevPending {
+			t.consecutiveTimeouts[p.seat-1] = 0
+		}
+		if t.tiles.Game.IsDone() {
+			t.closing = true
+			if t.wake != nil {
+				select {
+				case t.wake <- struct{}{}:
+				default:
+				}
+			}
+			return true
+		}
+		if t.tiles.Dirty {
 			t.tiles.publish(t.peers, now)
 		}
 		return true
@@ -457,7 +494,7 @@ func (l *league) publish(t *contest, frame []byte) {
 		t.deadline = time.Time{}
 		clear(t.pending[:])
 	} else if t.frame == nil || le.Uint32(t.frame[28:]) != 4 || le.Uint32(t.frame[32:]) != le.Uint32(frame[32:]) {
-		t.deadline = time.Now().Add(l.grace)
+		t.deadline = time.Now().Add(min(l.grace, crestTurnGrace))
 		clear(t.pending[:])
 	}
 	t.frame = frame
@@ -477,9 +514,6 @@ func (l *league) run(t *contest) {
 	var final *rankedTick
 	var referee *referee
 	var err error
-	if !isRiichi(t.layout) {
-		referee, err = startReferee(ctx, l.worker, t.layout)
-	}
 	defer func() {
 		l.mu.Lock()
 		t.closing = true
@@ -490,8 +524,26 @@ func (l *league) run(t *contest) {
 		}
 		l.finish(t, id, final)
 	}()
-	if err != nil {
+	l.mu.Lock()
+	if t.wake == nil {
+		t.wake = make(chan struct{}, 1)
+	}
+	dropped := ctx.Err() != nil || slices.Contains(t.peers[:], nil)
+	l.mu.Unlock()
+	if dropped {
 		return
+	}
+	if !isRiichi(t.layout) {
+		referee, err = startReferee(ctx, l.worker, t.layout)
+		if err != nil {
+			return
+		}
+		l.mu.Lock()
+		dropped = ctx.Err() != nil || slices.Contains(t.peers[:], nil)
+		l.mu.Unlock()
+		if dropped {
+			return
+		}
 	}
 	id, err = l.book.allocate()
 	if err != nil || l.accounts.authorize(ctx, id, t.layout, t.ids, t.offers) != nil {
@@ -520,22 +572,33 @@ func (l *league) run(t *contest) {
 	for {
 		select {
 		case <-ctx.Done():
+			if isRiichi(t.layout) {
+				l.mu.Lock()
+				if t.tiles != nil && t.tiles.Game.IsDone() {
+					final = &rankedTick{}
+					t.closing = true
+				}
+				l.mu.Unlock()
+			}
 			return
+		case <-t.wake:
 		case <-ticker.C:
 		}
-		if t.tiles != nil {
+		if isRiichi(t.layout) {
 			l.mu.Lock()
 			now := time.Now()
 			lost := t.forfeits(now, l.grace)
 			empty := t.peers == [seats]*player{}
 			if !empty && lost == 0 && !t.tiles.Game.IsDone() {
-				t.tiles.advance(t.peers, t.missingSince, now)
+				if timedOut := t.tiles.advance(t.peers, t.missingSince, now); timedOut != 0 {
+					lost |= t.recordTurnTimeouts(timedOut)
+				}
 			}
 			if t.tiles.Game.IsDone() || lost != 0 {
 				if t.tiles.Game.IsDone() {
 					lost = 0
 				}
-				if !empty || t.tiles.Game.IsDone() {
+				if t.tiles.Game.IsDone() || (!empty && lost != (1<<seats)-1) {
 					final = &rankedTick{lost: lost}
 				}
 				t.closing = true
@@ -577,22 +640,26 @@ func (l *league) run(t *contest) {
 func (l *league) finish(t *contest, id uint64, final *rankedTick) {
 	// The table stays reserved but closed through the durable transaction.
 	var entry receipt
+	var published bool
 	if final != nil {
 		r := result{Players: t.ids}
 		var err error
 		if t.tiles != nil {
-			entry, err = l.book.settleEast(id, t.ids, t.tiles.Completed, final.lost)
+			entry, published, err = l.book.settleEastPublished(id, t.ids, t.tiles.Completed, final.lost)
 		} else {
 			for i := range r.Scores {
 				r.Scores[i] = le.Uint32(final.frame[64+4*i:])
 			}
-			entry, err = l.book.settle(id, r, final.lost)
+			entry, published, err = l.book.settlePublished(id, r, final.lost)
 		}
 		if err != nil {
+			if published {
+				log.Printf("ranked settlement published for match %d with uncertain directory sync: %v", id, err)
+			}
 			final = nil
 		}
 	}
-	if final == nil && id != 0 {
+	if final == nil && id != 0 && !published {
 		if err := l.book.cancel(id); err != nil {
 			log.Print("ranked refund pending, reload durable state before reopening")
 		}

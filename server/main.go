@@ -65,15 +65,69 @@ type tableMux struct {
 
 // Even if every casual queue has three seats occupied, leave a socket
 // for the fourth player who can start one of them.
-const visitorSlots = tableCount*(seats-1) + 1
+const (
+	visitorSlots           = tableCount*(seats-1) + 1
+	maxReturningPerAccount = 2
+	maxMembersPerAccount   = 2
+	maxVisitorsPerHost     = 6
+	maxLookupsPerHost      = 4
+)
+
+func remoteHost(addr string) (host string, loopback bool) {
+	h, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		h = addr
+	}
+	ip := net.ParseIP(h)
+	return h, ip != nil && ip.IsLoopback()
+}
 
 func tableRoutes(parent context.Context, f *floor, l *league) *tableMux {
 	mux := &tableMux{ServeMux: http.NewServeMux()}
 	visitors := make(chan struct{}, visitorSlots)
 	members := make(chan struct{}, 12)
 	entries := make(chan struct{}, 12)
-	returning := make(chan struct{}, 2*seats)
+	returning := make(chan struct{}, 4*seats)
 	lookups := make(chan struct{}, 8)
+	var (
+		slotMu          sync.Mutex
+		returningCounts = map[string]int{}
+		memberCounts    = map[string]int{}
+		visitorHosts    = map[string]int{}
+		lookupHosts     = map[string]int{}
+	)
+	acquirePool := func(pool chan struct{}, counts map[string]int, key string, limit int) (func(), bool) {
+		slotMu.Lock()
+		if key != "" && counts[key] >= limit {
+			slotMu.Unlock()
+			return nil, false
+		}
+		select {
+		case pool <- struct{}{}:
+			if key != "" {
+				counts[key]++
+			}
+			slotMu.Unlock()
+			var once sync.Once
+			return func() {
+				once.Do(func() {
+					slotMu.Lock()
+					<-pool
+					if key != "" {
+						if counts[key] <= 1 {
+							delete(counts, key)
+						} else {
+							counts[key]--
+						}
+					}
+					slotMu.Unlock()
+				})
+			}, true
+		default:
+			slotMu.Unlock()
+			return nil, false
+		}
+	}
 	var local *house
 	if l != nil {
 		local, _ = l.accounts.(*house)
@@ -84,14 +138,9 @@ func tableRoutes(parent context.Context, f *floor, l *league) *tableMux {
 		}
 	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		if l != nil {
-			l.book.mu.Lock()
-			failed := l.book.failed != nil
-			l.book.mu.Unlock()
-			if failed {
-				w.WriteHeader(503)
-				return
-			}
+		if l != nil && l.book != nil && l.book.failedAtomic.Load() {
+			w.WriteHeader(503)
+			return
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
@@ -100,44 +149,52 @@ func tableRoutes(parent context.Context, f *floor, l *league) *tableMux {
 		// but stops tracking a socket as soon as it has been hijacked.
 		mux.sockets.Add(1)
 		defer mux.sockets.Done()
-		slots := visitors
+		host, loopback := remoteHost(r.RemoteAddr)
+		hostKey := host
+		if loopback {
+			hostKey = ""
+		}
 		var account string
 		if l != nil && r.URL.Path == rankedPath {
 			// Verify the identity, not the presence of a bearer header,
 			// before consuming a member or reconnect slot.
 			if local == nil {
-				select {
-				case lookups <- struct{}{}:
-					account = l.accounts.identify(r)
-					<-lookups
-				default:
+				releaseLookup, ok := acquirePool(lookups, lookupHosts, hostKey, maxLookupsPerHost)
+				if !ok {
 					http.Error(w, "busy", http.StatusServiceUnavailable)
 					return
 				}
+				account = func() string {
+					defer releaseLookup()
+					return l.accounts.identify(r)
+				}()
 			} else {
 				account = local.identify(r)
 			}
-			if account != "" {
-				slots = members
-				if l.admitted(account) {
-					slots = returning
-				}
-			}
 		}
-		select {
-		case slots <- struct{}{}:
-			defer func() { <-slots }()
-		default:
+		var releaseSlot func()
+		var ok bool
+		if account != "" {
+			if l.admitted(account) {
+				releaseSlot, ok = acquirePool(returning, returningCounts, account, maxReturningPerAccount)
+			} else {
+				releaseSlot, ok = acquirePool(members, memberCounts, account, maxMembersPerAccount)
+			}
+		} else {
+			releaseSlot, ok = acquirePool(visitors, visitorHosts, hostKey, maxVisitorsPerHost)
+		}
+		if !ok {
 			http.Error(w, "busy", http.StatusServiceUnavailable)
 			return
 		}
+		defer func() { releaseSlot() }()
 		c, err := websocket.Accept(w, r, nil)
 		if err != nil {
 			return
 		}
 		defer c.CloseNow()
 		c.SetReadLimit(snapshotBytes)
-		ctx, stop := context.WithTimeout(parent, 3*time.Hour)
+		ctx, stop := context.WithTimeout(parent, 3*time.Hour+30*time.Minute)
 		defer stop()
 		hello, done := context.WithTimeout(ctx, 5*time.Second)
 		kind, b, err := c.Read(hello)
@@ -164,8 +221,11 @@ func tableRoutes(parent context.Context, f *floor, l *league) *tableMux {
 		if b[1] == 'R' && account != "" {
 			select {
 			case entries <- struct{}{}:
-				<-slots
-				slots = entries
+				releaseSlot()
+				var once sync.Once
+				releaseSlot = func() {
+					once.Do(func() { <-entries })
+				}
 			default:
 				c.Close(websocket.StatusTryAgainLater, "ranked queue busy")
 				return
@@ -196,7 +256,11 @@ func tableRoutes(parent context.Context, f *floor, l *league) *tableMux {
 			forward = l.move
 			defer l.leave(p)
 		}
-		go writeLoop(ctx, c, p, stop)
+		mux.sockets.Add(1)
+		go func() {
+			defer mux.sockets.Done()
+			writeLoop(ctx, c, p, stop)
+		}()
 		for {
 			kind, b, err := c.Read(ctx)
 			if err != nil {
@@ -279,14 +343,21 @@ func main() {
 	}
 	mux := tableRoutes(ctx, &floor{}, ranked)
 	s := &http.Server{
-		Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 8 * time.Second,
-		WriteTimeout: 12 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 8192,
+		Handler:           mux,
+		BaseContext:       func(net.Listener) context.Context { return ctx },
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       8 * time.Second,
+		WriteTimeout:      12 * time.Second,
+		IdleTimeout:       15 * time.Second,
+		MaxHeaderBytes:    8192,
 	}
 	drained := make(chan struct{})
 	go func() {
 		<-ctx.Done()
 		// Let in-flight account changes send their one-time responses.
-		if err := s.Shutdown(context.Background()); err != nil {
+		shutdownCtx, done := context.WithTimeout(context.Background(), 15*time.Second)
+		defer done()
+		if err := s.Shutdown(shutdownCtx); err != nil {
 			log.Printf("HTTP shutdown: %v", err)
 		}
 		close(drained)

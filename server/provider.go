@@ -10,6 +10,8 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -101,15 +103,13 @@ func (p *provider) activeSeatHandler(l *league) http.HandlerFunc {
 	slots := make(chan struct{}, 4)
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		select {
-		case slots <- struct{}{}:
-			defer func() { <-slots }()
-		default:
-			w.WriteHeader(http.StatusTooManyRequests)
+		auth := r.Header.Values("Authorization")
+		if len(r.Header.Get("Authorization")) > 4096 || (len(auth) > 0 && len(auth[0]) > 4096) {
+			w.WriteHeader(http.StatusRequestHeaderFieldsTooLarge)
 			return
 		}
-		if len(r.Header.Get("Authorization")) > 4096 {
-			w.WriteHeader(http.StatusRequestHeaderFieldsTooLarge)
+		if len(auth) != 1 || !strings.HasPrefix(auth[0], "Bearer ") || len(auth[0]) <= 7 {
+			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
 		kind, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
@@ -118,6 +118,13 @@ func (p *provider) activeSeatHandler(l *league) http.HandlerFunc {
 		var empty *struct{}
 		if kind != "application/json" || d.Decode(&empty) != nil || empty == nil || d.Decode(&empty) != io.EOF {
 			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		select {
+		case slots <- struct{}{}:
+			defer func() { <-slots }()
+		default:
+			w.WriteHeader(http.StatusTooManyRequests)
 			return
 		}
 		id, err := p.subject(r)
@@ -161,11 +168,25 @@ func (p *provider) authorize(ctx context.Context, id uint64, layout byte, ids [s
 	// them together. A changed quote must never become a paid authorization.
 	ctx, cancel := context.WithTimeout(ctx, p.client.Timeout)
 	defer cancel()
+	viewCtx, stopViews := context.WithCancel(ctx)
+	defer stopViews()
+	var wg sync.WaitGroup
+	var failed atomic.Bool
 	for i, account := range ids {
-		v, err := p.view(ctx, account, randomTable)
-		if err != nil || !v.eligible || v.offer == 0 || v.offer != offers[i] {
-			return errAdmission
-		}
+		wg.Add(1)
+		go func(i int, account string) {
+			defer wg.Done()
+			v, err := p.view(viewCtx, account, layout)
+			if err != nil || !v.eligible || v.offer == 0 || v.offer != offers[i] {
+				if failed.CompareAndSwap(false, true) {
+					stopViews()
+				}
+			}
+		}(i, account)
+	}
+	wg.Wait()
+	if failed.Load() {
+		return errAdmission
 	}
 	v, err := p.call(ctx, "authorize", request{Match: id, Layout: layout, Players: ids[:], Offers: offers[:]}, "")
 	if err != nil || !v.Authorized {
