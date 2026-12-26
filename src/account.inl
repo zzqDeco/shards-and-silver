@@ -76,6 +76,83 @@ static CGFloat left,top,scaleX,scaleY;
 extern "C" int account_signed_in() { return playerSession!=nil && status==Ready; }
 extern "C" int account_status() { return status; }
 
+// The server does not return an account ID. A manual login identifies the
+// account by its case-insensitive name. A restored login must match the
+// same private file before it may reuse that account's chapter.
+static NSString *lessonKey;
+static int lessonChapter;
+static auto lessonPreferences() {
+#ifdef SHARDS_TEST
+    static NSMutableDictionary *isolated=[NSMutableDictionary dictionary];
+    return isolated;
+#else
+    return NSUserDefaults.standardUserDefaults;
+#endif
+}
+static NSString *lessonPrefixFor(NSURL *server) {
+    return server ? [NSString stringWithFormat:@"ShardsLesson.%@.",originKey(server)] : nil;
+}
+static NSString *lessonPrefix() {
+    return lessonPrefixFor(endpoint());
+}
+static NSString *previousLessonPrefix(NSURL *server) {
+    if(!server)return nil;
+    NSBundle *app=NSBundle.mainBundle;
+    NSURL *previous=previousGameServer(server,[app objectForInfoDictionaryKey:@"ShardsOnlineURL"],
+                                       [app objectForInfoDictionaryKey:@"ShardsPreviousOnlineURL"]);
+    return lessonPrefixFor(previous);
+}
+static void openLessonFor(NSString *prefix,NSString *prevPrefix,NSString *name,NSString *stamp,bool registered) {
+    if(!prefix) {
+        lessonKey=nil;
+        lessonChapter=0;
+        return;
+    }
+    auto prefs=lessonPreferences();
+    if(name) {
+        lessonKey=[prefix stringByAppendingString:localDigest([prefix stringByAppendingString:name.lowercaseString])];
+        if(prevPrefix && ![prefs objectForKey:lessonKey]) {
+            NSString *oldKey=[prevPrefix stringByAppendingString:localDigest([prevPrefix stringByAppendingString:name.lowercaseString])];
+            id oldStored=[prefs objectForKey:oldKey];
+            if([oldStored isKindOfClass:NSNumber.class])[prefs setObject:oldStored forKey:lessonKey];
+        }
+    } else {
+        id link=[prefs objectForKey:prefix];
+        id saved=stamp && [link isKindOfClass:NSDictionary.class] ? link[stamp] : nil;
+        // Older grants have no name association. Keep manual replays local
+        // to that file, even if another account later uses the same path.
+        lessonKey=[saved isKindOfClass:NSString.class] && [saved hasPrefix:prefix] ? saved :
+            (stamp ? [prefix stringByAppendingString:stamp] : nil);
+        if(prevPrefix && stamp && lessonKey && ![prefs objectForKey:lessonKey]) {
+            id oldLink=[prefs objectForKey:prevPrefix];
+            id oldSaved=[oldLink isKindOfClass:NSDictionary.class] ? oldLink[stamp] : nil;
+            NSString *oldKey=[oldSaved isKindOfClass:NSString.class] && [oldSaved hasPrefix:prevPrefix] ? oldSaved :
+                [prevPrefix stringByAppendingString:stamp];
+            id oldStored=[prefs objectForKey:oldKey];
+            if([oldStored isKindOfClass:NSNumber.class]) {
+                [prefs setObject:oldStored forKey:lessonKey];
+                [prefs setObject:@{stamp:lessonKey} forKey:prefix];
+            }
+        }
+    }
+    if(registered && lessonKey)[prefs setObject:@1 forKey:lessonKey];
+    id stored=lessonKey ? [prefs objectForKey:lessonKey] : nil;
+    NSInteger chapter=[stored isKindOfClass:NSNumber.class] ? [stored integerValue] : 0;
+    lessonChapter=chapter>=0 && chapter<=7 ? int(chapter) : 0;
+}
+static void openLesson(NSString *name,NSString *stamp,bool registered) {
+    NSURL *server=endpoint();
+    openLessonFor(lessonPrefixFor(server),previousLessonPrefix(server),name,stamp,registered);
+}
+extern "C" int lesson_load() {
+    return account_signed_in() ? lessonChapter : 0;
+}
+extern "C" void lesson_save(int checkpoint) {
+    if(!account_signed_in() || !lessonKey || checkpoint<0 || checkpoint>7 || checkpoint==lessonChapter)return;
+    [lessonPreferences() setObject:@(checkpoint) forKey:lessonKey];
+    lessonChapter=checkpoint;
+}
+
 static void acceptSeat(NSDictionary *result) {
     resumeMatch=0;
     NSDictionary *active=result[@"active"];
@@ -90,6 +167,8 @@ static void acceptSeat(NSDictionary *result) {
 }
 
 static void clearLogin() {
+    lessonKey=nil;
+    lessonChapter=0;
     resumeMatch=0;
     playerSession=nil;
     deviceToken=nil;
@@ -116,7 +195,8 @@ extern "C" void account_restore() {
     bool migrationUnavailable=false;
     NSURL *file=loginFile(&migrationUnavailable);
     bool unavailable=false;
-    deviceToken=loadDevice(file,unavailable);
+    NSString *stamp=nil;
+    deviceToken=loadDevice(file,unavailable,&stamp);
     if(!deviceToken) {
         status=(unavailable || migrationUnavailable) ? RetryRestore : Ready;
         return;
@@ -125,6 +205,7 @@ extern "C" void account_restore() {
     accountPost(@"login",@{},deviceToken,^(NSInteger http,NSDictionary *result){
         if(http==200 && validToken(result[@"session"])) {
             playerSession=result[@"session"];
+            openLesson(nil,stamp,false);
             acceptSeat(result);
             status=Ready;
         } else if(http==401) {
@@ -246,7 +327,11 @@ extern "C" void account_page(int mode) {
 }
 static Status rememberLogin() {
     if(!deviceToken)return SessionOnly; // Older servers only issue play sessions.
-    return saveDevice(deviceToken) ? Ready : SaveFailed;
+    NSString *stamp=nil;
+    if(!saveDevice(deviceToken,&stamp))return SaveFailed;
+    NSString *prefix=lessonPrefix();
+    if(stamp && lessonKey && prefix)[lessonPreferences() setObject:@{stamp:lessonKey} forKey:prefix];
+    return Ready;
 }
 static void submitCredentials(NSString *name,NSString *password,NSString *code) {
     if(page<Login || page>Recover)return;
@@ -279,6 +364,7 @@ static void submitCredentials(NSString *name,NSString *password,NSString *code) 
         }
         removeEditors();
         playerSession=token;
+        openLesson(name,nil,page==Register);
         acceptSeat(result);
         if(page!=Login)issuedCode=code;
         deviceToken=validToken(result[@"device"]) ? result[@"device"] : nil;

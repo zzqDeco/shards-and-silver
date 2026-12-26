@@ -16,6 +16,7 @@ python3 -B scripts/pack_art.py build/macosx
 scripts/zig.sh test -lc --dep collection -Mroot=src/hud.zig -Mcollection=build/macosx/collection.zig
 scripts/zig.sh test src/riichi.zig
 scripts/zig.sh test -lc --dep collection -Mroot=src/riichi_ui.zig -Mcollection=build/macosx/collection.zig --test-filter riichi_ui
+scripts/zig.sh test src/lesson.zig -lc
 scripts/zig.sh test src/login_test.zig -lc --test-filter login_test
 scripts/zig.sh test src/game_input.zig -lc --test-filter game_input
 scripts/zig.sh test src/online_test.zig -lc --test-filter online_test build/macosx/libeast.a
@@ -56,6 +57,10 @@ if [[ ! -f server/main.go && -z ${CI:-} ]]; then
 fi
 server/referee.sh macosx
 "${test_cxx[@]}" -fobjc-arc tests/player.mm -framework Foundation -framework AppKit -o build/player-probe
+# Exercise registration, chapter saves and account switching outside real preferences.
+lesson_dir=$(mktemp -d)
+trap 'python3 -c "import shutil,sys; shutil.rmtree(sys.argv[1])" "$lesson_dir"' EXIT
+SHARDS_ONLINE_URL=ws://127.0.0.1:1/shards/v1/play SHARDS_TEST_LOGIN_PATH="$lesson_dir" build/player-probe lessons
 export SHARDS_REFEREE="$PWD/build/macosx/shards-referee"
 export SHARDS_PLAYER_PROBE="$PWD/build/player-probe"
 export SHARDS_SERVICE="$PWD/build/isolated-service"
