@@ -14,7 +14,7 @@
 	reverse_proxy {args[0]}:17861 {
 		header_up -Cookie
 		header_up -Proxy-Authorization
-		stream_close_delay 5m
+		stream_close_delay 3h5m
 	}
 }
 

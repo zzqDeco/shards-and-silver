@@ -46,8 +46,8 @@ services:
       - "5"
       - -reset-hour
       - "4"
-    mem_limit: 96m
-    memswap_limit: 96m
+    mem_limit: 256m
+    memswap_limit: 256m
     volumes:
       - type: bind
         source: ${SEASON_DIR:?supply the existing private season directory}
@@ -57,12 +57,11 @@ services:
   gate:
     <<: *sandbox
     image: ${GATE_IMAGE:?supply a local Caddy image}
-    # The pinned Caddy executable has cap_net_bind_service=ep in the image.
-    cap_add: [NET_BIND_SERVICE]
+    user: "65532:65532"
     entrypoint: ["/bin/sh", "/etc/caddy/edge.sh"]
     cpus: 0.25
-    mem_limit: 64m
-    memswap_limit: 64m
+    mem_limit: 192m
+    memswap_limit: 192m
     pids_limit: 64
     environment:
       CERT_NAME: ${CERT_NAME:?supply the certificate basename}

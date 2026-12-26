@@ -30,11 +30,24 @@ HTTPS_PORT=19445
 ```
 
 Mount only the certificate's own directory read-only. It must contain
-`$CERT_NAME.crt` (including intermediates) and `$CERT_NAME.key`. Keep
-renewal with the existing issuer. The gateway checks the public certificate
-every five minutes, validates the pair and sends Caddy `SIGUSR1` on a change.
-Monitor the certificate served on the public port through renewal. A changed
-mount path requires recreating the gateway. Its admin API is disabled.
+`$CERT_NAME.crt` (including intermediates) and `$CERT_NAME.key` as readable
+regular files for UID/GID `65532:65532` (the non-root user `gate` runs under,
+with no elevated capabilities). Keep renewal with the existing issuer.
+
+**Certbot / symlink note:** Do **not** bind-mount only `/etc/letsencrypt/live/<domain>`
+as `$CERT_DIR`. Certbot stores relative symlinks (`../../archive/<domain>/...`)
+inside `live/`, which become dangling inside `/run/tls`. Instead, have your
+renewal deploy hook atomically install regular copies (`install` + `mv`) of
+`fullchain.pem` and `privkey.pem` into `$CERT_DIR` as `$CERT_NAME.crt` and
+`$CERT_NAME.key` readable by `65532:65532`, or mount the backing archive at the
+matching relative path so symlink targets resolve inside the container.
+
+The gateway hashes both `$CERT_NAME.crt` and `$CERT_NAME.key` every five
+minutes, validates the Caddyfile and certificate pair, sends Caddy `SIGUSR1` on
+a change, and advances its stored digest only after the loopback health check
+succeeds. `stream_close_delay` is set to `3h5m` so active matches outlive
+reloads. Monitor the certificate served on the public port through renewal. A
+changed mount path requires recreating the gateway. Its admin API is disabled.
 
 ## Rehearsal and cutover
 

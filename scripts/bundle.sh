@@ -8,11 +8,14 @@ app="$stage/Shards & Silver.app"
 base="$app/Contents"
 mkdir -p "$base"/{MacOS,Frameworks,Resources}
 cp macos/Info.plist "$base/"
+if [[ -n ${SHARDS_ONLINE_URL:-} || -n ${SHARDS_PREVIOUS_ONLINE_URL:-} ]]; then
+    python3 -B scripts/endpoint.py
+fi
 if [[ -n ${SHARDS_ONLINE_URL:-} ]]; then
-    plutil -insert ShardsOnlineURL -string "$SHARDS_ONLINE_URL" "$base/Info.plist"
+    plutil -replace ShardsOnlineURL -string "$SHARDS_ONLINE_URL" "$base/Info.plist"
 fi
 if [[ -n ${SHARDS_PREVIOUS_ONLINE_URL:-} ]]; then
-    plutil -insert ShardsPreviousOnlineURL -string "$SHARDS_PREVIOUS_ONLINE_URL" "$base/Info.plist"
+    plutil -replace ShardsPreviousOnlineURL -string "$SHARDS_PREVIOUS_ONLINE_URL" "$base/Info.plist"
 fi
 cp macos/Crest.icns "$base/Resources/"
 cp -R ios/{en,zh-Hans}.lproj "$base/Resources/"

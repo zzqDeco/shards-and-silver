@@ -32,7 +32,7 @@ scripts/ios.sh unsigned
 
 The Mac bundle and iOS app store the endpoint in `ShardsOnlineURL`. When launching an executable directly, the environment takes precedence. Route `/shards/v1/account/` and `/shards/v1/ranked` to the [private account and ranked service](RANKED.md). A casual relay alone cannot sign a player in.
 
-Sign in at the door before joining either table. Table II supports LAN Crest via discovery and table codes. If the online service is busy or unreachable, Crest players can still practise. To rejoin the queue, leave and choose Casual again.
+Sign in at the door before joining either table. Table II supports LAN Crest (2–4 players) and LAN Riichi East (4 players) via Bonjour discovery and nine-digit table codes. If the online service is busy or unreachable, Crest players can still practise. To rejoin the queue, leave and choose Casual again.
 
 ### External account seat lookup
 
@@ -59,7 +59,7 @@ handle @shards {
         header_up -Cookie
         header_up -Authorization
         header_up -Proxy-Authorization
-        stream_close_delay 5m
+        stream_close_delay 3h5m
     }
 }
 ```
@@ -68,10 +68,14 @@ Review the [Caddy WebSocket reload behavior](https://caddyserver.com/docs/caddyf
 
 ## Independent deployment
 
-The [dedicated game gateway](../deploy/README.md) serves the account,
-ranked and casual routes together on TCP 9445. Its Compose project owns
-the public listener and private game network. Changes to a separate web
-application's proxy configuration cannot remove these routes.
+The merged [dedicated game gateway](../deploy/README.md) (`deploy/compose.yaml`,
+`deploy/Caddyfile`, `deploy/edge.sh`) is the recommended production deployment.
+It serves the account, ranked and casual routes together on TCP 9445 with a
+non-root gateway container (`65532:65532`), `stream_close_delay 3h5m`, and a
+private game network. Changes to a separate web application's proxy
+configuration cannot remove these routes. If certificates come from Certbot,
+install regular files into `$CERT_DIR` (or mount the real archive) rather than
+mounting dangling `live/` symlinks—see [deploy/README.md](../deploy/README.md).
 
 ## Casual bounds and failure behavior
 
