@@ -8,7 +8,7 @@
 #include <cstdio>
 
 namespace {
-struct Voice {float freq, amp, decay, noise, bend, delay, t;};
+struct Voice {float freq, amp, decay, noise, bend, delay, t, pan;};
 struct Event {int id; float amp;};
 constexpr float tau=6.2831853f;
 
@@ -74,10 +74,47 @@ float random01() {
     return float(mixer.rng>>8)/16777216.f;
 }
 
-void note(float hz,float gain,float decay,float noise,float slide=0,float delay=0) {
-    mixer.notes[mixer.nextVoice++%32]={hz,gain,decay,noise,slide,delay,0};
+void note(float hz,float gain,float decay,float noise,float slide=0,float delay=0,float pan=0) {
+    mixer.notes[mixer.nextVoice++%32]={hz,gain,decay,noise,slide,delay,0,pan};
 }
+// The table is fixed relative to the listener. Each group of four matches
+// riichi_motion.Cue, starting at home, then right, opposite and left.
+void riichi(Event e) {
+    const int seat=e.id%4;
+    constexpr float pans[]{0,.63f,0,-.63f};
+    const float pan=pans[seat];
+    const float a=e.amp*(seat==2?.073f:.092f);
+    const float pitch=1+.036f*noise();
+    auto clack=[&](float gain,float tune,float delay){
+        // Fast ceramic rim, lower bone resonance, then a softer felt impact.
+        note(2480*pitch*tune,a*.46f*gain,128,.39f,-590,delay,pan);
+        note(1078*pitch*tune,a*.79f*gain,71,.19f,-460,delay+.001f,pan);
+        note(296*tune,a*.67f*gain,43,.56f,-330,delay+.004f,pan);
+    };
+    switch((e.id-20)/4){
+        case 0:
+            note(390,a*.36f,36,1.8f,-380,0,pan);
+            clack(.69f,1.24f,.012f);
+            break;
+        case 1:
+            clack(1,1,0);
+            clack(.33f,.86f,.041f);
+            break;
+        case 2: case 3:
+            clack(.96f,.94f,0);
+            clack(.78f,1.13f,.049f);
+            clack(.64f,1.04f,.09f);
+            if(e.id>=32)clack(.97f,.72f,.159f);
+            break;
+        case 4:
+            note(782,a*.71f,16,.006f);
+            note(1173,a*.53f,12,.01f,0,.075f);
+            break;
+    }
+}
+
 void trigger(Event e){
+    if(e.id>=20 && e.id<40)return riichi(e);
     const float a=e.amp*.102f;
     const float pitch=.89f+.19f*e.amp;
     switch(e.id){
@@ -141,17 +178,19 @@ void mix(float *out,int frames,int channels){
     mixer.room.prepare(dt,frames);
     for(int i=0;i<frames;i++){
         const Stereo bed=mixer.room.tick(door,dt);
-        float sum=mixer.friction.tick(dt);
+        float sum=mixer.friction.tick(dt), side=0;
         for(auto &n:mixer.notes){
             if(n.amp<.00008f)continue;
             if(n.delay>0){n.delay-=dt;continue;}
             const float tone=sinf(tau*(n.freq+n.bend*n.t*.5f)*n.t);
-            sum+=n.amp*(tone+noise()*n.noise)*std::min(1.f,n.t*720);
+            const float value=n.amp*(tone+noise()*n.noise)*std::min(1.f,n.t*720);
+            sum+=value;
+            side+=value*n.pan;
             n.amp*=1-n.decay*dt; n.t+=dt;
         }
         for(int c=0;c<channels;c++){
             const float room=channels==1?.5f*(bed.l+bed.r):(c==0?bed.l:bed.r);
-            out[i*channels+c]=silent?0.f:std::clamp(sum+room,-.4f,.4f);
+            out[i*channels+c]=silent?0.f:std::clamp(sum+room+(channels==1?0.f:(c==0?-side:side)),-.4f,.4f);
         }
     }
 }

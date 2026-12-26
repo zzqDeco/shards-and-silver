@@ -56,6 +56,9 @@ fn needsNetwork(game: *const r.Game) bool {
 // for the drawable. Never consume UI actions or write to the previous frame.
 pub fn background(game: *r.Game, warmup: *@import("warmup.zig").Range, locked: bool, dt: f32) ?[*:0]const u8 {
     if (locked or !needsNetwork(game)) return null;
+    const online = @import("online.zig");
+    online.backgrounding = true;
+    defer online.backgrounding = false;
     const neutral = @import("draw.zig").Input{ .dt = dt, .x = 0, .y = 0, .keys = 0, .down = 0, .pressed = 0, .released = 0, .cancel = 1 };
     const visible = warmup.update(game, neutral);
     visible.net.motion.count = 0;

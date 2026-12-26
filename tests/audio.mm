@@ -97,8 +97,36 @@ bool record(const char *path){
     }
     return fclose(out)==0;
 }
+bool tableCues(){
+    // Use the offline mixer, without microphone or system output capture.
+    for(int bank=20;bank<40;bank+=4)for(int seat=0;seat<4;++seat){
+        sound(bank+seat,.91f);
+        float buf[1024];
+        double l=0,r=0;
+        float peak=0;
+        for(int i=0;i<45;++i){
+            sound_offline(buf,512);
+            for(int j=0;j<1024;j+=2){
+                l+=buf[j]*buf[j];
+                r+=buf[j+1]*buf[j+1];
+                peak=std::max({peak,std::abs(buf[j]),std::abs(buf[j+1])});
+            }
+        }
+        if(peak<.01f || peak>=.4f)return false;
+        if(bank<36 && ((seat==1 && r<4*l) || (seat==3 && l<4*r)))return false;
+        if((seat%2==0 || bank==36) && std::abs(l-r)>.03*(l+r))return false;
+        measure(80);
+    }
+    sound_mute(1);
+    sound(33,.91f);
+    const bool silent=measure(80).peak==0;
+    sound_mute(0);
+    return silent;
+}
 int main(int argc,char **argv) {
     if(argc==2)return record(argv[1])?0:11;
+    if(!tableCues())return 12;
+    puts("PASS four seats, draw, discard, call, kan, private chime, pan, peak and mute");
     const auto night=measure(375);
     sound_listener(&camera,1,0);
     measure(30); // let the door crossfade
