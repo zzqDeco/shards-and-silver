@@ -54,7 +54,7 @@ Sign in once on each Mac or iPhone after upgrading the service and client. A suc
 
 ## Play and progression
 
-The confirmation at Table I shows placement progress or rank, balance and entry price. All four seats join a single skill queue. The server draws the game and map after forming a group. Casual selections have no effect on this draw. [The catalog](../docs/table-games.md) limits ranked play to approved official entries.
+The confirmation at Table I shows placement progress or rank, balance and entry price. All four seats join a single skill queue. The server draws the game after forming a group. Crest has two layouts and Riichi East has one tavern table. Casual selections have no effect on this draw. [The catalog](../docs/table-games.md) limits ranked play to approved official entries.
 
 * **Crest.** The referee runs Zig rules with Jolt at 120 Hz, sends 20 snapshots per second and scores three rounds by total silver.
 * **Riichi East.** The server keeps the wall private, validates calls and discards, and ranks the four final signed point totals. A receipt retains the exact points. For comparisons each score is the number of strictly lower totals. Ties therefore retain equal places. The two games share the rating, entry price and prize schedule. Casual and LAN results do not affect them.

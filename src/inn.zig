@@ -81,16 +81,18 @@ fn distance2(p: d.V, q: d.V) f32 {
     return d.dot(delta, delta);
 }
 
-// Cycle the installed catalog rather than treating the next table index
-// as a game ID. Reviewed variants stay in the casual selector.
-fn nextChoice(current: usize, changeGame: bool, lan: bool) usize {
+// The menus and their hit regions use the same list of playable entries.
+// Old wire keys remain valid for joins and resumes only.
+pub fn nextChoice(current: usize, change: enum { game, map }, mode: enum { casual, lan }) ?usize {
     const id = catalog.tableInfo(current).?.game;
-    for (1..catalog.table_count + 1) |step| {
+    for (1..catalog.table_count) |step| {
         const key = (current + step) % catalog.table_count;
-        const supported = if (lan) catalog.lan(key) else catalog.casual(key);
-        if (supported and (catalog.tableInfo(key).?.game != id) == changeGame) return key;
+        const entry = catalog.tableInfo(key).?;
+        if (entry.match_key != key) continue;
+        const supported = if (mode == .lan) entry.lan else entry.casual;
+        if (supported and (entry.game != id) == (change == .game)) return key;
     }
-    return current;
+    return null;
 }
 
 pub const State = struct {
@@ -288,7 +290,7 @@ pub fn tick(g: *r.Game, in: d.Input) void {
             }
             const pickGame = ui.gameChoice.hot(in);
             if (!ranked and (pickGame or ui.mapChoice.hot(in))) {
-                g.choice = nextChoice(g.choice, pickGame, false);
+                g.choice = nextChoice(g.choice, if (pickGame) .game else .map, .casual) orelse g.choice;
                 return;
             }
             if (!ui.startMatch.hot(in) or (ranked and self.profile.loading())) return;
@@ -302,7 +304,7 @@ pub fn tick(g: *r.Game, in: d.Input) void {
         .lan => {
             const pickGame = ui.lanGame.hot(in);
             if (press and (pickGame or ui.layout.hot(in))) {
-                g.nextTable = nextChoice(g.nextTable, pickGame, true);
+                g.nextTable = nextChoice(g.nextTable, if (pickGame) .game else .map, .lan) orelse g.nextTable;
                 return;
             }
             if (press and g.net.foundCount > 4 and ui.page.hot(in)) {
