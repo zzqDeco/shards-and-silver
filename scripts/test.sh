@@ -24,6 +24,8 @@ scripts/zig.sh test src/draw.zig -lc
 scripts/zig.sh test -lc --dep collection -Mroot=src/motion_mixer_test.zig -Mcollection=build/macosx/collection.zig
 scripts/zig.sh test -lc --dep collection -Mroot=src/effects.zig -Mcollection=build/macosx/collection.zig
 scripts/zig.sh test -lc --dep collection -Mroot=src/world.zig -Mcollection=build/macosx/collection.zig --test-filter scene
+scripts/build.sh study
+scripts/zig.sh test -lc --dep collection -Mroot=src/riichi_study.zig -Mcollection=build/riichi-study/collection.zig --test-filter 'study ' --test-filter 'scene riichi' --test-filter 'scene indexed bank'
 # test-logic runs checks.zig, including routes_test.zig against the real Jolt world.
 scripts/zig.sh build-obj src/check_main.zig -target aarch64-macos.14.0 -O ReleaseFast -lc -femit-bin=build/logic.o
 clang++ -O2 -std=c++17 -fno-rtti -DNDEBUG -DSHARDS_PROBES -DJPH_OBJECT_LAYER_BITS=16 -DJPH_OBJECT_STREAM -DJPH_USE_CPU_COMPUTE -I.deps/JoltPhysics-5.7.0 -Isrc -Ibuild/macosx -c src/physics.cpp -o build/test-physics.o

@@ -160,6 +160,7 @@ struct Pass {
             stages[0].module=meshVS;
             vi.vertexBindingDescriptionCount=2;
             vi.vertexAttributeDescriptionCount=sizeof(attr)/sizeof(*attr);
+            raster.frontFace=VK_FRONT_FACE_COUNTER_CLOCKWISE;
             raster.cullMode=VK_CULL_MODE_BACK_BIT;
             VK(vkCreateGraphicsPipelines(vk.dev,VK_NULL_HANDLE,1,&pi,nullptr,&meshPipeline));
             raster.cullMode=VK_CULL_MODE_FRONT_BIT;

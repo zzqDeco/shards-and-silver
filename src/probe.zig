@@ -1,6 +1,7 @@
 // Entry point linked instead of game.zig only into the capture client.
 const d = @import("draw.zig");
-const core = @import("game.zig");
+const root = @import("root");
+const core = if (@hasDecl(root, "capture")) root.capture else @import("game.zig");
 pub var replay = false;
 const r = @import("rules.zig");
 const Probe = @import("observation.zig").Probe;
