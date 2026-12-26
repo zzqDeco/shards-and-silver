@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -137,5 +139,125 @@ func TestAccountRecovery(t *testing.T) {
 		if bytes.Contains(b, []byte(secret)) {
 			t.Fatal("plaintext secret stored")
 		}
+	}
+}
+
+func TestInvalidBearerIsolatedFromPeerBudget(t *testing.T) {
+	a := testHouse(t, demoRules)
+	h := handler(a)
+	user := loginRequest{Name: "realuser", Password: "isolated test input realuser"}
+	dev := rememberUser(t, a, "register", user, 200)
+	proxyAddr := "198.51.100.10:4000"
+	post := func(action, token string, body any, want int) loginResponse {
+		t.Helper()
+		if token != "" && body == nil {
+			body = struct{}{}
+		}
+		b, _ := json.Marshal(body)
+		r := httptest.NewRequest("POST", accountPath+action, bytes.NewReader(b))
+		r.RemoteAddr = proxyAddr
+		r.Header.Set("Content-Type", "application/json")
+		if token != "" {
+			r.Header.Set("Authorization", "Bearer "+token)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("%s status %d, want %d", action, w.Code, want)
+		}
+		var res loginResponse
+		if want == 200 {
+			_ = json.Unmarshal(w.Body.Bytes(), &res)
+		}
+		return res
+	}
+	// Saturate the invalid-bearer budget with 120 bogus tokens through the shared proxy.
+	for i := range 120 {
+		bogus := base64.RawURLEncoding.EncodeToString([]byte(fmt.Sprintf("%032d", i)))
+		op := "login"
+		if i%2 == 1 {
+			op = "logout"
+		}
+		post(op, bogus, nil, 401)
+	}
+	// 121st bogus bearer hits 429 on its own isolated budget.
+	post("login", base64.RawURLEncoding.EncodeToString([]byte(fmt.Sprintf("%032d", 999))), nil, 429)
+	// Legitimate password login, registration, device resume, and logout through the same proxy still succeed.
+	pw := post("login", "", user, 200)
+	post("register", "", loginRequest{Name: "otheruser", Password: "isolated test input otheruser"}, 200)
+	post("login", dev.Device, nil, 200)
+	post("logout", pw.Session, nil, 204)
+}
+
+func TestAttemptsMapEvictsWithoutGlobalLockout(t *testing.T) {
+	a := testHouse(t, demoRules)
+	// Put an actively abused account and peer in the map first.
+	for range 8 {
+		if !a.allowed("198.51.100.5:1000", "user:abused") {
+			t.Fatal("abused setup failed")
+		}
+	}
+	if a.allowed("198.51.100.5:1000", "user:abused") {
+		t.Fatal("abused account not rate limited")
+	}
+	// Spray more than maxAttemptEntries distinct single-hit keys from distinct peers.
+	for i := range maxAttemptEntries + 500 {
+		ip := fmt.Sprintf("10.%d.%d.%d:1234", (i>>16)&255, (i>>8)&255, i&255)
+		if !a.allowed(ip, fmt.Sprintf("user:spray-%d", i)) {
+			t.Fatalf("global lockout at spray %d", i)
+		}
+	}
+	if !a.allowed("203.0.113.9:4321", "user:legit") {
+		t.Fatal("legitimate user locked out after spray")
+	}
+	if a.allowed("198.51.100.5:1000", "user:abused") {
+		t.Fatal("high-count abused account lost its rate limit during eviction")
+	}
+	if len(a.attempts) > maxAttemptEntries+2 {
+		t.Fatalf("attempts map grew unbounded: %d", len(a.attempts))
+	}
+}
+
+func TestNonRememberedSessionCap(t *testing.T) {
+	a := testHouse(t, demoRules)
+	now := time.Now().Truncate(time.Second)
+	a.now = func() time.Time { return now }
+	user := loginRequest{Name: "capuser", Password: "isolated test input capuser"}
+	first, err := a.authenticate("register", user, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := subject(a, first.Session)
+	sessions := []string{first.Session}
+	for range maxUnrememberedSessions {
+		now = now.Add(time.Second)
+		res, err := a.authenticate("login", user, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sessions = append(sessions, res.Session)
+	}
+	if subject(a, sessions[0]) != "" {
+		t.Fatal("earliest non-remembered session was not evicted at cap")
+	}
+	for i := 1; i < len(sessions); i++ {
+		if subject(a, sessions[i]) != id {
+			t.Fatalf("session %d unexpectedly evicted", i)
+		}
+	}
+	if len(a.sessions) != maxUnrememberedSessions {
+		t.Fatalf("got %d sessions, want %d", len(a.sessions), maxUnrememberedSessions)
+	}
+	// If the earliest remaining session is bound to a live WS, evict the earliest unbound one instead.
+	boundCtx, cancel := context.WithCancel(context.Background())
+	req := httptest.NewRequest("GET", rankedPath, nil)
+	req.Header.Set("Authorization", "Bearer "+sessions[1])
+	defer a.bind(req, id, cancel)()
+	now = now.Add(time.Second)
+	if _, err := a.authenticate("login", user, false); err != nil {
+		t.Fatal(err)
+	}
+	if boundCtx.Err() != nil || subject(a, sessions[1]) != id || subject(a, sessions[2]) != "" {
+		t.Fatal("session cap evicted a bound session instead of an unbound one")
 	}
 }

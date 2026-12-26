@@ -17,6 +17,7 @@ const (
 
 type player struct {
 	detailed bool // opt in to prize and forfeit fields in a ranked receipt
+	riichi   bool // server-simulated casual Riichi seat (no host snapshot budget)
 	queued   time.Time
 	skill    float64
 	account  string
@@ -51,21 +52,45 @@ func (f *floor) join(p *player, layout byte) bool {
 		announce(*line)
 		return true
 	}
+	f.start(layout)
+	return true
+}
+
+func (f *floor) start(layout byte) {
+	line := &f.lines[layout]
 	f.started = time.Now()
 	f.bytes = 0
-	for i, seat := range *line {
+	riichi := isRiichi(layout)
+	for i, seat := range (*line)[:seats] {
 		f.table[i] = seat
 		seat.seat = i + 1
+		seat.riichi = riichi
 		seat.out <- []byte{'S', byte(i + 1)}
 	}
-	*line = nil
-	if isRiichi(layout) {
+	*line = (*line)[seats:]
+	if len(*line) == 0 {
+		*line = nil
+	} else {
+		announce(*line)
+	}
+	if riichi {
 		table := dealTiles(layout, f.started)
 		f.tiles = table
 		table.publish(f.table, f.started)
 		f.timer = time.AfterFunc(100*time.Millisecond, func() { f.tickTiles(table) })
 	}
-	return true
+}
+
+func (f *floor) startWaiting() {
+	if f.table[0] != nil {
+		return
+	}
+	for layout := range byte(tableCount) {
+		if len(f.lines[layout]) >= seats {
+			f.start(layout)
+			return
+		}
+	}
 }
 
 func announce(line []*player) {
@@ -107,7 +132,7 @@ func (f *floor) leave(p *player) {
 
 func (p *player) spend(n int, now time.Time) bool {
 	rate := float64(frameBudget / 16)
-	if p.seat == 1 && p.account == "" {
+	if p.seat == 1 && p.account == "" && !p.riichi {
 		rate *= 16 - (seats - 1)
 	}
 	p.credit = min(rate/2, p.credit+now.Sub(p.updated).Seconds()*rate)
@@ -126,6 +151,10 @@ func (f *floor) forward(p *player, b []byte) bool {
 		now := time.Now()
 		if !t.Move(p.seat-1, b, now) {
 			return false
+		}
+		if t.Game.IsDone() {
+			f.finishTiles(t, now)
+			return true
 		}
 		if t.Dirty {
 			t.publish(f.table, now)

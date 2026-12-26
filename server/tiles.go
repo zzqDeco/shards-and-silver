@@ -12,22 +12,23 @@ func dealTiles(key byte, now time.Time) *tileTable {
 	return &tileTable{riichi.Deal(key, now)}
 }
 
-func (t *tileTable) advance(peers [seats]*player, missing [seats]time.Time, now time.Time) {
+func (t *tileTable) advance(peers [seats]*player, missing [seats]time.Time, now time.Time) byte {
 	var absent uint8
 	for i, p := range peers {
 		if p == nil {
 			absent |= 1 << i
 		}
 	}
-	t.Advance(now, absent, missing, turnWait)
+	return t.Advance(now, absent, missing, turnWait)
 }
 
 func (t *tileTable) publish(peers [seats]*player, now time.Time) {
-	if !t.Due(now) {
+	mask := t.DueMask(now)
+	if mask == 0 {
 		return
 	}
 	for i, p := range peers {
-		if p == nil {
+		if p == nil || mask&(1<<i) == 0 {
 			continue
 		}
 		if t.Game.IsDone() {
@@ -36,6 +37,27 @@ func (t *tileTable) publish(peers [seats]*player, now time.Time) {
 			p.out <- t.Packet(i, false, now)
 		}
 	}
+}
+
+// Called under f.mu when a casual Riichi table finishes naturally.
+// Sends the final MJ1 frames, closes the finished sockets cleanly, and
+// immediately frees f.table so waiting queues are never locked out.
+func (f *floor) finishTiles(t *tileTable, now time.Time) {
+	if f.timer != nil {
+		f.timer.Stop()
+		f.timer = nil
+	}
+	f.tiles = nil
+	t.Dirty = true
+	t.DirtySeats = 0x0f
+	t.publish(f.table, now)
+	for i, seat := range f.table {
+		if seat != nil {
+			close(seat.out)
+			f.table[i] = nil
+		}
+	}
+	f.startWaiting()
 }
 
 // The casual broker owns one live table. Stop the timer with the last
@@ -48,8 +70,10 @@ func (f *floor) tickTiles(t *tileTable) {
 	}
 	now := time.Now()
 	t.advance(f.table, [seats]time.Time{}, now)
-	t.publish(f.table, now)
-	if !t.Game.IsDone() {
-		f.timer.Reset(100 * time.Millisecond)
+	if t.Game.IsDone() {
+		f.finishTiles(t, now)
+		return
 	}
+	t.publish(f.table, now)
+	f.timer.Reset(100 * time.Millisecond)
 }

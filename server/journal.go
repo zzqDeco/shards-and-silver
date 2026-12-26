@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"syscall"
 )
 
 // Only the live manifest uses pages. Portable backups always contain the
@@ -19,14 +21,19 @@ func pagePath(path string, digest [32]byte) string {
 }
 
 func readPage(name string) ([]byte, error) {
-	info, err := os.Lstat(name)
+	f, err := os.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
 	if err != nil {
 		return nil, err
 	}
 	if !info.Mode().IsRegular() {
 		return nil, errDamaged
 	}
-	return os.ReadFile(name)
+	return io.ReadAll(f)
 }
 
 // A crash between publishing a page and publishing the manifest can leave

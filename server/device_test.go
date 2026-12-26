@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -119,11 +120,21 @@ func TestGrantExpiryAndFailure(t *testing.T) {
 	b.book.path = filepath.Join(dir, "missing", "standings.json")
 	id := subject(b, fresh.Session)
 	accountRequest(t, handler(b), "logout", fresh.Device, nil, 503)
-	if id == "" || subject(b, fresh.Session) != id {
-		t.Fatal("failed revocation terminated a live session")
+	if id == "" || subject(b, fresh.Session) != "" {
+		t.Fatal("latched storage failure still accepted sessions")
+	}
+	bindCtx, bindCancel := context.WithCancel(context.Background())
+	req := httptest.NewRequest("GET", rankedPath, nil)
+	req.Header.Set("Authorization", "Bearer "+fresh.Session)
+	b.bind(req, id, bindCancel)()
+	if bindCtx.Err() == nil {
+		t.Fatal("latched storage failure still bound sockets")
 	}
 	accountRequest(t, handler(b), "login", "", user, 503)
 	accountRequest(t, handler(b), "login", fresh.Device, nil, 503)
+	// Because the failed revocation never published, reopening the intact dir still works.
+	reopened := reopen(t, dir, demoRules)
+	accountRequest(t, handler(reopened), "login", fresh.Device, nil, 200)
 }
 func TestConcurrentResumeLogout(t *testing.T) {
 	a := testHouse(t, demoRules)
@@ -298,5 +309,101 @@ func TestIndependentPeerLimits(t *testing.T) {
 	}
 	if a.allowed("192.0.2.1:8001", "another") || !a.allowed("192.0.2.2:8000", "another") {
 		t.Fatal("incorrect peer grouping")
+	}
+}
+
+func TestPostRenameSyncFailureKeepsHouseInSync(t *testing.T) {
+	syncErr := errors.New("simulated directory sync failure")
+
+	t.Run("signOut", func(t *testing.T) {
+		a := testHouse(t, demoRules)
+		dev := rememberUser(t, a, "register", loginRequest{Name: "syncout", Password: "isolated test user input"}, 200)
+		id := subject(a, dev.Session)
+		ctx, cancel := context.WithCancel(context.Background())
+		req := httptest.NewRequest("GET", rankedPath, nil)
+		req.Header.Set("Authorization", "Bearer "+dev.Session)
+		defer a.bind(req, id, cancel)()
+		a.book.syncDir = func(*os.File) error { return syncErr }
+		accountRequest(t, handler(a), "logout", dev.Device, nil, 503)
+		if !a.book.failedAtomic.Load() || len(a.devices) != 0 || len(a.sessions) != 0 {
+			t.Fatal("in-memory house diverged after published signOut sync error")
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(time.Second):
+			t.Fatal("bound socket not revoked after published signOut")
+		}
+		reloaded := reopen(t, filepath.Dir(a.book.path), demoRules)
+		accountRequest(t, handler(reloaded), "login", dev.Device, nil, 401)
+	})
+
+	t.Run("recover", func(t *testing.T) {
+		a := testHouse(t, demoRules)
+		user := loginRequest{Name: "syncrec", Password: "isolated test user input"}
+		dev := rememberUser(t, a, "register", user, 200)
+		id := subject(a, dev.Session)
+		ctx, cancel := context.WithCancel(context.Background())
+		req := httptest.NewRequest("GET", rankedPath, nil)
+		req.Header.Set("Authorization", "Bearer "+dev.Session)
+		defer a.bind(req, id, cancel)()
+		a.book.syncDir = func(*os.File) error { return syncErr }
+		accountRequest(t, handler(a), "recover", "", loginRequest{Name: user.Name, Password: "different recovery value", Recovery: dev.Recovery}, 503)
+		if !a.book.failedAtomic.Load() || len(a.devices) != 0 || len(a.sessions) != 0 {
+			t.Fatal("in-memory house diverged after published recover sync error")
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(time.Second):
+			t.Fatal("bound socket not revoked after published recover")
+		}
+	})
+
+	t.Run("resumeDevice", func(t *testing.T) {
+		a := testHouse(t, demoRules)
+		now := time.Now().Truncate(time.Second)
+		a.now = func() time.Time { return now }
+		user := loginRequest{Name: "syncres", Password: "isolated test user input"}
+		oldDev := rememberUser(t, a, "register", user, 200)
+		now = now.Add(48 * time.Hour)
+		keepDev := rememberUser(t, a, "login", user, 200)
+		// Advance past oldDev's 90-day expiry while keepDev is past its 24h renew window.
+		now = now.Add(deviceLife - 24*time.Hour)
+		a.book.syncDir = func(*os.File) error { return syncErr }
+		accountRequest(t, handler(a), "login", keepDev.Device, nil, 503)
+		if !a.book.failedAtomic.Load() || len(a.devices) != 1 {
+			t.Fatalf("device index not updated after published renewal sync error (devices=%d)", len(a.devices))
+		}
+		req := httptest.NewRequest("GET", "/", nil)
+		req.Header.Set("Authorization", "Bearer "+oldDev.Device)
+		oldKey, _ := bearer(req)
+		if _, exists := a.devices[oldKey]; exists {
+			t.Fatal("expired device remained in house index after published renewal")
+		}
+	})
+}
+
+func TestResumeDevicePreservesBoundSession(t *testing.T) {
+	a := testHouse(t, demoRules)
+	now := time.Now().Truncate(time.Second)
+	a.now = func() time.Time { return now }
+	u := rememberUser(t, a, "register", loginRequest{Name: "boundws", Password: "isolated test user input"}, 200)
+	id := subject(a, u.Session)
+	matchCtx, cancelMatch := context.WithCancel(context.Background())
+	req := httptest.NewRequest("GET", rankedPath, nil)
+	req.Header.Set("Authorization", "Bearer "+u.Session)
+	unbind := a.bind(req, id, cancelMatch)
+
+	// Advance past the 1-minute overlap window so an unbound session would be closed.
+	now = now.Add(2 * time.Minute)
+	renewed := accountRequest(t, handler(a), "login", u.Device, nil, 200)
+	if matchCtx.Err() != nil || subject(a, u.Session) != id || subject(a, renewed.Session) != id {
+		t.Fatal("background device renewal killed a session bound to a live match socket")
+	}
+	// Once unbound, a subsequent renewal cleans up the old session.
+	unbind()
+	now = now.Add(2 * time.Minute)
+	accountRequest(t, handler(a), "login", u.Device, nil, 200)
+	if subject(a, u.Session) != "" {
+		t.Fatal("unbound old session was not cleaned up on renewal")
 	}
 }

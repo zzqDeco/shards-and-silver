@@ -30,7 +30,7 @@ func TestJournalRollover(t *testing.T) {
 			have = 1
 		}
 		fillHistory(v, count-have)
-		if err := b.commitLedger(v); err != nil {
+		if _, err := b.commitLedger(v); err != nil {
 			t.Fatal(err)
 		}
 		var err error
@@ -87,7 +87,7 @@ func TestJournalCrashBoundaries(t *testing.T) {
 	next.Ledger = b.Ledger.clone()
 	fillHistory(next.Ledger, pageSize-1)
 	fail := errors.New("simulated sync failure")
-	if err := b.commitWithSync(next, func(*os.File) error { return fail }); err != fail || b.failed != fail || len(b.Pages) != 0 || len(b.Ledger.Players) != 0 {
+	if published, err := b.commitWithSync(next, func(*os.File) error { return fail }); published || err != fail || b.failed != fail || !b.failedAtomic.Load() || len(b.Pages) != 0 || len(b.Ledger.Players) != 0 {
 		t.Fatal("published a failed page")
 	}
 	// The page was linked before its sync. Retrying from the untouched
@@ -97,14 +97,14 @@ func TestJournalCrashBoundaries(t *testing.T) {
 		t.Fatal("old manifest was lost", err)
 	}
 	syncs := 0
-	err = retry.commitWithSync(next, func(*os.File) error {
+	published, err := retry.commitWithSync(next, func(*os.File) error {
 		syncs++
 		if syncs == 2 {
 			return fail
 		}
 		return nil
 	})
-	if err != fail || retry.failed != fail || len(retry.Pages) != 1 || len(retry.Ledger.Journal) != 0 {
+	if !published || err != fail || retry.failed != fail || !retry.failedAtomic.Load() || len(retry.Pages) != 1 || len(retry.Ledger.Journal) != 0 {
 		t.Fatal("manifest and memory diverged")
 	}
 	reloaded, err := loadStandings(b.path)
@@ -119,7 +119,7 @@ func TestPortableJournalWithPendingEntry(t *testing.T) {
 	ids, offers := group(t, a)
 	v := b.Ledger.clone()
 	fillHistory(v, pageSize-len(v.Journal)-3)
-	if err := b.commitLedger(v); err != nil {
+	if _, err := b.commitLedger(v); err != nil {
 		t.Fatal(err)
 	}
 	entry, err := b.allocate()
@@ -161,7 +161,7 @@ func TestJournalOnlineBackup(t *testing.T) {
 	b := testHouse(t, demoRules).book
 	v := b.Ledger.clone()
 	fillHistory(v, pageSize-2)
-	if err := b.commitLedger(v); err != nil {
+	if _, err := b.commitLedger(v); err != nil {
 		t.Fatal(err)
 	}
 	dir, backups := filepath.Dir(b.path), t.TempDir()
@@ -183,7 +183,7 @@ func TestJournalOnlineBackup(t *testing.T) {
 	}
 	v = b.Ledger.clone()
 	fillHistory(v, 4)
-	if err := b.commitLedger(v); err != nil {
+	if _, err := b.commitLedger(v); err != nil {
 		t.Error(err)
 	}
 	wg.Wait()

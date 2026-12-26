@@ -80,7 +80,7 @@ func (v *ledger) refund(id uint64, now time.Time) {
 	v.Admissions[id] = slot
 }
 
-func (s *standings) commitLedger(v *ledger) error {
+func (s *standings) commitLedger(v *ledger) (bool, error) {
 	next := s.season
 	next.Ledger = v
 	return s.commit(next)
@@ -106,7 +106,8 @@ func (s *standings) cancel(id uint64) error {
 	if v == nil {
 		return nil
 	}
-	return s.commitLedger(v)
+	_, err := s.commitLedger(v)
+	return err
 }
 
 func (a *house) quote(w wallet) uint64 {
@@ -143,7 +144,7 @@ func (a *house) claim(_ context.Context, id string, _ byte, day uint64) (profile
 	if w.Claimed != day {
 		next := s.Ledger.clone()
 		next.post(id, "daily", day, a.rules.Daily, now)
-		if err := s.commitLedger(next); err != nil {
+		if _, err := s.commitLedger(next); err != nil {
 			return profile{}, err
 		}
 	}
@@ -181,5 +182,6 @@ func (a *house) authorize(ctx context.Context, id uint64, layout byte, ids [seat
 		next.post(who, "hold", id, -a.rules.Entry, now)
 	}
 	next.Admissions[id] = admission{ids, offers, layout, a.rules.Entry, "held"}
-	return s.commitLedger(next)
+	_, err := s.commitLedger(next)
+	return err
 }

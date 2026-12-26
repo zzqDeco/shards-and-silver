@@ -3,8 +3,10 @@ package main
 import (
 	"errors"
 	"maps"
+	"os"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -29,10 +31,26 @@ type season struct {
 	Receipts      map[uint64]receipt
 }
 type standings struct {
-	mu     sync.Mutex
-	path   string
-	failed error
+	mu           sync.Mutex
+	path         string
+	failed       error
+	failedAtomic atomic.Bool
+	syncDir      func(*os.File) error
 	season
+}
+
+func (s *standings) setFailed(err error) {
+	if err != nil {
+		s.failed = err
+		s.failedAtomic.Store(true)
+	}
+}
+
+func (s *standings) dirSync() func(*os.File) error {
+	if s.syncDir != nil {
+		return s.syncDir
+	}
+	return (*os.File).Sync
 }
 
 func (s *standings) allocate() (uint64, error) {
@@ -40,7 +58,7 @@ func (s *standings) allocate() (uint64, error) {
 	defer s.mu.Unlock()
 	next := s.season
 	next.Next++
-	if err := s.commit(next); err != nil {
+	if _, err := s.commit(next); err != nil {
 		return 0, err
 	}
 	return next.Next, nil
@@ -63,7 +81,12 @@ func (s *standings) record(id uint64, r result) (receipt, error) {
 }
 
 func (s *standings) settle(id uint64, r result, lost byte) (receipt, error) {
-	return s.commitResult(id, r, [seats]int32{}, lost)
+	entry, _, err := s.commitResult(id, r, [seats]int32{}, false, lost)
+	return entry, err
+}
+
+func (s *standings) settlePublished(id uint64, r result, lost byte) (receipt, bool, error) {
+	return s.commitResult(id, r, [seats]int32{}, false, lost)
 }
 
 // Compare signed points directly. Rank and prize routines use ordering only.
@@ -89,37 +112,43 @@ func validEastPoints(points [seats]int32, lost byte) bool {
 		}
 		total += int64(score)
 	}
-	return total == seats*25000 || (lost != 0 && total > 0 && total < seats*25000 && total%1000 == 0)
+	return total == seats*25000 || (lost != 0 && total >= 0 && total < seats*25000 && total%1000 == 0)
 }
 
 func (s *standings) settleEast(id uint64, players [seats]string, points [seats]int32, lost byte) (receipt, error) {
-	if !validEastPoints(points, lost) {
-		return receipt{}, errors.New("invalid East points")
-	}
-	return s.commitResult(id, result{players, eastOrder(points)}, points, lost)
+	entry, _, err := s.settleEastPublished(id, players, points, lost)
+	return entry, err
 }
-func (s *standings) commitResult(id uint64, r result, points [seats]int32, lost byte) (receipt, error) {
+
+func (s *standings) settleEastPublished(id uint64, players [seats]string, points [seats]int32, lost byte) (receipt, bool, error) {
+	if !validEastPoints(points, lost) {
+		return receipt{}, false, errors.New("invalid East points")
+	}
+	return s.commitResult(id, result{players, eastOrder(points)}, points, true, lost)
+}
+
+func (s *standings) commitResult(id uint64, r result, points [seats]int32, isEast bool, lost byte) (receipt, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if v, exists := s.Receipts[id]; exists {
 		if v.Result != r || v.Forfeits != lost || v.Points != points {
-			return receipt{}, errors.New("conflicting finish")
+			return receipt{}, false, errors.New("conflicting finish")
 		}
-		return v, nil
+		return v, true, nil
 	}
 	var total uint64
 	for _, score := range r.Scores {
 		total += uint64(score)
 	}
 	if id == 0 || id <= s.LegacyThrough || id != s.Next || total > 18 || lost >= (1<<seats)-1 {
-		return receipt{}, errors.New("invalid finish")
+		return receipt{}, false, errors.New("invalid finish")
 	}
 	entry := receipt{Result: r, Forfeits: lost, Points: points}
 	order := standingsOrder(r.Scores, lost)
 
 	for i, who := range r.Players {
 		if who == "" || slices.Contains(r.Players[:i], who) {
-			return receipt{}, errors.New("invalid roster")
+			return receipt{}, false, errors.New("invalid roster")
 		}
 
 		entry.Before[i] = s.current(who)
@@ -128,8 +157,8 @@ func (s *standings) commitResult(id uint64, r result, points [seats]int32, lost 
 	next := s.season
 	if s.Ledger != nil {
 		slot := s.Ledger.Admissions[id]
-		if slot.Status != "held" || slot.Players != r.Players || isRiichi(slot.Layout) != (points != [seats]int32{}) {
-			return receipt{}, errAdmission
+		if slot.Status != "held" || slot.Players != r.Players || isRiichi(slot.Layout) != isEast {
+			return receipt{}, false, errAdmission
 		}
 		next.Ledger = s.Ledger.clone()
 		entry.Awards = prizes(id, slot.Price, r.Scores, lost)
@@ -148,8 +177,12 @@ func (s *standings) commitResult(id uint64, r result, points [seats]int32, lost 
 		next.Ratings[who] = entry.After[i]
 	}
 	next.Receipts[id] = entry
-	if err := s.commit(next); err != nil {
-		return receipt{}, err
+	published, err := s.commit(next)
+	if err != nil {
+		if published {
+			return entry, true, err
+		}
+		return receipt{}, false, err
 	}
-	return entry, nil
+	return entry, true, nil
 }
