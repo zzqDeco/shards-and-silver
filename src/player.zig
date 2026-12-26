@@ -76,9 +76,12 @@ fn walkingHands(g: *const r.Game, settle: f32) void {
 }
 
 pub fn atTable(g: *const r.Game) void {
-    if (g.phase != .returning or g.time <= 0.61 * r.returnSeconds) return avatar.draw(g, 1, null);
-    // During the last step the view has returned to the knight's eyes.
-    walkingHands(g, ease((1 - g.time / r.returnSeconds) / 0.39));
+    if (g.phase != .returning) return avatar.draw(g, 1, null);
+    const sit = 1 - journey.returnStand(g);
+    if (!journey.returnSeated(g)) return avatar.draw(g, sit, null);
+    // Once the view has reached the seat, bring in the standing hands
+    // smoothly along the same rise curve.
+    walkingHands(g, sit);
 }
 
 fn rest(g: *const r.Game, side: f32) T {

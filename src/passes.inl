@@ -51,6 +51,8 @@ struct Pass {
     VkFramebuffer fb;
     VkPipeline pipeline;
     VkPipeline meshPipeline=VK_NULL_HANDLE;
+    VkPipeline meshFlipPipeline=VK_NULL_HANDLE;
+    VkPipeline latePipeline=VK_NULL_HANDLE;
     VkExtent2D extent;
     Stage stage;
     void init(Stage kind,VkShaderModule vs,VkShaderModule fs,VkShaderModule meshVS=VK_NULL_HANDLE) {
@@ -133,6 +135,7 @@ struct Pass {
         // Quads and banners are intentionally two-sided. Box faces are
         // culled against the union of the viewer and light in draw.zig.
         raster.cullMode=VK_CULL_MODE_NONE;
+        raster.frontFace=VK_FRONT_FACE_COUNTER_CLOCKWISE;
         raster.polygonMode=VK_POLYGON_MODE_FILL;raster.lineWidth=1;
         VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
         ms.rasterizationSamples=VK_SAMPLE_COUNT_1_BIT;
@@ -157,7 +160,22 @@ struct Pass {
             stages[0].module=meshVS;
             vi.vertexBindingDescriptionCount=2;
             vi.vertexAttributeDescriptionCount=sizeof(attr)/sizeof(*attr);
+            raster.cullMode=VK_CULL_MODE_BACK_BIT;
             VK(vkCreateGraphicsPipelines(vk.dev,VK_NULL_HANDLE,1,&pi,nullptr,&meshPipeline));
+            raster.cullMode=VK_CULL_MODE_FRONT_BIT;
+            VK(vkCreateGraphicsPipelines(vk.dev,VK_NULL_HANDLE,1,&pi,nullptr,&meshFlipPipeline));
+            if(world) {
+                raster.cullMode=VK_CULL_MODE_BACK_BIT;
+                ds.depthWriteEnable=VK_FALSE;
+                blend.srcAlphaBlendFactor=VK_BLEND_FACTOR_ZERO;
+                blend.dstAlphaBlendFactor=VK_BLEND_FACTOR_ONE;
+                const VkBool32 blocker=VK_TRUE;
+                const VkSpecializationMapEntry entry{0,0,sizeof(blocker)};
+                const VkSpecializationInfo spec{1,&entry,sizeof(blocker),&blocker};
+                stages[1].pSpecializationInfo=&spec;
+                VK(vkCreateGraphicsPipelines(vk.dev,VK_NULL_HANDLE,1,&pi,nullptr,&latePipeline));
+                stages[1].pSpecializationInfo=nullptr;
+            }
             vkDestroyShaderModule(vk.dev,meshVS,nullptr);
         }
         vkDestroyShaderModule(vk.dev,vs,nullptr);vkDestroyShaderModule(vk.dev,fs,nullptr);
@@ -175,16 +193,18 @@ struct Pass {
             vkCmdBindDescriptorSets(vk.cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,targets.layout,0,1,&targets.set,0,nullptr);
         }
         const bool ui=stage==Stage::UI;
-        if(!ui) meshes.draw(f,meshPipeline,stage==Stage::Shadow?MeshBuffers::Shadow:MeshBuffers::Color);
+        if(!ui) meshes.draw(f,meshPipeline,stage==Stage::Shadow?MeshBuffers::Shadow:MeshBuffers::Color,meshFlipPipeline);
         vkCmdBindPipeline(vk.cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
         VkDeviceSize offset=0;
         vkCmdBindVertexBuffers(vk.cmd,0,1,&streams.vertex.buf,&offset);
         vkCmdDraw(vk.cmd,ui?f.count-f.split:f.split,1,ui?f.split:0,0);
         // Transparent blockers blend over both the playing pieces and the aim guide.
-        if(stage==Stage::World) meshes.draw(f,meshPipeline,MeshBuffers::Late);
+        if(stage==Stage::World) meshes.draw(f,latePipeline,MeshBuffers::Late);
         vkCmdEndRenderPass(vk.cmd);
     }
     void destroy() {
+        vkDestroyPipeline(vk.dev,latePipeline,nullptr);
+        vkDestroyPipeline(vk.dev,meshFlipPipeline,nullptr);
         vkDestroyPipeline(vk.dev,meshPipeline,nullptr);
         vkDestroyPipeline(vk.dev,pipeline,nullptr); vkDestroyFramebuffer(vk.dev,fb,nullptr); vkDestroyRenderPass(vk.dev,render,nullptr);
     }

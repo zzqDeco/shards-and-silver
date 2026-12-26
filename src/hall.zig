@@ -432,6 +432,9 @@ pub fn overhead(time: f32) void {
     const gap = d.scene.eye - t.p;
     const opacity = rise * d.ease((@sqrt(d.dot(gap, gap)) - 3.3) / 2.53);
     if (opacity == 0) return;
+    const prev = art.immediate;
+    if (opacity < 1) art.immediate = true;
+    defer art.immediate = prev;
     const first = d.scene.out.count;
     wheel(t, time);
     if (opacity < 1) {

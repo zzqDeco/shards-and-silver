@@ -50,14 +50,19 @@ struct MeshBuffers {
         if(f.instanceCount) memcpy(instances.data,f.instances,f.instanceCount*sizeof(Instance));
     }
 
-    enum PassMask : uint32_t { Color=1, Shadow=2, Late=4 };
-    void draw(const Frame &f,VkPipeline pipeline,PassMask pass) const {
+    enum PassMask : uint32_t { Color=1, Shadow=2, Late=4, Flip=8 };
+    void draw(const Frame &f,VkPipeline pipeline,PassMask pass,VkPipeline flipped=VK_NULL_HANDLE) const {
+        VkPipeline current=VK_NULL_HANDLE;
         bool bound=false;
         for(uint32_t i=0;i<f.batchCount;i++) {
             const auto &b=f.batches[i];
             if(!(b.passes&pass) || (pass==Color && (b.passes&Late))) continue;
+            const VkPipeline want=(b.passes&Flip) && flipped ? flipped : pipeline;
+            if(want!=current) {
+                vkCmdBindPipeline(vk.cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,want);
+                current=want;
+            }
             if(!bound) {
-                vkCmdBindPipeline(vk.cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
                 const VkBuffer buffers[]={geometry.buf,instances.buf};
                 const VkDeviceSize offsets[]={0,0};
                 vkCmdBindVertexBuffers(vk.cmd,0,2,buffers,offsets);

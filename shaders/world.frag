@@ -10,6 +10,8 @@ layout(push_constant) uniform Scene {vec4 eye,right,up,front,key,fill;} c;
 layout(binding=2) uniform sampler2D sun;
 layout(binding=4) uniform sampler2D paint;
 layout(location=0) out vec4 outColor;
+layout(constant_id=0) const bool BLOCKER=false;
+vec3 N;
 
 float hash(vec2 p) {
     vec3 k=fract(p.xyx*vec3(.1031,.1030,.0973));
@@ -17,7 +19,7 @@ float hash(vec2 p) {
     return fract((k.x+k.y)*k.z);
 }
 float shade(vec3 p) {
-    vec3 q=lightSpace(p+.023*n);
+    vec3 q=lightSpace(p+.023*N);
     vec2 pixel=1./textureSize(sun,0);
     vec2 uv=q.xy*.5+.5;
     if(any(greaterThan(abs(q.xy),vec2(1.))))return 0.;
@@ -32,7 +34,7 @@ float shade(vec3 p) {
 }
 float lamp(vec3 toward,float r) {
     float d2=dot(toward,toward);
-    return (.32+.68*max(0.,dot(n,toward)*inversesqrt(d2+.001)))/(1.+d2/(r*r));
+    return (.32+.68*max(0.,dot(N,toward)*inversesqrt(d2+.001)))/(1.+d2/(r*r));
 }
 float lantern(vec3 toward){
     // A hooded lamp lights its immediate bay. Don't accumulate distant
@@ -63,13 +65,13 @@ float band(float v,float steps){return floor(v*steps+.5)/steps;}
 // Woodcut stripes run along the grain. Fade distant detail by the world
 // footprint of a fragment. Fixed lattice, no time-dependent grit.
 vec3 surface(vec3 p,vec3 base,float span){
-    vec2 uv=abs(n.y)>.5?p.xz:(abs(n.x)>.5?p.zy:p.xy);
+    vec2 uv=abs(N.y)>.5?p.xz:(abs(N.x)>.5?p.zy:p.xy);
     float detail=1.-smoothstep(.018,.095,span);
     vec2 cell=floor(uv*38.);
     float grain=hash(cell)-.5;
     if(mat==WOOD || mat==BEAM || mat==OAK) {
         vec2 a=mat==BEAM?uv.yx:uv;
-        if(mat==OAK && abs(n.x)>.6) a=uv.yx;
+        if(mat==OAK && abs(N.x)>.6) a=uv.yx;
         a=floor(a*50.)*.02;
         float w=a.y*14.+.77*sin(a.x*1.46+a.y*2.63)+.26*sin(a.x*3.8+a.y*5.);
         float rings=.085*band(sin(w),3.)+.034*band(sin(w*1.98+.38),2.);
@@ -90,11 +92,12 @@ vec3 surface(vec3 p,vec3 base,float span){
     return base;
 }
 vec3 steel(vec3 base, vec3 light, vec3 view, float shadow){
-    vec3 R=reflect(-view,n);
-    float rim=1.-abs(dot(view,n));
+    vec3 R=reflect(-view,N);
+    float rim=1.-abs(dot(view,N));
     float reflected=smoothstep(.74,.97,sin(R.y*8.+R.x*3.1));
     float flash=smoothstep(.84,.985,dot(R,normalize(sunlight)));
-    float fire=smoothstep(.90,.99,dot(R,normalize(c.key.xyz-pos)));
+    vec3 keyDir=c.key.xyz-pos;
+    float fire=smoothstep(.90,.99,dot(R,keyDir*inversesqrt(max(dot(keyDir,keyDir),1e-6))));
     bool gold=mat==BRASS || mat==INLAY;
     vec3 sky=gold ? vec3(.95,.61,.24) : vec3(.47,.70,.98);
     vec3 hot=vec3(1.,.79,.45);
@@ -107,11 +110,13 @@ vec3 steel(vec3 base, vec3 light, vec3 view, float shadow){
     return min(metal,.76)+.23*excess/(.23+excess);
 }
 vec3 varnish(vec3 view,float shadow,float span) {
-    vec3 ray=reflect(-view,n);
-    float key=dot(ray,normalize(c.key.xyz-pos));
-    float fire=dot(ray,normalize(firePoint-pos));
+    vec3 ray=reflect(-view,N);
+    vec3 keyDir=c.key.xyz-pos;
+    vec3 fireDir=firePoint-pos;
+    float key=dot(ray,keyDir*inversesqrt(max(dot(keyDir,keyDir),1e-6)));
+    float fire=dot(ray,fireDir*inversesqrt(max(dot(fireDir,fireDir),1e-6)));
     float light=smoothstep(.81,.995,key)+smoothstep(.95,.998,fire);
-    float rim=1.-abs(dot(view,n));
+    float rim=1.-abs(dot(view,N));
     float grain=hash(floor(pos.xz*vec2(3.,46.)))-.5;
     float ripple=grain*(1.-smoothstep(.025,.08,span));
     float gloss=band(light*(.34+.57*rim+.45*ripple),7.);
@@ -119,10 +124,13 @@ vec3 varnish(vec3 view,float shadow,float span) {
 }
 #include "street.glsl"
 void main(){
+    float n2=dot(n,n);
+    N=n2>1e-8?n*inversesqrt(n2):vec3(0.,1.,0.);
     float span=max(length(dFdx(pos)),length(dFdy(pos)));
     vec3 V=c.eye.xyz-pos;
-    float dist=length(V);
-    vec3 view=V/dist;
+    float d2=dot(V,V);
+    float dist=sqrt(d2);
+    vec3 view=d2>1e-12?V*inversesqrt(d2):vec3(0.,0.,1.);
     vec3 rgb=tint.rgb;
     // Painted grain stays attached to moving pieces. The neutral swatch is 204.
     bool painted=any(notEqual(atlasUV,vec2(0.)));
@@ -138,12 +146,13 @@ void main(){
     // carries the same mist and lantern glow as the surrounding frame.
     if(mat==PANE) rgb=village(view);
     else if(mat==INK) {outColor=tint;return;}
-    // Only obstructing game pieces have translucent surfaces. Keep their
-    // footprints and a faint cool edge while leaving the aim line visible.
-    else if(tint.a<.2) {
-        float facing=dot(view,n);
+    // Only obstructing game pieces use the blocker specialization pipeline.
+    // Keep their footprints and a faint cool edge while leaving the aim line visible.
+    else if(BLOCKER) {
+        float facing=dot(view,N);
+        if(facing<=0.) discard;
         float rim=1.-facing;
-        float alpha=facing>0.?tint.a*(.27+1.35*rim*rim)*smoothstep(.12,1.45,dist):0.;
+        float alpha=tint.a*(.27+1.35*rim*rim)*smoothstep(.12,1.45,dist);
         outColor=vec4(mix(tint.rgb,vec3(.60,.94,.99),.58),alpha);
         return;
     } else if(mat==EMBER) {
@@ -160,8 +169,8 @@ void main(){
         table*=1.+.028*sin(t*6.2)+.019*sin(t*13.3);
         float crown=lamp(wheelPoint-pos,3.)*(1.+.04*sin(t*4.3)+.014*sin(t*9.2));
         float shadow=shade(pos);
-        float sky=max(0.,dot(n,normalize(sunlight)));
-        float rim=max(0.,dot(n,vec3(.48,.49,-.73)));
+        float sky=max(0.,dot(N,normalize(sunlight)));
+        float rim=max(0.,dot(N,vec3(.48,.49,-.73)));
         float rafters=smoothstep(2.8,5.9,pos.y);
         vec3 ambient=vec3(.178,.195,.34)+rim*vec3(.19,.25,.45);
         vec3 candle=vec3(1.,.735,.364)*(.54*table+1.58*bar+1.14*crown);
@@ -171,7 +180,7 @@ void main(){
         // Diffuse light bounced up from the waxed bar reaches under the
         // keeper's brim, even where it cuts off the overhead lanterns.
         vec3 bounce=barBounce-pos;
-        light+=vec3(.79,.52,.29)*max(dot(n,barFacing),0.)/(1.+.63*dot(bounce,bounce));
+        light+=vec3(.79,.52,.29)*max(dot(N,barFacing),0.)/(1.+.63*dot(bounce,bounce));
         vec3 night=vec3(.104,.195,.338)+vec3(.14,.26,.41)*(.45*sky+.65*rim);
         for(int i=0;i<porch.length();i++)night+=vec3(1.28,.60,.19)*lantern(porch[i]-pos);
         light=mix(light,night,outside);
@@ -182,7 +191,8 @@ void main(){
             rgb=steel(base,light,view,shadow);
         } else if(mat==OAK) rgb+=varnish(view,shadow,span);
         else if(mat==LEATHER || mat==WAX){
-            float varnish=dot(reflect(-view,n),normalize(c.key.xyz-pos));
+            vec3 keyDir=c.key.xyz-pos;
+            float varnish=dot(reflect(-view,N),keyDir*inversesqrt(max(dot(keyDir,keyDir),1e-6)));
             rgb+=vec3(.16,.10,.05)*band(smoothstep(.7,.995,varnish),4.)*(1.-shadow);
         }
         rgb+=vec3(.015,.013,.026);

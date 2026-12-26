@@ -57,9 +57,10 @@ fn atBar(eye: V, look: V, zoom: f32) View {
     a.bar = 1;
     return a;
 }
+const barEye: f32 = 4.48;
 fn stool(clock: f32) View {
     const breath = v(0.036 * @sin(clock * 0.53), 0.016 * @sin(clock * 0.89), 0);
-    return atBar(r.barSeat.p + v(0, 4.48, 0) + breath, r.bar.at(v(-2.45, 1.20, -1.24)), 1.58);
+    return atBar(r.barSeat.p + v(0, barEye, 0) + breath, r.bar.at(v(-2.45, 1.20, -1.24)), 1.58);
 }
 
 fn standing(a: @import("inn.zig").State) View {
@@ -70,7 +71,8 @@ fn roam(g: *const r.Game) View {
     const a = g.inn;
     const walk = standing(a);
     if (a.seat) |seat| {
-        const seated = View{ .eye = seat.pos + v(0, inn.seatedEye, 0), .yaw = seat.yaw, .pitch = 0.46, .zoom = 1.35, .bar = 1 };
+        const eyeY: f32 = if (seat.mode == .stool) barEye else inn.seatedEye;
+        const seated = View{ .eye = seat.pos + v(0, eyeY, 0), .yaw = seat.yaw, .pitch = 0.46, .zoom = 1.35, .bar = 1 };
         return walk.blend(seated, ease(a.sit));
     }
     return walk.blend(stool(g.clock), ease(a.sit));
@@ -165,9 +167,17 @@ pub fn enter(g: *const r.Game) View {
     };
 }
 
+pub fn returnStand(g: *const r.Game) f32 {
+    return span(span(g.time, 0, r.returnSeconds), 0.31, 1);
+}
+
+pub fn returnSeated(g: *const r.Game) bool {
+    return span(g.time, 0, r.returnSeconds) >= 0.62;
+}
+
 pub fn leave(g: *const r.Game, from: View) View {
     const t = span(g.time, 0, r.returnSeconds);
     const seat = board(g, roam(g));
     const aisle = board(g, standing(g.inn.standing()));
-    return from.blend(seat, span(t, 0, 0.62)).blend(aisle, span(t, 0.31, 1));
+    return from.blend(seat, span(t, 0, 0.62)).blend(aisle, returnStand(g));
 }

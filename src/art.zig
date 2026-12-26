@@ -16,8 +16,12 @@ export fn game_meshes(out: *d.MeshBank) void {
 const color = 1;
 const shadow = 2;
 const late = 4;
-const coarse = 8;
-const keyCount = 16 * bank.catalog.len;
+const flip = 8;
+const coarse = 16;
+const keyStride = 32;
+const keyCount = keyStride * bank.catalog.len;
+const bandCount = 1024;
+const Band = struct { tag: u64 = 0, frame: u32 = 0, far: bool = false };
 const Request = struct { key: usize, instance: d.Instance };
 const Queue = struct {
     requests: [d.instanceLimit]Request = undefined,
@@ -25,10 +29,10 @@ const Queue = struct {
     batches: [keyCount]d.Batch = undefined,
     counts: [keyCount]u32 = @splat(0),
     count: u32 = 0,
-    // Only static background objects use a coarser mesh. Remember their
-    // previous band so a small camera motion won't flip it every frame.
-    band: [d.instanceLimit]struct { id: Id, pos: V, far: bool } = undefined,
-    previous: u32 = 0,
+    // Only repeated background props use a coarser mesh. Hash by mesh and
+    // quantized world position so transient spawns or culling never reset hysteresis.
+    band: [bandCount]Band = @splat(.{}),
+    frame: u32 = 1,
 };
 var queue = Queue{};
 var collecting = false;
@@ -38,7 +42,8 @@ pub var blockers = false;
 pub var stage: ?d.T = null;
 
 pub fn begin() void {
-    queue.previous = queue.count;
+    queue.frame +%= 1;
+    if (queue.frame == 0) queue.frame = 1;
     queue.count = 0;
     collecting = true;
 }
@@ -49,7 +54,7 @@ pub fn finish(frame: *d.Frame) void {
     var batch: u32 = 0;
     for (&queue.counts, 0..) |*count, key| {
         if (count.* == 0) continue;
-        const mesh = bank.catalog[key / 16];
+        const mesh = bank.catalog[key / keyStride];
         const start = if (key & coarse != 0) mesh.end else mesh.start;
         const end = if (key & coarse != 0) mesh.far else mesh.end;
         queue.batches[batch] = .{
@@ -57,7 +62,7 @@ pub fn finish(frame: *d.Frame) void {
             .indexCount = end - start,
             .firstInstance = first,
             .instanceCount = count.*,
-            .passes = @intCast(key & 7),
+            .passes = @intCast(key & 15),
         };
         first += count.*;
         count.* = first;
@@ -123,6 +128,17 @@ fn column(v: V, w: f32) [4]f32 {
     return .{ v[0], v[1], v[2], w };
 }
 
+fn lodTag(id: Id, p: V) u64 {
+    const qx: i32 = @intFromFloat(std.math.clamp(@round(p[0] * 16), -1e8, 1e8));
+    const qy: i32 = @intFromFloat(std.math.clamp(@round(p[1] * 16), -1e8, 1e8));
+    const qz: i32 = @intFromFloat(std.math.clamp(@round(p[2] * 16), -1e8, 1e8));
+    var h: u64 = @backingInt(id);
+    h = (h ^ @as(u64, @as(u32, @bitCast(qx)))) *% 0x9e3779b97f4a7c15;
+    h = (h ^ @as(u64, @as(u32, @bitCast(qy)))) *% 0xbf58476d1ce4e5b9;
+    h = (h ^ @as(u64, @as(u32, @bitCast(qz)))) *% 0x94d049bb133111eb;
+    return h ^ (h >> 31);
+}
+
 fn submit(local: d.T, id: Id, rgb: u32, skin: ?Skin, channels: usize) void {
     const cam = &d.scene.out.camera;
     const t = if (stage) |board| @import("rig.zig").compose(board, local) else local;
@@ -141,7 +157,8 @@ fn submit(local: d.T, id: Id, rgb: u32, skin: ?Skin, channels: usize) void {
         const extent = @abs(other.x) * d.s(mesh.half[0]) + @abs(other.y) * d.s(mesh.half[1]) + @abs(other.z) * d.s(mesh.half[2]);
         half = @max(half, extent + @abs(other.at(mesh.center) - p));
     }
-    const depth = d.dot(p - vec(cam.eye), vec(cam.front));
+    const delta = p - vec(cam.eye);
+    const depth = d.dot(delta, vec(cam.front));
     var mask = passes(p, half, depth, cam) & channels;
     if (mask == 0) return;
     const i = queue.count;
@@ -149,17 +166,20 @@ fn submit(local: d.T, id: Id, rgb: u32, skin: ?Skin, channels: usize) void {
         d.scene.out.failure = "Model instance capacity exceeded";
         return;
     }
-    const prev = &queue.band[i];
-    var far = false;
-    if (mesh.end != mesh.far and depth > 0) {
-        const stay = i < queue.previous and prev.id == id and @reduce(.And, prev.pos == t.p) and prev.far;
-        const radiusPixels = @sqrt(d.dot(half, half)) * cam.right[3] * d.viewport.cy / depth;
-        far = radiusPixels < (if (stay) @as(f32, 26) else 20);
+    if (mesh.end != mesh.far) {
+        const tag = lodTag(id, t.p);
+        const slot = &queue.band[@intCast(tag & (bandCount - 1))];
+        const prevFrame = if (queue.frame == 1) std.math.maxInt(u32) else queue.frame - 1;
+        const stay = slot.tag == tag and (slot.frame == prevFrame or slot.frame == queue.frame) and slot.far;
+        const dist = if (mask == shadow or depth <= 0) @sqrt(d.dot(delta, delta)) else depth;
+        const radiusPixels = if (dist > 0) @sqrt(d.dot(half, half)) * cam.right[3] * d.viewport.cy / dist else std.math.inf(f32);
+        const far = radiusPixels < (if (stay) @as(f32, 26) else 20);
         if (far) mask |= coarse;
+        slot.* = .{ .tag = tag, .frame = queue.frame, .far = far };
     }
-    prev.* = .{ .id = id, .pos = t.p, .far = far };
     if (blockers and mask & color != 0) mask |= late;
-    const key = @as(usize, @backingInt(id)) * 16 + mask;
+    if (d.dot(d.cross(t.x, t.y), t.z) < 0) mask |= flip;
+    const key = @as(usize, @backingInt(id)) * keyStride + mask;
     queue.requests[i] = .{ .key = key, .instance = instance };
     queue.counts[key] += 1;
     queue.count += 1;
@@ -173,13 +193,7 @@ pub fn draw(t: d.T, id: Id) void {
 // of the knight but must never intersect the near plane of the color pass.
 pub fn cast(t: d.T, id: Id) void {
     if (!collecting) return;
-    // The light volume stops below the rafters. Shift tall plumes along
-    // the light ray just enough to preserve their whole floor silhouette.
-    const mesh = bank.catalog[@backingInt(id)];
-    const top = t.at(mesh.center)[1] + d.dot(@abs(d.v(t.x[1], t.y[1], t.z[1])), mesh.half);
-    var caster = t;
-    caster.p -= layout.sun * d.s(@max(0, top - layout.shadowCenter[1]) / layout.sun[1]);
-    submit(caster, id, 0xffffff, null, shadow);
+    submit(t, id, 0xffffff, null, shadow);
 }
 
 fn dye(paint: u32, tint: u32) u32 {
@@ -245,7 +259,8 @@ test "scene indexed bank preserves textured triangles and shader material IDs" {
             const p: V = a.p;
             const q: V = vertices[indices[i + 1]].p;
             const r: V = vertices[indices[i + 2]].p;
-            if (i < mesh.end) try expect(d.dot(d.cross(q - p, r - p), a.n) > 0);
+            try expect(d.dot(d.cross(q - p, r - p), a.n) > 0);
+            try expect(d.dot(a.n, a.n) > 0.99);
             for (indices[i..][0..3]) |j| {
                 try expect(vertices[j].kind == a.kind and a.kind < bank.materials.len);
                 try expect(vertices[j].uv[0] > 0 and vertices[j].uv[1] > 0);
@@ -272,6 +287,38 @@ test "scene mesh batches retain offscreen casters and separate camera occluders"
     try expect(frame.batches.?[0].passes == shadow);
     try expect(frame.batches.?[1].instanceCount == 2);
     try expect(frame.instances.?[3].rgba >> 24 == 36);
+
+    // Mirrored transforms set the front-cull flip flag; LOD hysteresis survives
+    // index shifts and behind-camera shadow casters also drop to coarse LOD.
+    const cask = bank.catalog[@backingInt(Id.coopers_cask)];
+    try expect(cask.end < cask.far);
+    d.cameraRoll(&frame, d.v(-14, 0, -14), d.v(-14, 0, -15), 1.6, 0, 0, 0, d.zero, d.X);
+    begin();
+    var mirrored = d.tr(-14, 0, -16);
+    mirrored.x = -mirrored.x;
+    draw(mirrored, .silver_three);
+    draw(d.tr(14, -1, 14), .coopers_cask);
+    finish(&frame);
+    try expect(frame.batchCount == 2);
+    var sawFlip = false;
+    var sawCoarseShadow = false;
+    for (frame.batches.?[0..frame.batchCount]) |b| {
+        if (b.passes & flip != 0) sawFlip = true;
+        if (b.passes == shadow and b.firstIndex == cask.end) sawCoarseShadow = true;
+    }
+    try expect(sawFlip and sawCoarseShadow);
+
+    // Move closer into the hysteresis band (20..26 px) and shift submission index.
+    d.cameraRoll(&frame, d.v(-8, 0, -8), d.v(-8, 0, -9), 1.6, 0, 0, 0, d.zero, d.X);
+    begin();
+    for (0..4) |k| draw(d.tr(-8, 0, -10 - d.fl(k)), .silver_three);
+    draw(d.tr(14, -1, 14), .coopers_cask);
+    finish(&frame);
+    var keptCoarse = false;
+    for (frame.batches.?[0..frame.batchCount]) |b| {
+        if (b.passes == shadow and b.firstIndex == cask.end) keptCoarse = true;
+    }
+    try expect(keptCoarse);
 }
 
 test "scene flexible joints keep the pad and hard trim locked to their primary bone" {

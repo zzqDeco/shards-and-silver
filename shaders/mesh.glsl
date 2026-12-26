@@ -32,5 +32,7 @@ vec3 meshNormal(vec3 nLocal,mat3 basis) {
     // Cofactors account for non-uniform scale. Restore the sign for mirrored hands.
     vec3 x=cross(basis[1],basis[2]);
     vec3 nWorld=mat3(x,cross(basis[2],basis[0]),cross(basis[0],basis[1]))*nLocal;
-    return normalize(dot(basis[0],x)<0. ? -nWorld : nWorld);
+    float n2=dot(nWorld,nWorld);
+    vec3 unit=n2>1e-12 ? nWorld*inversesqrt(n2) : vec3(0.,1.,0.);
+    return dot(basis[0],x)<0. ? -unit : unit;
 }

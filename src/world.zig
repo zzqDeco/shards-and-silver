@@ -38,9 +38,7 @@ fn piece(g: *const r.Game, index: usize, a: d.T, landed: bool) void {
 fn room(g: *const r.Game) void {
     hall.room(g);
     knights.keeper(layout.keeper, g);
-    art.immediate = true;
     hall.overhead(g.clock);
-    art.immediate = false;
     if (g.phase != .opening or d.scene.eye[2] < layout.south + 1) {
         for (0..@import("inn.zig").desks.len) |i| @import("table.zig").lobby(i);
     }
