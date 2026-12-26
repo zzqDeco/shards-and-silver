@@ -1,7 +1,9 @@
 // The knight lives in room space. Only the gestures over the board use its scale.
 const std = @import("std");
 const d = @import("draw.zig");
+const m = @import("models.zig");
 const r = @import("rules.zig");
+const shapes = @import("shapes.zig");
 const hands = @import("hands.zig");
 const avatar = @import("avatar.zig");
 const hand = hands.hand;
@@ -12,6 +14,7 @@ const v = d.v;
 const s = d.s;
 const mix = d.mix;
 const ease = d.ease;
+const counter = @import("bar.zig").drink(0);
 
 fn palm(p: V, right: V) T {
     return .{ .p = p, .x = right, .z = d.cross(d.Y, right) };
@@ -84,6 +87,42 @@ pub fn atTable(g: *const r.Game) void {
     walkingHands(g, sit);
 }
 
+// Leave room for the keeper to slide the tankard between the hands. Two
+// small taps on the oak acknowledge the pour without moving the handle.
+fn counterPalm(side: f32, time: f32, lower: f32) T {
+    const at = r.bar.at(if (side < 0) v(-0.22, 0.413, 1.01) else v(1.87, 0.413, 0.89));
+    const wrist = palm(at, r.bar.x).yaw(if (side < 0) -0.16 else -0.09);
+    if (side < 0) return wrist;
+    const first = ease((time - 2.10) / 0.13) - ease((time - 2.23) / 0.10);
+    const second = ease((time - 2.35) / 0.11) - ease((time - 2.46) / 0.10);
+    const lift = (first + 0.67 * second) * (1 - lower);
+    return wrist.move(0, 0.058 * lift, 0).pitch(-0.14 * lift);
+}
+
+fn barHand(side: f32, secondsLeft: f32, target: T) V {
+    const reach = ease(1 - secondsLeft);
+    var wrist = target;
+    wrist.p = mix(near(side * 1.18, -1.56, 0.48), target.p, reach) + d.Y * s(0.18 * @sin(reach * d.pi));
+    wrist = wrist.pitch(0.32 * (1 - reach));
+    const root = near(side * 1.42, -1.78, 0.35);
+    hand(wrist, root, side, .{ .curl = 0.28 + 0.18 * (1 - reach) });
+    return root;
+}
+
+fn lessonHands(g: *const r.Game) void {
+    // The actors own the same mug from the instant the keeper picks it up.
+    if (g.lesson.step == .entrance) m.tankard(counter, 0);
+    if (g.inn.sit == 0 or g.inn.seat != null) {
+        walkingHands(g, ease(g.inn.sit));
+        return;
+    }
+    const time = if (g.camera.lastLine) |line| line.time else 0;
+    const lower = if (g.lesson.step == .table) ease(g.lesson.time / 0.16) else 0;
+    var elbows: [2]V = undefined;
+    for (r.sides, 0..) |side, i| elbows[i] = barHand(side, 1 - g.inn.sit, counterPalm(side, time, lower));
+    avatar.draw(g, ease(g.inn.sit), elbows);
+}
+
 fn rest(g: *const r.Game, side: f32) T {
     const i = g.localPlayer();
     const inward = journey.inward(i);
@@ -146,7 +185,7 @@ fn guideWrist(resting: T, center: V, across: V, aim: V, reach: f32) T {
     return wrist;
 }
 
-fn takeAim(g: *const r.Game) void {
+fn takeAim(g: *const r.Game, tuck: f32) void {
     if (g.player != g.localPlayer()) return;
     const gesture = g.camera.gesture;
     const power = gesture.tension;
@@ -159,7 +198,7 @@ fn takeAim(g: *const r.Game) void {
     const seat = r.seats[g.localPlayer()];
     const shift = (d.scene.eye - seat) * v(1, 0, 1);
     const away = ease((@sqrt(d.dot(shift, shift)) - 2.15) / 1.55) * (1 - reach);
-    const withdraw = @max(away, ease((d.scene.eye[1] - 2.95) / 1.12));
+    const withdraw = @max(tuck, away, ease((d.scene.eye[1] - 2.95) / 1.12));
     if (withdraw == 1) return;
     for (r.sides) |side| {
         const resting = rest(g, side);
@@ -264,14 +303,34 @@ fn plantSword(g: *const r.Game) void {
     hand(rest(g, -1), elbow(-1), -1, .{});
 }
 
+fn farewell(g: *const r.Game) void {
+    const line = g.camera.lastLine orelse return;
+    const t = line.time;
+    const lower = if (g.lesson.step == .choice) ease(g.lesson.time / 0.28) else 0;
+    takeAim(g, @max(lower, ease(t / 0.46)));
+    // A short open-handed salute before the server cuts in. Keep the
+    // fingertips low on the right, clear of the keeper and the subtitle.
+    const wave = (ease((t - 1.16) / 0.43) - ease((t - 1.88) / 0.49)) * (1 - lower);
+    if (wave == 0) return;
+    const at = near(1.12 - 0.13 * wave, -1.76 + 1.03 * wave, 1.71 + 0.25 * wave);
+    const wrist = palm(at, d.scene.right).yaw(-0.26).pitch(-0.81 * wave);
+    hand(wrist, elbow(1), 1, .{ .flat = true });
+}
+
 pub fn draw(g: *const r.Game) void {
     switch (g.phase) {
         .opening => walkingHands(g, 0),
-        .welcome, .choose => walkingHands(g, ease(g.inn.sit)),
+        .welcome, .choose => {
+            if (g.lesson.step == .entrance or g.lesson.step == .bar or g.lesson.step == .table) return lessonHands(g);
+            walkingHands(g, ease(g.inn.sit));
+        },
         .walk => tableHands(g, g.time / r.walkSeconds),
-        .setting => plantSword(g),
+        .setting => {
+            if (g.lesson.onBoard()) return takeAim(g, 0);
+            plantSword(g);
+        },
         .wait, .arrive => tableHands(g, 1),
-        .aim, .rolling => takeAim(g),
+        .aim, .rolling => takeAim(g, 0),
         .returning => {
             const progress = g.time / r.returnSeconds;
             const reach = switch (g.leftFrom) {
@@ -281,7 +340,54 @@ pub fn draw(g: *const r.Game) void {
             };
             tableHands(g, reach * (1 - ease(progress / 0.34)));
         },
-        .settle, .finish => {},
+        .settle => {
+            if (g.lesson.step == .ending or g.lesson.step == .choice) return farewell(g);
+            if (g.lesson.onBoard()) takeAim(g, 1 - ease((g.lesson.beatTime - 0.28) / 0.58));
+        },
+        .finish => {},
+    }
+}
+
+test "scene hands clear the moving tankard and the salute does not repeat during choices" {
+    const camera = @import("camera.zig");
+    const expect = std.testing.expect;
+    const vertices = try std.testing.allocator.alloc(d.Vertex, d.vertexLimit);
+    defer std.testing.allocator.free(vertices);
+    defer d.scene = .{};
+    var frame = d.Frame{ .vertices = vertices.ptr, .count = 0, .split = 0, .camera = undefined, .quit = 0 };
+    var g = r.Game{ .phase = .welcome, .inn = .{ .sit = 1, .mode = .gift }, .lesson = .{ .step = .bar } };
+    for (0..55) |i| {
+        g.lesson.time = d.fl(i) * 0.05;
+        camera.update(&g, &frame, 0);
+        draw(&g);
+        try expect(frame.count > 0 and frame.failure == null);
+        const mug = @import("bar.zig").drink(g.lesson.time);
+        for (vertices[0..frame.count]) |vertex| {
+            const pos: V = vertex.p;
+            const delta = pos - mug.p;
+            if (@abs(delta[1]) > shapes.cupBase) continue;
+            const x = d.dot(delta, mug.x);
+            const z = d.dot(delta, mug.z);
+            try expect(x * x + z * z > shapes.cupRadius * shapes.cupRadius);
+            try expect(x < 0 or x > shapes.grip + 0.06 or @abs(z) > 0.065);
+        }
+    }
+    g.lesson = .{ .step = .ending, .time = 1.7 };
+    g.enter(.settle);
+    camera.update(&g, &frame, 0);
+    draw(&g);
+    var fingertips = false;
+    for (vertices[0..frame.count]) |vertex| {
+        const p = d.project(vertex.p);
+        if (p.x > 700 and p.x < 1150 and p.y > 366 and p.y < 594) fingertips = true;
+    }
+    try expect(fingertips);
+    g.lesson = .{ .step = .choice };
+    for ([_]f32{ 0, 0.31, 1.7 }) |time| {
+        g.lesson.time = time;
+        camera.update(&g, &frame, 0);
+        draw(&g);
+        try expect((frame.count > 0) == (time == 0));
     }
 }
 

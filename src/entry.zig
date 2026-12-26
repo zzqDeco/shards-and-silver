@@ -16,6 +16,8 @@ const black = 0x201729;
 const iron = 0x344156;
 const brass = 0xbc7637;
 const timber = 0x492321;
+const powder = 0xe6f2ff;
+const ice = 0x92b3d5;
 const stone = [_]u32{ 0x685a62, 0x64525a, 0x685258, 0x756468, 0x786368, 0x605366 };
 
 // Small leaded windows are cut into the cellar frontage. Heavy shutters
@@ -34,6 +36,10 @@ fn window(t: T) void {
     }
     for (r.sides) |s| {
         rect(t, 0, 1.314 * s, 0.147, 3.221, 0.214, 0.559, stone[3], .stone);
+        for (0..7) |i| {
+            const h = 0.047 + 0.067 * d.rand(i + 24);
+            rect(t, (fl(i) - 3) * 0.45, 1.314 * s + 0.104 + h / 2, 0.361, 0.45, h, 0.172, powder, .flat);
+        }
         const shutter = t.move(s * 1.357, 0, 0.216).yaw(-s * 0.621);
         for (0..3) |i| rect(shutter, (fl(i) + 0.5) * 0.275 * s, 0, 0, 0.262, 2.433, 0.124, 0x34484f, .beam);
         for (r.sides) |side| rect(shutter, s * 0.413, side * 0.774, 0.071, 0.834, 0.142, 0.087, iron, .metal);
@@ -53,8 +59,40 @@ fn innSign(t: T, time: f32) void {
     m.badge(disc.move(0, 0.166, 0), 0, 0.124, 0xffdf92);
 }
 
-fn street() void {
-    const time = d.scene.out.camera.eye[3];
+// The wind carries snow in from beyond the eaves. Keep the flakes in
+// world space so the player walks past them on the way to the sheltered door.
+fn snowfall(time: f32) void {
+    for (0..288) |i| {
+        const n = 5 * i;
+        const phase = d.tau * d.rand(n);
+        const weight = d.rand(n + 2);
+        const fall = @mod(9.1 * d.rand(n + 1) + time * (0.73 + 0.44 * weight), 9.1);
+        const sway = @sin(time * 1.49 + phase);
+        const x = 12 * (d.rand(n + 3) - 0.5) + 0.18 * (fall - 4.55) + 0.17 * sway;
+        const z = 3.37 + 4.88 * d.rand(n + 4) - 0.216 * fall + 0.07 * @sin(time * 0.78 + phase);
+        const p = layout.facade.move(x, 6.69 - fall, z).p;
+        if (!d.visible(p)) continue;
+        const depth = d.dot(p - d.scene.eye, d.scene.front);
+        if (depth <= 0.9) continue;
+        // Small square crystals, with a stepped outline on the larger ones.
+        // Taper the nearest flakes before they can fill the lens.
+        const size = (0.008 + 0.011 * weight) * d.ease((depth - 0.9) / 1.32);
+        const a = d.scene.right * d.s(size);
+        const b = d.scene.up * d.s(size);
+        if (i % 7 == 0) {
+            const arm = d.s(1.5);
+            const core = d.s(0.5);
+            crystal(p, a * arm, b * core, powder);
+            crystal(p, a * core, b * arm, powder);
+        } else crystal(p, a, b, if (i % 3 == 0) 0x97a9b3 else 0xc0d5de);
+    }
+}
+
+fn crystal(p: d.V, a: d.V, b: d.V, color: u32) void {
+    d.quad(p - a - b, p + a - b, p + a + b, p - a + b, color, .lit);
+}
+
+fn street(time: f32) void {
     const wall = layout.facade;
     // Snowmelt catches the light of the inn on the clear path between drifts.
     rect(wall, 0, -2.587, 4.4, 22, 0.217, 9.81, black, .stone);
@@ -119,6 +157,7 @@ fn street() void {
         const size = 0.014 + k * 0.022;
         box(snow.roll(0.61 * y + k), size, size, 0.62 * size, if (k > 0.6) 0xc1d8ec else 0x859dbe, .lit);
     }
+    if (d.scene.eye[2] > wall.p[2]) snowfall(time);
 }
 
 pub fn door(g: *const r.Game) void {
@@ -132,5 +171,5 @@ pub fn door(g: *const r.Game) void {
         for ([_]f32{ -1.94, 0.19, 2.324 }) |y| rect(frame, 1.89 * s, y, -0.057, 0.465, 0.182, 0.705, iron, .metal);
     }
     art.draw(journey.door(g), .house_mainleaf);
-    if (g.phase == .opening and d.scene.eye[2] > layout.south - 0.42) street();
+    if (g.phase == .opening and d.scene.eye[2] > layout.south - 0.42) street(d.scene.out.camera.eye[3]);
 }

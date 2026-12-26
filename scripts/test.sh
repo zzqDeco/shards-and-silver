@@ -17,6 +17,7 @@ scripts/zig.sh test -lc --dep collection -Mroot=src/hud.zig -Mcollection=build/m
 scripts/zig.sh test src/riichi.zig
 scripts/zig.sh test -lc --dep collection -Mroot=src/riichi_ui.zig -Mcollection=build/macosx/collection.zig --test-filter riichi_ui
 scripts/zig.sh test src/lesson.zig -lc
+scripts/zig.sh test src/story_sound_test.zig -lc --test-filter story_sound_test
 scripts/zig.sh test src/login_test.zig -lc --test-filter login_test
 scripts/zig.sh test src/game_input.zig -lc --test-filter game_input
 scripts/zig.sh test src/online_test.zig -lc --test-filter online_test build/macosx/libeast.a

@@ -76,6 +76,19 @@ pub fn mug(t: T) void {
     movingMug(t, d.zero);
 }
 
+// Keep the Blender tankard shell fixed while the ale surface rises during pours.
+pub fn tankard(t: T, level: f32) void {
+    art.draw(t, .tankard);
+    if (level <= 0) return;
+    const time = d.scene.out.camera.eye[3];
+    var ale = aleSurface(t.move(0, -0.771 * (1 - level), 0), d.zero, time);
+    const taper = 0.86 + 0.14 * level;
+    ale.x *= d.s(taper);
+    ale.z *= d.s(taper);
+    art.draw(ale, .tankard_ale);
+    if (level > 0.68) fizz(ale, time);
+}
+
 pub fn movingMug(t: T, velocity: d.V) void {
     art.draw(t, .tankard);
     const time = d.scene.out.camera.eye[3];

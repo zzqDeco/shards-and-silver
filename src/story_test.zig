@@ -165,17 +165,22 @@ pub fn run() !void {
         if (g.phase != .settle or g.help or g.lesson.step != .choice) return error.HiddenToolbar;
         const final = g.*;
         it.click(ui.rise);
+        it.click(ui.casual);
+        if (g.lesson.departure != .rise or g.phase != .settle) return error.RepeatedChoice;
+        it.rest(24);
+        if (g.phase != .returning or g.n != 0) return error.TableReappeared;
         it.rest(68);
         if (g.phase != .welcome or g.inn.mode != .floor or @reduce(.Or, g.inn.pos != aisle) or g.lesson.step != .off) return error.TutorialReturn;
         g.* = final;
         it.click(ui.drill);
-        it.rest(165);
+        it.rest(190);
         if (g.lesson.step != .off or g.phase != .aim or !g.training or g.net.queue != .off or g.bodies[1].alive) return error.BadFreePractice;
         it.click(ui.back);
         it.rest(68);
         if (g.phase != .welcome or g.inn.mode != .floor) return error.PracticeExit;
         g.* = final;
         it.click(ui.casual);
+        it.rest(24);
         if (g.phase != .wait or g.inn.ranked or g.training or g.net.offer != 0 or g.n != 0 or g.camera.fromRange == null) return error.BadCasualEntry;
         for ([_]c_int{ 4, 6 }) |saved| {
             g.* = .{ .phase = .welcome, .inn = .{ .pos = aisle }, .lesson = lesson.State.restore(saved) };
