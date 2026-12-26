@@ -5,6 +5,7 @@ const expect = std.testing.expect;
 const d = @import("draw.zig");
 const r = @import("rules.zig");
 const ui = @import("ui.zig");
+const east = @import("riichi.zig");
 const online = @import("online.zig");
 const Move = online.Move;
 const Snapshot = online.Snapshot;
@@ -20,12 +21,19 @@ const Fixture = struct {
     progress: c_int = 0,
     receipt: [6]u32 = @splat(0),
     board: ?Snapshot = null,
+    eastFrame: ?[east.bytes]u8 = null,
+    sentEast: ?[east.bytes]u8 = null,
+    sentEastCount: usize = 0,
     incoming: ?Move = null,
     outgoing: ?Move = null,
     welcome: c_int = 2,
+    peerStatus: [3]c_int = @splat(0),
     opens: usize = 0,
     closes: usize = 0,
+    netCloses: usize = 0,
+    netDrains: usize = 0,
     writes: usize = 0,
+    sounds: [16]usize = @splat(0),
     op: u32 = 0,
     reference: u64 = 0,
     key: u32 = 0,
@@ -93,7 +101,8 @@ export fn net_accept() c_int {
     unreachable;
 }
 export fn net_status(slot: c_int) c_int {
-    return if (slot == 0) f.welcome else 0;
+    if (slot == 0) return f.welcome;
+    return if (slot > 0 and slot < 3) f.peerStatus[@intCast(slot)] else 0;
 }
 export fn net_read(slot: c_int, dst: *anyopaque, size: u32) c_int {
     if (slot == 0 and size == @sizeOf(Move)) {
@@ -104,9 +113,22 @@ export fn net_read(slot: c_int, dst: *anyopaque, size: u32) c_int {
             return 1;
         }
     }
+    if (slot == 0 and size == east.bytes) {
+        if (f.eastFrame) |frame| {
+            const out: *[east.bytes]u8 = @ptrCast(@alignCast(dst));
+            out.* = frame;
+            f.eastFrame = null;
+            return 1;
+        }
+    }
     return f.readStatus;
 }
 export fn net_write(_: c_int, src: *const anyopaque, size: u32, _: c_int) void {
+    if (size == east.bytes) {
+        const bytes: *const [east.bytes]u8 = @ptrCast(@alignCast(src));
+        f.sentEast = bytes.*;
+        f.sentEastCount += 1;
+    }
     relay_write(src, size);
 }
 export fn net_drop(_: c_int) void {
@@ -116,15 +138,17 @@ export fn net_promote(_: c_int, _: c_int) c_int {
     unreachable;
 }
 export fn net_drain() void {
-    unreachable;
+    f.netDrains += 1;
 }
 export fn net_lock() c_int {
     unreachable;
 }
 export fn net_close() void {
-    unreachable;
+    f.netCloses += 1;
 }
-export fn sound(_: c_int, _: f32) void {}
+export fn sound(id: c_int, _: f32) void {
+    if (id >= 0 and id < f.sounds.len) f.sounds[@intCast(id)] += 1;
+}
 export fn sound_mute(_: c_int) void {}
 export fn physics_clear() void {}
 export fn body_spin(_: c_int) f32 {
@@ -633,4 +657,267 @@ test "LAN East advertises both courts and heartbeats never count as discards" {
         const ping = f.outgoing.?;
         try expect(ping.role == 2 and ping.table == key and ping.phase == 'H' and f.opens == 0);
     }
+}
+
+fn eastPacket(key: u8, role: u8, serial: u32, phase: u8) [east.bytes]u8 {
+    var b: [east.bytes]u8 = @splat(0);
+    @memcpy(b[0..3], "MJ\x01");
+    b[3] = key;
+    std.mem.writeInt(u32, b[4..8], serial, .little);
+    b[8] = phase;
+    b[20] = role;
+    b[72 + role - 1] = 1;
+    @memset(b[85..103], 255);
+    @memset(b[112..240], 255);
+    b[288] = 'd';
+    b[289] = 0;
+    return b;
+}
+
+test "ranked awaiting_snapshot times out at 120s for both Crest and Riichi and early receipt never pauses Crest" {
+    // Crest awaiting_snapshot 120s timeout (including when server progress is paused).
+    for ([_]c_int{ 0, 1 }) |progress| {
+        var g = start();
+        f.status = 5;
+        step(&g, 0.016, 0);
+        try expect(g.net.rejoin == .awaiting_snapshot);
+        f.progress = progress;
+        step(&g, 60, 0);
+        try expect(g.net.rejoin == .awaiting_snapshot and g.net.matchID == f.match);
+        step(&g, 60, 0);
+        try expect(g.net.matchID == 0 and f.closes == 1 and g.net.errorHint == .disconnected and g.phase == .welcome);
+    }
+
+    // Crest early 'T' receipt (.received == 2) arriving before .finish does not set paused.
+    {
+        var g = start();
+        f.status = 5;
+        step(&g, 0.016, 0);
+        sendBoard(&g, .aim);
+        step(&g, 0.016, 0);
+        try expect(g.net.live and !g.net.paused and g.net.elapsed == 0);
+        f.progress = 2;
+        step(&g, 0.016, 0);
+        try expect(!g.net.paused);
+        f.progress = 1;
+        step(&g, 0.016, 0);
+        try expect(g.net.paused);
+        f.progress = 2;
+        step(&g, 0.016, 0);
+        try expect(!g.net.paused);
+        f.progress = -1;
+        step(&g, 0.016, 0);
+        try expect(g.net.paused);
+    }
+
+    // Riichi awaiting_snapshot 120s timeout and reset on live MJ1 snapshot.
+    {
+        f = .{ .key = 2, .status = 6 };
+        var g = r.Game{};
+        online.restoreSeat(&g, f.match, 2, 3);
+        try expect(g.awaitingBoard());
+        step(&g, 0.016, 0); // backoff -> connecting
+        step(&g, 0.016, 0); // connecting -> awaiting_snapshot
+        try expect(g.net.rejoin == .awaiting_snapshot);
+        step(&g, 50, 0);
+        try expect(g.net.rejoin == .awaiting_snapshot and g.net.elapsed > 50);
+        f.eastFrame = eastPacket(2, 3, 1, 'd');
+        step(&g, 0.016, 0);
+        try expect(g.net.live and !g.net.paused and g.net.rejoin == .none and g.net.elapsed == 0);
+
+        // Second drop that stalls in awaiting_snapshot for 120s disconnects cleanly.
+        f.readStatus = -1;
+        step(&g, 0.016, 0);
+        try expect(g.net.rejoin == .backoff);
+        f.readStatus = 0;
+        step(&g, 0.016, 0); // backoff -> connecting
+        step(&g, 0.016, 0); // connecting -> awaiting_snapshot
+        try expect(g.net.rejoin == .awaiting_snapshot);
+        step(&g, 120, 0);
+        try expect(g.net.matchID == 0 and f.closes == 1 and g.net.errorHint == .disconnected and g.phase == .returning);
+    }
+}
+
+test "riichi Esc cancels selection or riichi declaration first and recap blocks invisible back and mute clicks" {
+    f = .{};
+    var g = r.Game{
+        .phase = .aim,
+        .role = 1,
+        .variant = 2,
+        .inn = .{ .mode = .online },
+        .net = .{ .mode = .guest, .locked = true, .live = true, .links = r.fullMask, .waiting = r.fullMask },
+    };
+    g.mahjong.phase = 'd';
+    g.mahjong.serial = 4;
+    g.mahjong.selected = 2;
+    g.mahjong.declaring = true;
+
+    // First Esc cancels selection & declaration without leaving Casual Riichi.
+    step(&g, 0.016, 1);
+    try expect(g.phase == .aim and g.mahjong.selected == null and !g.mahjong.declaring and f.closes == 0);
+
+    // Right-click / cancel clears selection without leaving.
+    g.mahjong.selected = 1;
+    var cancel = std.mem.zeroes(d.Input);
+    cancel.dt = 0.016;
+    cancel.cancel = 1;
+    online.update(&g, cancel);
+    try expect(g.phase == .aim and g.mahjong.selected == null and f.closes == 0);
+
+    // Recap hides header back/mute so clicks on those coordinates do nothing.
+    g.mahjong.recap = 2.0;
+    online.update(&g, tap(ui.back));
+    try expect(g.phase == .aim and f.closes == 0);
+    online.update(&g, tap(ui.mute));
+    try expect(!g.muted and g.phase == .aim);
+    g.mahjong.recap = 0;
+
+    // Esc with nothing selected leaves Casual Riichi.
+    step(&g, 0.016, 1);
+    try expect(g.phase == .returning and f.closes == 1);
+}
+
+test "scene casual riichi seats 2-4 reframe lobby camera without whipping across the table" {
+    const camera = @import("camera.zig");
+    const inn = @import("inn.zig");
+    var frame: d.Frame = undefined;
+    defer d.scene = .{};
+    for (inn.desks[0].chairs()) |chair| for (0..r.maxPlayers) |seat| {
+        f = .{ .status = 2, .key = 2, .match = 0 };
+        var g = r.Game{ .phase = .wait, .choice = 2, .inn = .{ .mode = .online, .seat = chair, .sit = 1 } };
+        step(&g, 1.0, 0);
+        camera.update(&g, &frame, 0);
+        const old = r.stage(&g);
+        const eye = old.at(d.scene.eye);
+        const front = d.norm(old.dir(d.scene.front));
+        const zoom = d.scene.focal;
+
+        f.status = @intCast(seat + 4);
+        step(&g, 0, 0);
+        try expect(g.phase == .aim and g.role == seat + 1 and g.camera.fromRange != null);
+        for ([_]f32{ 0, 0.26, 0.52 }) |t| {
+            g.time = t;
+            camera.update(&g, &frame, 0);
+            const new = r.stage(&g);
+            const gap = new.at(d.scene.eye) - eye;
+            try expect(d.dot(gap, gap) < 0.0001);
+            try expect(d.dot(front, d.norm(new.dir(d.scene.front))) > 0.9999);
+            try expect(@abs(zoom - d.scene.focal) < 0.0001);
+        }
+    };
+}
+
+test "LAN riichi host leave closes sockets immediately, notifies peers, and nextTable survives online Crest" {
+    // Host leaves mid-game -> sends MJ0 notice and closes sockets immediately (no net_drain).
+    f = .{};
+    var dealer = r.Game{
+        .phase = .aim,
+        .role = 1,
+        .variant = 2,
+        .inn = .{ .mode = .lan },
+        .net = .{ .mode = .host, .locked = true, .live = true, .links = r.fullMask, .waiting = r.fullMask },
+    };
+    dealer.mahjong.phase = 'd';
+    step(&dealer, 0.016, 1);
+    try expect(dealer.phase == .returning and f.netCloses == 1 and f.netDrains == 0 and f.sentEastCount == 3);
+    const hostNotice = f.sentEast.?;
+    try expect(hostNotice[0] == 'M' and hostNotice[1] == 'J' and hostNotice[2] == 0 and hostNotice[21] == 0 and hostNotice[22] == 0);
+    // Returning walk does not drain closed LAN Riichi sockets.
+    step(&dealer, 0.5, 0);
+    try expect(f.netDrains == 0);
+
+    // Locked guest drop sends departing seat notice to surviving peers and closes immediately.
+    f = .{ .welcome = 2, .peerStatus = .{ 0, -1, 4 } };
+    var hostDrop = r.Game{
+        .phase = .aim,
+        .role = 1,
+        .variant = 2,
+        .inn = .{ .mode = .lan },
+        .net = .{ .mode = .host, .locked = true, .live = true, .links = r.fullMask, .waiting = r.fullMask },
+    };
+    hostDrop.mahjong.phase = 'd';
+    step(&hostDrop, 0.016, 0);
+    try expect(hostDrop.phase == .returning and hostDrop.net.errorHint == .raven_left and f.netCloses == 1 and f.netDrains == 0 and f.sentEastCount == 2);
+    const peerNotice = f.sentEast.?;
+    try expect(peerNotice[20] == 4 and peerNotice[21] == 0 and peerNotice[22] == 2);
+
+    // Surviving guest reads peer departure notice and shows Raven left (not host left).
+    f = .{ .welcome = -1, .eastFrame = peerNotice };
+    var guestPeer = r.Game{
+        .phase = .aim,
+        .role = 4,
+        .variant = 2,
+        .inn = .{ .mode = .lan },
+        .net = .{ .mode = .guest, .locked = true, .live = true, .links = r.fullMask, .waiting = r.fullMask },
+    };
+    step(&guestPeer, 0.016, 0);
+    try expect(guestPeer.phase == .returning and guestPeer.net.errorHint == .raven_left and f.netCloses == 1);
+
+    // Preserve user's LAN Riichi nextTable (2/3) across reset, restart, enqueue and restoreSeat.
+    for ([_]usize{ 2, 3 }) |lanChoice| {
+        var g = r.Game{ .nextTable = lanChoice, .inn = .{ .mode = .online } };
+        g.reset(0);
+        try expect(g.nextTable == lanChoice);
+        f = .{ .status = 4, .key = 1, .match = 0 };
+        g.phase = .wait;
+        g.choice = 1;
+        step(&g, 0.016, 0);
+        try expect(g.nextTable == lanChoice and g.table == 1);
+        g.restart();
+        try expect(g.nextTable == lanChoice);
+        online.restoreSeat(&g, 99, 1, 2);
+        try expect(g.nextTable == lanChoice);
+    }
+}
+
+test "effects.step keeps online contacts, drop audio and trail active while Help is open" {
+    const effects = @import("effects.zig");
+    f = .{};
+    var g = r.Game{ .phase = .rolling, .help = true };
+    const pose0 = d.Pose{ .x = 0, .y = 0.1, .z = 0, .qx = 0, .qy = 0, .qz = 0, .qw = 1, .speed = 8 };
+    const pose1 = d.Pose{ .x = 1, .y = 0.1, .z = 0, .qx = 0, .qy = 0, .qz = 0, .qw = 1, .speed = 8 };
+    for (&g.bodies, 0..) |*b, i| {
+        b.* = .{ .id = @intCast(i + 1), .kind = if (i == r.coinStart) .coin else .crest, .dim = d.X, .pose = pose0, .alive = true };
+    }
+    const poses0: [r.bodyCount]d.Pose = @splat(pose0);
+    g.time = 0;
+    g.net.motion.record(&g, &poses0, &.{}, false);
+
+    g.time = 0.05;
+    g.lost = r.coinStart;
+    g.drop = 1.35;
+    g.bodies[r.coinStart].alive = false;
+    const poses1: [r.bodyCount]d.Pose = @splat(pose1);
+    const hit = [_]d.Hit{.{ .x = 0.5, .speed = 4, .a = 1, .b = r.coinStart + 1 }};
+    g.net.motion.record(&g, &poses1, &hit, true);
+
+    const first = g.net.motion.present(&g, 0.025).?;
+    effects.step(&g, first.elapsed, first);
+    first.restore(&g);
+    try expect(g.effects.length == 1 and g.effects.cursor == 0 and f.sounds[4] == 0 and f.sounds[2] == 0);
+
+    const second = g.net.motion.present(&g, 0.035).?;
+    effects.step(&g, second.elapsed, second);
+    second.restore(&g);
+    try expect(g.effects.length == 2 and g.effects.cursor == 1 and g.effects.pulse[0] > 0);
+    try expect(f.sounds[4] == 1 and f.sounds[2] == 1);
+}
+
+test "leaving practice during setting preserves the serving attendant and board state for returning" {
+    f = .{};
+    var lobby = r.Game{ .phase = .wait, .inn = .{ .mode = .online } };
+    var range = @import("warmup.zig").Range{};
+    var input = std.mem.zeroes(d.Input);
+    input.dt = 0.016;
+    _ = range.update(&lobby, input);
+    try expect(range.active and range.board.phase == .setting);
+    input.dt = 0.85;
+    _ = range.update(&lobby, input);
+    const serviceTime = range.board.time;
+    try expect(range.board.phase == .setting and serviceTime > 0.8);
+
+    const leaving = range.update(&lobby, tap(ui.back));
+    try expect(leaving == &lobby and !range.active and lobby.phase == .returning);
+    try expect(lobby.leftFrom == .setting and @abs(lobby.leftAt - serviceTime) < 0.0001);
+    try expect(lobby.training and lobby.placed == (@as(u32, 1) << @intCast(lobby.localPlayer())) and lobby.n == r.bodyCount);
 }

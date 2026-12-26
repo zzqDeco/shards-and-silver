@@ -49,13 +49,15 @@ pub const State = struct {
 pub fn step(g: *r.Game, dt: f32, shown: ?@import("motion.zig").Presentation) void {
     // Never draw a ribbon across a reconnect or keep the old shot's sparks.
     if (shown != null and shown.?.restart) g.effects = .{};
-    if (g.help or g.net.paused) return;
+    if (g.net.paused) return;
     if (g.phase != .rolling) {
+        if (g.help) return;
         const n: usize = if (g.phase == .aim and (g.drag or g.controls.precision)) @intFromFloat(g.power * 6) else 0;
         if (n > g.effects.notch) r.sound(10, g.power);
         g.effects.notch = n;
         return;
     }
+    if (g.help and g.training) return;
     for (&g.effects.bursts) |*b| b.age += dt;
     for (&g.effects.pulse) |*p| p.* = @max(0, p.* - dt * 2.7);
 

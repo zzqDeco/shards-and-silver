@@ -42,6 +42,10 @@ export fn game_update(input: *const d.Input, frame: *d.Frame) void {
     const dt = if (shown) |sample| sample.elapsed else input.dt;
     if (!visible.riichi()) effects.step(visible, dt, shown);
     @import("camera.zig").update(visible, frame, dt);
+    if (outside) {
+        // Keep street snow, lamps and sign moving while the greeting waits for entry.
+        frame.camera.eye[3] = door.outside_time;
+    }
     const art = @import("art.zig");
     art.begin();
     @import("world.zig").draw(visible, dt);
@@ -55,11 +59,7 @@ export fn game_update(input: *const d.Input, frame: *d.Frame) void {
     };
     const open = if (game.phase == .opening) d.ease((game.time - 1.22) / 1.16) else 1;
     @import("listener.zig").sound_listener(&frame.camera, open, focus);
-    if (outside) {
-        // Keep street snow moving while the greeting waits for entry.
-        frame.camera.eye[3] = door.outside_time;
-        return door.draw(&game, input.*);
-    }
+    if (outside) return door.draw(&game, input.*);
     @import("hud.zig").draw(visible, input.*);
     if (!visible.riichi()) effects.overlay(visible, input.*);
 }

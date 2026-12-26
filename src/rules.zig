@@ -433,7 +433,7 @@ pub const Game = struct {
     }
     pub fn restart(g: *Game) void {
         if (g.inn.mode != .online) g.table = 1 - g.table;
-        g.nextTable = 1 - g.table;
+        if (g.nextTable < 2) g.nextTable = 1 - g.table;
         g.round = 0;
         g.totalShots = 0;
         g.scores = @splat(0);
@@ -448,12 +448,13 @@ pub const Game = struct {
         match.role = g.role;
         match.table = table;
         match.choice = g.choice;
-        match.nextTable = 1 - table;
+        match.nextTable = if (g.nextTable < 2) 1 - table else g.nextTable;
         match.players = g.players;
         g.* = match;
         g.prepare();
         if (g.failure != null) return;
         g.enter(.walk);
+        @import("camera.zig").seed(g);
     }
     pub fn seated(g: *const Game, i: usize) bool {
         return g.placed & (@as(u32, 1) << @intCast(i)) != 0;
@@ -540,7 +541,7 @@ pub const Game = struct {
         return g.net.matchID != 0 and g.phase != .finish;
     }
     pub fn awaitingBoard(g: *const Game) bool {
-        return g.rankedActive() and g.net.paused and !g.net.live;
+        return g.rankedActive() and !g.net.live and (g.net.paused or (g.riichi() and g.mahjong.phase == 0));
     }
     pub fn forfeited(g: *const Game, i: usize) bool {
         return g.net.receipt[3] & (@as(u32, 1) << @intCast(i)) != 0;

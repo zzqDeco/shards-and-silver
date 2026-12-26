@@ -86,6 +86,50 @@ static void handshake() {
     puts("PASS fragmented hello, wrong version/type/length/PIN isolated, new admission and promotion");
 }
 
+static void eastSeatReply() {
+    for(const uint8_t eastKey : {uint8_t(0),uint8_t(2),uint8_t(3)}) {
+        for(int slot=0;slot<3;slot++) {
+            table.host=true;table.pin=491307;table.east=eastKey;
+            int guestFd=channel(table.peers[slot]);
+            Header hello{htonl(magic),htons(4),Packet::hello,version};
+            const uint32_t pin=htonl(table.pin);
+            assert(send(guestFd,&hello,sizeof(hello),0)==sizeof(hello));
+            assert(send(guestFd,&pin,sizeof(pin),0)==sizeof(pin));
+            assert(net_status(slot)==slot+2);
+
+            Header replyHeader{};
+            uint32_t seatWord=0;
+            assert(recv(guestFd,&replyHeader,sizeof(replyHeader),0)==sizeof(replyHeader));
+            assert(recv(guestFd,&seatWord,sizeof(seatWord),0)==sizeof(seatWord));
+            assert(ntohl(replyHeader.magic)==magic && replyHeader.version==version &&
+                   replyHeader.kind==Packet::seat && ntohs(replyHeader.bytes)==4);
+            const uint32_t expected=(uint32_t(eastKey)<<8)|uint32_t(slot+2);
+            assert(ntohl(seatWord)==expected);
+            close(guestFd);net_close();
+
+            table.host=false;table.east=0;
+            int hostFd=channel(table.peers[0]);
+            assert(send(hostFd,&replyHeader,sizeof(replyHeader),0)==sizeof(replyHeader));
+            assert(send(hostFd,&seatWord,sizeof(seatWord),0)==sizeof(seatWord));
+            assert(net_status(0)==int(expected));
+            assert(table.east==eastKey && table.peers[0].role==slot+2);
+            assert(net_status(0)==slot+2);
+            close(hostFd);net_close();
+        }
+    }
+    for(const uint32_t bad : {0x10002u,0x0201u,0x0205u}) {
+        table.host=false;table.east=0;
+        int hostFd=channel(table.peers[0]);
+        Header replyHeader{htonl(magic),htons(4),Packet::seat,version};
+        const uint32_t seatWord=htonl(bad);
+        assert(send(hostFd,&replyHeader,sizeof(replyHeader),0)==sizeof(replyHeader));
+        assert(send(hostFd,&seatWord,sizeof(seatWord),0)==sizeof(seatWord));
+        assert(net_status(0)==-1);
+        close(hostFd);net_close();
+    }
+    puts("PASS East (table.east << 8) | role seat reply on host/guest and invalid seat rejection");
+}
+
 static void stream() {
     Peer sender{},reader{};
     reader.fd=channel(sender); sender.role=2;
@@ -114,4 +158,4 @@ static void stream() {
     puts("PASS bounded queue reports stalled peer instead of dropping a record");
     sender.drop();reader.drop();
 }
-int main(){addressing();handshake();stream();}
+int main(){addressing();handshake();eastSeatReply();stream();}

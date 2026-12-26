@@ -143,6 +143,7 @@ pub const Menu = struct {
             for (m.choices) |a| {
                 if (a.kind != kind) continue;
                 const local = kind == 'd' or kind == 'r';
+                if (menu.count == menu.rows.len) return menu;
                 menu.rows[menu.count] = if (local) .{ .kind = std.ascii.toUpper(kind), .tile = 255 } else a;
                 menu.count += 1;
                 if (local) break;
@@ -152,8 +153,8 @@ pub const Menu = struct {
     }
 
     pub fn area(menu: *const Menu, i: usize) ui.Rect {
-        const step = @min(84, 448 / fl(menu.count));
-        return ui.area(1124, 547 - (fl(menu.count - i) - 0.5) * step, 224, step - 10).padded(8, 4);
+        const step = @min(84, 448 / fl(@max(1, menu.count)));
+        return ui.area(1124, 547 - (fl(menu.count - i) - 0.5) * step, 224, @max(1, step - 10)).padded(8, 4);
     }
 };
 
@@ -284,17 +285,18 @@ fn header(g: *const r.Game, in: d.Input) void {
     text(1124, 63, 18, gold, fmt(&buf, "{d}", .{m.sticks}) catch unreachable);
 }
 
+fn sidebarTitle(g: *const r.Game) label {
+    const m = &g.mahjong;
+    if (m.acted or (m.phase == 'r' and m.choices[0].kind == 0)) return say(g, "Waiting", "等待中");
+    if (m.phase == 'r') return say(g, "Call window", "鸣牌时间");
+    if (m.actor == g.localPlayer()) return if (m.declaring) say(g, "Riichi", "立直选牌") else say(g, "Your turn", "轮到你了");
+    return g.words().names[m.actor];
+}
+
 fn sidebar(g: *const r.Game) void {
     const m = &g.mahjong;
     const reacting = m.phase == 'r';
-    const title = if (m.acted)
-        say(g, "Waiting", "等待中")
-    else if (reacting)
-        say(g, "Call window", "鸣牌时间")
-    else if (m.actor == g.localPlayer())
-        if (m.declaring) say(g, "Riichi", "立直选牌") else say(g, "Your turn", "轮到你了")
-    else
-        g.words().names[m.actor];
+    const title = sidebarTitle(g);
     const remaining = @max(0, m.seconds);
     const accent: u32 = if (remaining < 4) red else gold;
     var buf: [60]u8 = undefined;
@@ -332,6 +334,16 @@ fn sidebar(g: *const r.Game) void {
 fn better(g: *const r.Game, a: usize, b: usize) bool {
     if (g.forfeited(a) != g.forfeited(b)) return g.forfeited(b);
     return !g.forfeited(a) and g.mahjong.scores[a] > g.mahjong.scores[b];
+}
+
+fn winLabel(g: *const r.Game, id: usize, buf: []u8) label {
+    const m = &g.mahjong;
+    const yakuman = if (m.yakuman[id] > 0) m.yakuman[id] else if (m.han[id] == 0 and m.fu[id] == 0) @as(u8, 1) else 0;
+    if (yakuman > 0) {
+        if (yakuman == 1) return say(g, "Yakuman", "役满");
+        return fmt(buf, "{d}{s}", .{ yakuman, say(g, "x Yakuman", "倍役满") }) catch unreachable;
+    }
+    return fmt(buf, "{d} {s}  {d} {s}", .{ m.han[id], say(g, "han", "番"), m.fu[id], say(g, "fu", "符") }) catch unreachable;
 }
 
 fn results(g: *const r.Game, in: d.Input, final: bool) void {
@@ -374,7 +386,7 @@ fn results(g: *const r.Game, in: d.Input, final: bool) void {
         if (g.forfeited(id)) {
             text(889, y, 20, red, w.forfeit);
         } else if (won) {
-            fitted(889, y, 20, 151, gold, fmt(&buf, "{d} {s}  {d} {s}", .{ m.han[id], say(g, "han", "番"), m.fu[id], say(g, "fu", "符") }) catch unreachable);
+            fitted(889, y, 20, 151, gold, winLabel(g, id, &buf));
         }
     }
     fill(325, 465, 630, 2, brass, 230);
@@ -398,10 +410,17 @@ pub fn draw(g: *const r.Game, in: d.Input) void {
     const m = &g.mahjong;
     if (m.phase == 'e' or g.phase == .finish) return results(g, in, true);
     if (m.recap > 0) return results(g, in, false);
-    header(g, in);
-    if (m.phase == 0 or g.net.paused) {
+    if (m.phase == 0) {
+        if (!g.rankedActive()) hud.back(in, g.words().tavern);
+        hud.mute(g, in);
         hud.plaque(640, 360, 522, 68, brass);
         fitted(640, 360, 23, 490, paper, if (g.net.rejoin != .none) g.words().resuming else if (g.net.paused) g.words().paused else g.words().wait_seats);
+        return;
+    }
+    header(g, in);
+    if (g.net.paused) {
+        hud.plaque(640, 360, 522, 68, brass);
+        fitted(640, 360, 23, 490, paper, if (g.net.rejoin != .none) g.words().resuming else g.words().paused);
         return;
     }
     hand(g, in);
@@ -495,4 +514,39 @@ test "riichi scores preserve ties and order forfeits after every finisher" {
     g.net.receipt[3] = 8;
     try std.testing.expect(!better(&g, 1, 2) and !better(&g, 2, 1));
     try std.testing.expect(better(&g, 2, 0) and better(&g, 0, 3));
+}
+
+test "riichi yakuman labels, reaction waiting sidebar and positive menu button heights" {
+    const expect = std.testing.expect;
+    const expectEqualStrings = std.testing.expectEqualStrings;
+    var g = r.Game{};
+    var buf: [64]u8 = undefined;
+    g.mahjong.yakuman = .{ 1, 2, 0, 0 };
+    g.mahjong.han = .{ 0, 0, 3, 0 };
+    g.mahjong.fu = .{ 0, 0, 40, 0 };
+    try expectEqualStrings("Yakuman", winLabel(&g, 0, &buf));
+    try expectEqualStrings("2x Yakuman", winLabel(&g, 1, &buf));
+    try expectEqualStrings("3 han  40 fu", winLabel(&g, 2, &buf));
+    try expectEqualStrings("Yakuman", winLabel(&g, 3, &buf));
+    g.language = .zh;
+    try expectEqualStrings("役满", winLabel(&g, 0, &buf));
+    try expectEqualStrings("2倍役满", winLabel(&g, 1, &buf));
+    try expectEqualStrings("3 番  40 符", winLabel(&g, 2, &buf));
+    try expectEqualStrings("役满", winLabel(&g, 3, &buf));
+
+    g.language = .en;
+    g.mahjong.phase = 'r';
+    try expectEqualStrings("Waiting", sidebarTitle(&g));
+    g.mahjong.choices[0] = .{ .kind = 'p', .tile = 4 };
+    try expectEqualStrings("Call window", sidebarTitle(&g));
+    g.mahjong.acted = true;
+    try expectEqualStrings("Waiting", sidebarTitle(&g));
+    g.language = .zh;
+    try expectEqualStrings("等待中", sidebarTitle(&g));
+    g.mahjong.acted = false;
+    g.mahjong.choices[0] = .{};
+    try expectEqualStrings("等待中", sidebarTitle(&g));
+
+    const dense = Menu{ .count = 48 };
+    for (0..dense.count) |i| try expect(dense.area(i).h >= 1);
 }

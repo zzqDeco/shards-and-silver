@@ -535,6 +535,15 @@ fn playerLabel(g: *const r.Game, id: usize) []const u8 {
     return if (id == 0 and g.net.matchID == 0) g.words().owner else g.words().names[id];
 }
 
+const powerBarInset: f32 = 12;
+
+fn powerBarMark(power: f32) f32 {
+    const bar = ui.powerBar;
+    const left = bar.x - bar.w / 2 + powerBarInset;
+    const span = bar.w - 2 * powerBarInset;
+    return left + span * (power - 0.04) / 0.96;
+}
+
 fn fineAim(g: *const r.Game, in: d.Input) void {
     const ring = ui.rim;
     const color = r.colors[g.player];
@@ -557,15 +566,16 @@ fn fineAim(g: *const r.Game, in: d.Input) void {
     diamond(x, y, 2, color);
 
     const bar = ui.powerBar;
-    const left = bar.x - bar.w / 2;
-    const mark = left + bar.w * (g.power - 0.04) / 0.96;
+    const left = bar.x - bar.w / 2 + powerBarInset;
+    const span = bar.w - 2 * powerBarInset;
+    const mark = powerBarMark(g.power);
     fitted(565, 51, 22, 94, paper, g.words().powerLabel);
     num(656, 51, 29, honey, @intFromFloat(@round(100 * g.power)));
     text(711, 51, 22, honey, "%");
-    fill(left, bar.y - 3, bar.w, 6, bronze, 255);
+    fill(left, bar.y - 3, span, 6, bronze, 255);
     fill(left, bar.y - 3, mark - left, 6, color, 255);
     for (0..13) |i| {
-        const tick = left + fl(i) * bar.w / 12;
+        const tick = left + fl(i) * span / 12;
         fill(tick - 1, bar.y - 9, 2, 18, if (tick < mark) color else brass, 212);
     }
     diamond(mark, bar.y, 6, ink);
@@ -646,6 +656,50 @@ test "LAN blanks, signed rank changes and restored seat cover" {
     try expect(g.awaitingBoard());
     g.net.live = true;
     try expect(!g.awaitingBoard());
+    g.variant = 2;
+    g.net = .{ .matchID = 123 };
+    g.mahjong = .{};
+    try expect(g.awaitingBoard());
+    g.net.live = true;
+    g.mahjong.phase = 'd';
+    try expect(!g.awaitingBoard());
+}
+
+const settleStride: f32 = 68;
+const settleNameOffset: f32 = -20;
+const settleScoreOffset: f32 = 38;
+
+fn settleColumnX(players: usize, i: usize) f32 {
+    return view.cx + (2 * fl(i) + 1 - fl(players)) * settleStride;
+}
+
+test "4-player settle totals fit inside folio bounds and fine-aim diamond clears side plaques" {
+    const expect = std.testing.expect;
+    const folioLeft = view.cx - 280;
+    const folioRight = view.cx + 280;
+    const scoreHalf: f32 = (2 * 6 - 1) * @round(@as(f32, 24) / 8) * 0.5;
+    for ([_]@import("i18n.zig").Language{ .en, .zh }) |lang| {
+        const names = lang.copy().names;
+        var prevRight: f32 = folioLeft;
+        for (names, 0..) |name, i| {
+            const x = settleColumnX(4, i);
+            const nameHalf = textWidth(21, name) * 0.5;
+            const nameLeft = x + settleNameOffset - nameHalf;
+            const nameRight = x + settleNameOffset + nameHalf;
+            const scoreLeft = x + settleScoreOffset - scoreHalf;
+            const scoreRight = x + settleScoreOffset + scoreHalf;
+            try expect(nameLeft >= folioLeft + 16);
+            try expect(nameLeft > prevRight);
+            try expect(nameRight < scoreLeft);
+            try expect(scoreRight <= folioRight - 16);
+            prevRight = scoreRight;
+        }
+    }
+    const lessShadowRight = ui.less.x + (ui.less.w - 10 + 4) * 0.5;
+    const moreShadowLeft = ui.more.x - (ui.more.w - 10 + 4) * 0.5;
+    const diamondHalf: f32 = 3 * 6;
+    try expect(powerBarMark(0.04) - diamondHalf > lessShadowRight);
+    try expect(powerBarMark(1.0) + diamondHalf < moreShadowLeft);
 }
 
 fn results(g: *const r.Game, in: d.Input) void {
@@ -671,9 +725,9 @@ fn results(g: *const r.Game, in: d.Input) void {
         }
         fill(416, 425, 448, 2, bronze, 255);
         for (0..g.players) |i| {
-            const x = view.cx + (2 * fl(i) + 1 - fl(g.players)) * 79;
-            text(x - 20, 465, 21, r.colors[i], g.words().names[i]);
-            num(x + 42, 465, 24, paper, g.scores[i]);
+            const x = settleColumnX(g.players, i);
+            text(x + settleNameOffset, 465, 21, r.colors[i], g.words().names[i]);
+            num(x + settleScoreOffset, 465, 24, paper, g.scores[i]);
         }
         if (g.net.matchID != 0) text(view.cx, 541, 22, honey, g.words().automatic) else if (g.role != 1) text(view.cx, 541, 23, honey, g.words().wait_next) else button(in, ui.next, if (g.round == 2) g.words().totals else g.words().next);
     } else if (g.net.matchID != 0 and !g.net.receivedReceipt) {
@@ -780,7 +834,7 @@ pub fn draw(g: *const r.Game, in: d.Input) void {
     if (g.riichi() and g.phase == .wait) {
         d.ui();
         if (g.inn.mode == .lan) {
-            roomCode(g, if (g.locale() == .zh) "局域网桌号" else "ROOM CODE");
+            roomCode(g, g.words().roomCode);
         } else queue(g);
         back(in, g.words().tavern);
         mute(g, in);
@@ -790,17 +844,19 @@ pub fn draw(g: *const r.Game, in: d.Input) void {
         fitted(780, 621, 22, 188, paper, catalog.title(g.tableKey(), zh));
         return;
     }
-    if (g.riichi() and g.phase != .returning) return @import("riichi_ui.zig").draw(g, in);
-    d.ui();
     if (g.awaitingBoard()) {
+        d.ui();
         fill(view.left, view.top, view.fullWidth, view.fullHeight, ink, 255);
-        if (g.help) return guide(g, in.touch != 0);
+        if (!g.riichi() and g.help) return guide(g, in.touch != 0);
         plaque(view.cx, view.cy, 620, 70, brass);
-        fitted(view.cx, view.cy, 25, 585, honey, g.words().resuming);
+        fitted(view.cx, view.cy, 25, 585, honey, if (g.net.rejoin != .none) g.words().resuming else if (g.net.paused) g.words().paused else g.words().wait_seats);
+        if (g.riichi()) return mute(g, in);
         return controls(g, in);
     }
+    if (g.riichi() and g.phase != .returning) return @import("riichi_ui.zig").draw(g, in);
+    d.ui();
     if (g.help) return guide(g, in.touch != 0);
-    if (g.training) return practice(g, in);
+    if (g.training and g.phase != .returning) return practice(g, in);
     switch (g.phase) {
         .opening, .setting, .returning => return,
         .welcome => {

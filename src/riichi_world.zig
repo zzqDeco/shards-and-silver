@@ -97,7 +97,7 @@ fn compass(t: T, m: *const game.State, id: usize, clock: f32) void {
 fn wall(m: *const game.State, back: u32) void {
     // Seven stacks are reserved. The upper indicators begin after the
     // replacement draws. Consume the far end of the live wall in pairs.
-    for (0..14 + @as(usize, m.remaining)) |i| {
+    for (0..14 + @min(@as(usize, m.remaining), 70)) |i| {
         const stack = i / 2;
         const t = seat((m.dealer + stack / 17) % 4);
         const p = t.move((fl(stack % 17) - 8) * tiles.step, 0.008 + fl(i % 2) * tiles.depth, 5.254);
