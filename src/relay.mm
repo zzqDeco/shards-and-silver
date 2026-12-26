@@ -299,7 +299,7 @@ static void renewed(SSRelay *rejected,NSString *device,NSInteger http,NSDictiona
         return;
     }
     playerSession=reply[@"session"];
-    if(current==rejected){
+    if(current && request.op!='S'){
         request.retried=true;
         connectRelay();
     }

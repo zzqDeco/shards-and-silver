@@ -1,4 +1,5 @@
 #import <UIKit/UIKit.h>
+#include <math.h>
 #include <SDL.h>
 #include <SDL_syswm.h>
 
@@ -10,20 +11,25 @@
 
 static __weak UIWindowScene *gameScene;
 static __weak UIWindow *gameWindow;
+static UIImpactFeedbackGenerator *feedback;
+static __weak UIWindow *feedbackWindow;
 
 // Only a local aim-to-shot transition reaches this hook. Keep the generator
 // attached to this scene and respect the system's haptic feedback settings.
 extern "C" void impact_crest(float power) {
-    static UIImpactFeedbackGenerator *feedback;
-    if (!feedback) {
+    UIWindow *window = gameWindow;
+    if (!window) return;
+    if (!feedback || feedbackWindow != window) {
         if (@available(iOS 17.5, *)) {
             feedback = [UIImpactFeedbackGenerator feedbackGeneratorWithStyle:UIImpactFeedbackStyleRigid
-                                                                    forView:gameWindow];
+                                                                    forView:window];
         } else {
             feedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleRigid];
         }
+        feedbackWindow = window;
     }
-    [feedback impactOccurredWithIntensity:0.24 + 0.76 * power];
+    const CGFloat intensity = fmin(1.0, fmax(0.0, 0.24 + 0.76 * power));
+    [feedback impactOccurredWithIntensity:intensity];
 }
 
 static void bindScene(UIWindow *window, UIWindowScene *scene) {
@@ -47,6 +53,8 @@ static void bindScene(UIWindow *window, UIWindowScene *scene) {
     if (scene != gameScene) return;
     self.window = nil;
     gameScene = nil;
+    feedback = nil;
+    feedbackWindow = nil;
 }
 @end
 
