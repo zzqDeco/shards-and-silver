@@ -3,7 +3,10 @@ set -eu
 cd "$(dirname "$0")/.."
 if [[ -f server/main.go ]]; then
   python3 -B scripts/table_catalog.py --check
-  python3 -B tests/test_table_catalog.py
+  python3 -B -m unittest discover -s tests -p 'test_*.py'
+else
+  python3 -B tests/test_profile.py
+  python3 -B tests/test_endpoint.py
 fi
 scripts/deps.sh macosx
 scripts/libs.sh macosx
@@ -19,6 +22,7 @@ scripts/zig.sh test src/online_test.zig -lc --test-filter online_test build/maco
 scripts/zig.sh test src/ui.zig -lc
 scripts/zig.sh test src/draw.zig -lc
 scripts/zig.sh test src/motion_mixer_test.zig -lc
+scripts/zig.sh test src/effects.zig -lc
 scripts/zig.sh test -lc --dep collection -Mroot=src/world.zig -Mcollection=build/macosx/collection.zig --test-filter scene
 # test-logic runs checks.zig, including routes_test.zig against the real Jolt world.
 scripts/zig.sh build-obj src/check_main.zig -target aarch64-macos.14.0 -O ReleaseFast -lc -femit-bin=build/logic.o
@@ -55,7 +59,6 @@ export SHARDS_PLAYER_PROBE="$PWD/build/player-probe"
 export SHARDS_SERVICE="$PWD/build/isolated-service"
 cd server
 go build -buildvcs=false -o "$SHARDS_SERVICE" .
-# The noninteractive release gate checks the player transport, one ranked
-# timeout, and both sides of a journal rollover with disposable accounts.
-go test -count=1 ./riichi
-go test -count=1 -v -run '^(TestEastCutoff|TestCasualLastSeatAtCapacity|TestRankedEastMatch|TestEastCasualTables|TestRankedCannotPickTable|TestProcessLedger|TestRankedTimeoutCommitAndReplay|TestRankedMissedTurnAndReturn|TestRollingReconnect|TestPublishedStateSurvivesDirectorySyncError|TestJournal.*|TestPortableJournalWithPendingEntry|TestPrivateAuthority)$' .
+go vet ./...
+go test -race -count=1 ./riichi
+go test -count=1 ./...

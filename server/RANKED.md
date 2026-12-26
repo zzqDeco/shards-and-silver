@@ -11,7 +11,7 @@ Sign in, register or recover an account at the tavern door. Sign out from the pa
 | New benefit day | 04:00 UTC+8 | `-reset-hour` |
 | Ranked entry | 5 per seat | `-ranked-cost` |
 
-These integers are game balances. There is no cash value, blockchain, shop, transfer or cash payout. The server owns the clock and admission price. A changed quote requires confirmation again. Waiting, local practice, casual matches and LAN matches are free.
+These integers are game balances. There is no cash value, blockchain, shop, transfer or cash payout. The server owns the clock and admission price. A changed quote requires confirmation again. Waiting, local practice, casual matches and Table II LAN matches (both Crest and four-player Riichi East) are free.
 
 Admission deducts all four entries together. A failed admission leaves balances untouched. At the default price the full pool is 20 tokens. The server divides it by placement. A player absent at a normal finish retains their score until the disconnect allowance expires.
 
@@ -116,10 +116,14 @@ At 1,024 postings the next write seals the journal prefix in a private, immutabl
 
 **Upgrade and rollback** — Keep the whole season directory together. Never copy just the live manifest or remove pages while the service or a backup might be using them. A crash can leave an unreferenced page, which a retry verifies before reuse. Run the matching relay's `-state backup` to produce one self-contained version 3 snapshot. Before going back to a compatible version 3 binary, drain all writers and restore that latest snapshot into a new empty directory. Older readers cannot open the version 4 manifest directly.
 
-## Candidate routing and rollback · pending approval
+## Gateway routing and rollback
+
+For new deployments and cutovers, prefer the merged [dedicated game gateway](../deploy/README.md) in `deploy/`, which isolates `gate` (non-root `65532:65532`, `stream_close_delay 3h5m`), `ranked`, and `relay` on TCP 9445 with a private internal network and automated TLS reload checks. When renewing with Certbot, copy regular files into `$CERT_DIR` (or mount the real archive directory) instead of bind-mounting dangling `live/` symlinks.
+
+If you are instead integrating the ranked and account routes into an existing shared reverse proxy:
 
 1. Back up and validate the active proxy configuration. Recheck existing routes, active sockets, storage and memory. Prepare a private host directory writable only by the candidate UID, plus a protected backup destination. Keep the container root read-only and the port private. Use the existing bridge, a distinct container name and independent resource limits. Start with one worker at a time.
 2. Initialize the new player store once. Start a candidate from the verified Linux bundle. Test with disposable data on a different mount, then start the clean store. Check health, identity, refunds, CPU, memory, restart and recovery before routing users.
-3. Keep the current `GET /shards/v1/play` casual upstream and its authorization stripping unchanged. Add only WebSocket `GET /shards/v1/ranked` and HTTPS `POST /shards/v1/account/{register,login,recover,logout}` to the candidate on the same origin. Forward game authorization on these routes only. Strip cookies and proxy credentials. Suppress request bodies, tokens and recovery data in logs. Keep `/healthz` internal.
+3. Keep the current `GET /shards/v1/play` casual upstream and its authorization stripping unchanged. Add only WebSocket `GET /shards/v1/ranked` and HTTPS `POST /shards/v1/account/{register,login,recover,logout}` to the candidate on the same origin. Forward game authorization on these routes only. Strip cookies and proxy credentials. Suppress request bodies, tokens and recovery data in logs. Keep `/healthz` internal. Set `stream_close_delay 3h5m` on WebSocket upstreams so reloads do not cut off active matches.
 4. Check the entire proxy configuration. Drain active matches first and choose a quiet window for the reload because existing WebSockets may close. Verify Teamie reconnection, casual play, signed-in play, daily claims and a full ranked match.
 5. On failure, close new admissions, drain or cancel the candidate, take a verified snapshot and revert just the two new route groups. Validate, reload and recheck the original services. Stop the isolated candidate. Keep its data and backups for reconciliation.

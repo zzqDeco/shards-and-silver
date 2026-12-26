@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/local/go/bin:$PATH"
 platform=${1:-$PLATFORM_NAME}
 case $platform in
   iphoneos) target=aarch64-ios.17.0; fragment=ios-arm64 ;;

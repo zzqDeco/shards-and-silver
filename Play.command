@@ -2,13 +2,20 @@
 # Finder opens the Mac game. Other targets must be selected explicitly.
 set -euo pipefail
 cd "$(dirname "$0")"
-export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
+export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:/usr/local/go/bin"
 
 case ${1:-mac} in
   mac)
     app="build/lan/Shards & Silver.app"
     if [[ ! -x "$app/Contents/MacOS/Shards" ]]; then
       if [[ -x scripts/build.sh ]]; then
+        if [[ -n ${SHARDS_ONLINE_URL:-} || -n ${SHARDS_PREVIOUS_ONLINE_URL:-} ]]; then
+          export SHARDS_ONLINE_URL="${SHARDS_ONLINE_URL:-}"
+          if [[ -n ${SHARDS_PREVIOUS_ONLINE_URL:-} ]]; then
+            export SHARDS_PREVIOUS_ONLINE_URL
+          fi
+          python3 -B scripts/endpoint.py
+        fi
         scripts/build.sh
       else
         # The Mac release contains the executable and fetches its runtime once.
@@ -17,7 +24,10 @@ case ${1:-mac} in
           IFS= read -r SHARDS_ONLINE_URL || exit 2
         fi
         export SHARDS_ONLINE_URL
-        python3 scripts/endpoint.py
+        if [[ -n ${SHARDS_PREVIOUS_ONLINE_URL:-} ]]; then
+          export SHARDS_PREVIOUS_ONLINE_URL
+        fi
+        python3 -B scripts/endpoint.py
         scripts/kosmic.sh
         scripts/bundle.sh
       fi

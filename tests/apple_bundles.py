@@ -6,7 +6,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / "scripts"))
-from endpoint import valid_endpoint
+from endpoint import valid_endpoint, valid_previous_endpoint
 
 
 def read_app(app):
@@ -26,29 +26,33 @@ def read_app(app):
     usage = info.get("NSLocalNetworkUsageDescription")
     if not isinstance(usage, str) or not usage.strip():
         raise SystemExit(f"{app.name} is missing NSLocalNetworkUsageDescription")
-    if not valid_endpoint(info.get("ShardsOnlineURL", "")):
+    current = info.get("ShardsOnlineURL", "")
+    if not valid_endpoint(current):
         raise SystemExit(f"{app.name} has an invalid ShardsOnlineURL")
     previous = info.get("ShardsPreviousOnlineURL", "")
-    if previous:
-        current = info.get("ShardsOnlineURL", "")
-        path = "/shards/v1/play"
-        if not valid_endpoint(previous) or not current.endswith(":9445" + path) or previous not in (
-            current.replace(":9445/", "/"), current.replace(":9445/", ":443/")
-        ):
-            raise SystemExit(f"{app.name} has an untrusted login migration")
+    if previous and not valid_previous_endpoint(current, previous):
+        raise SystemExit(f"{app.name} has an untrusted login migration")
     return info
 
 
-mac, phone = map(read_app, map(Path, sys.argv[1:]))
-for key in ("CFBundleShortVersionString", "CFBundleVersion"):
-    if mac[key] != phone[key]:
-        raise SystemExit(f"Mac and iPhone builds disagree on {key}")
-if mac.get("ShardsOnlineURL", "") != phone.get("ShardsOnlineURL", ""):
-    raise SystemExit("Mac and iPhone builds target different game services")
-if mac.get("ShardsPreviousOnlineURL", "") != phone.get("ShardsPreviousOnlineURL", ""):
-    raise SystemExit("Mac and iPhone builds disagree on the previous game endpoint")
-scenes = phone["UIApplicationSceneManifest"]["UISceneConfigurations"]
-if scenes["UIWindowSceneSessionRoleApplication"][0]["UISceneDelegateClassName"] != "ShardsScene":
-    raise SystemExit("The iPhone target is missing its SDL window scene delegate")
-print(f"PASS Apple bundles {mac['CFBundleShortVersionString']} ({mac['CFBundleVersion']}), "
-      "service, LAN permissions, window scene, localizations and notices")
+def check_bundles(mac_app, phone_app):
+    mac, phone = read_app(Path(mac_app)), read_app(Path(phone_app))
+    for key in ("CFBundleShortVersionString", "CFBundleVersion"):
+        if mac[key] != phone[key]:
+            raise SystemExit(f"Mac and iPhone builds disagree on {key}")
+    if mac.get("ShardsOnlineURL", "") != phone.get("ShardsOnlineURL", ""):
+        raise SystemExit("Mac and iPhone builds target different game services")
+    if mac.get("ShardsPreviousOnlineURL", "") != phone.get("ShardsPreviousOnlineURL", ""):
+        raise SystemExit("Mac and iPhone builds disagree on the previous game endpoint")
+    if phone.get("UIDeviceFamily") != [1]:
+        raise SystemExit(f"The iPhone target must be iPhone-only (UIDeviceFamily={phone.get('UIDeviceFamily')!r})")
+    scenes = phone["UIApplicationSceneManifest"]["UISceneConfigurations"]
+    if scenes["UIWindowSceneSessionRoleApplication"][0]["UISceneDelegateClassName"] != "ShardsScene":
+        raise SystemExit("The iPhone target is missing its SDL window scene delegate")
+    return mac, phone
+
+
+if __name__ == "__main__":
+    mac, _ = check_bundles(sys.argv[1], sys.argv[2])
+    print(f"PASS Apple bundles {mac['CFBundleShortVersionString']} ({mac['CFBundleVersion']}), "
+          "service, LAN permissions, window scene, localizations and notices")

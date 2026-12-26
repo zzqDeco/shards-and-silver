@@ -24,7 +24,7 @@ mv "$work/mac.zip" "$out/Shards-$version-macOS-arm64.zip"
 # Use an explicit source allowlist even when packaging in a signed local checkout.
 python3 - "$out/Shards-$version-iOS-source.zip" <<'PY'
 import sys,zipfile,pathlib
-roots=['src','scripts','shaders','ios','tests','macos','docs','Shards.xcodeproj','project.yml','LICENSE','ThirdPartyNotices.txt','README.md','CONTRIBUTING.md','Play.command']
+roots=['src','scripts','shaders','ios','tests','macos','docs','tables/catalog.json','Shards.xcodeproj','project.yml','LICENSE','ThirdPartyNotices.txt','README.md','CONTRIBUTING.md','Play.command']
 # Keep the editable sources next to the GLBs without including Blender backups.
 roots.extend(['server/go.mod','server/go.sum','server/riichi','server/lanhost'])
 roots.extend(['art/README.md', 'art/export.py', *sorted(pathlib.Path('art').glob('*.blend'))])
@@ -33,7 +33,9 @@ with zipfile.ZipFile(sys.argv[1],'w',zipfile.ZIP_DEFLATED) as out:
         node=pathlib.Path(name)
         for f in sorted(node.rglob('*')) if node.is_dir() else [node]:
             if not f.is_file() or f.is_symlink() or '__pycache__' in f.parts or 'xcuserdata' in f.parts or f.name in ('.DS_Store','Local.xcconfig'): continue
-            if f.suffix in ('.p12','.cer','.key','.mobileprovision','.pem','.xcuserstate'): raise SystemExit('Unexpected private file')
+            lower=f.name.lower()
+            if lower=='.env' or lower.startswith('.env.') or lower.endswith('.env') or f.suffix.lower() in ('.p12','.cer','.key','.mobileprovision','.pem','.xcuserstate'):
+                raise SystemExit(f'Unexpected private file: {f}')
             out.write(f,'Shards-iOS/'+str(f))
 PY
 (cd "$out" && shasum -a256 "Shards-$version-macOS-arm64.zip" "Shards-$version-iOS-source.zip" > "SHA256SUMS-$version.txt")
