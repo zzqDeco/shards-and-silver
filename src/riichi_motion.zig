@@ -56,10 +56,13 @@ pub const Motion = struct {
         if (before.serial == 0 or after.phase == 'e' or after.recap > 0 or before.hand != after.hand or before.honba != after.honba) return .{};
         if (before.serial == after.serial) return before.motion;
         // A gap can contain multiple calls. Snap to the new table instead
-        // of inventing the intervening turns or playing stale sounds.
-        if (after.serial != before.serial + 1) return .{};
+        // of inventing the intervening turns or playing stale sounds, while
+        // still chiming if the landed snapshot offers an actionable call.
+        if (after.serial != before.serial + 1) return .{
+            .prompt = after.phase == 'r' and after.choices[0].kind != 0 and !after.acted,
+        };
         var next = before.motion;
-        next.prompt = after.phase == 'r' and after.choices[0].kind != 0;
+        next.prompt = after.phase == 'r' and after.choices[0].kind != 0 and !after.acted;
         next.drawn = null;
         const who = before.actor;
         const n = before.counts[who];
@@ -87,7 +90,7 @@ pub const Motion = struct {
             supplement = meld.kind == 'k' or meld.kind == 'a';
             const called = tiles.riverLength(before, meld.from);
             const from_river = !added and meld.kind != 'a' and called != 0;
-            const source = if (from_river) tiles.riverPose(before, meld.from, called - 1) else tiles.seat(owner).move(1.35, 0.46, 6.28);
+            const source = if (from_river) tiles.riverPose(before, meld.from, called - 1) else d.T{};
             // The sequence in MJ1 starts with its lowest tile, which need
             // not be the discard. Keep the actual face through the slide.
             next.impact(if (supplement) .kan else .call, owner, meld_contact);
@@ -215,6 +218,12 @@ test "only resolved calls gather tiles, and a robbed kan never turns over a meld
     kan.serial += 1;
     try expect(Motion.between(&next, &kan, 1).call == null);
     try expect(Motion.between(&.{}, &kan, 1).call == null);
+    var jumped = offer;
+    jumped.serial = first.serial + 3;
+    const snapped = Motion.between(&first, &jumped, 1);
+    try expect(snapped.prompt and snapped.thrown == null and snapped.call == null);
+    jumped.acted = true;
+    try expect(!Motion.between(&first, &jumped, 1).prompt);
 }
 
 test "the same hand pushes a selected tile from one rail to the river" {

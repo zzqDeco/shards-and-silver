@@ -144,7 +144,7 @@ pub fn pick(g: *const r.Game, in: d.Input) ?usize {
         for (0..m.counts[id]) |i| {
             if (faces.arriving(m, id, i)) continue;
             const f = faces.face(m, id, i);
-            const y = std.math.clamp(point.y, f.top + 2, f.bottom - 2);
+            const y = if (f.top + 2 <= f.bottom - 2) std.math.clamp(point.y, f.top + 2, f.bottom - 2) else (f.top + f.bottom) * 0.5;
             if (@abs(point.y - y) <= 13 and faces.hit(f.pose, d.ray(.{ .x = point.x, .y = y })) != null) return i;
         }
     }
