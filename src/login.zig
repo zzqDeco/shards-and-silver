@@ -108,7 +108,11 @@ pub const Door = struct {
                     self.retry_in = 2;
                     self.attempts = 0;
                     account_restore();
-                } else if (recover.hot(in)) account_logout();
+                } else if (recover.hot(in)) {
+                    self.retry_in = 2;
+                    self.attempts = 0;
+                    account_logout();
+                }
             } else if (loginNotice(state) and submit.hot(in)) {
                 return self.acknowledge();
             }
@@ -170,7 +174,8 @@ pub const Door = struct {
             .recover => copy.reset,
         };
         rail(self.outside_time);
-        if (self.compact(in, focus)) {
+        const modal = status == .receipt or status == .restoring or status == .retry_restore or status == .clear_failed or loginNotice(status);
+        if (!modal and status != .sending and self.compact(in, focus)) {
             // Leave the lower part of a landscape phone to the keyboard.
             // Return or Next advances through the same fields in place.
             h.fitted(848, 38, 22, 544, gold, go);
@@ -197,6 +202,7 @@ pub const Door = struct {
             h.text(cx, 328, 27, gold, copy.save_code);
             h.plaque(cx, 414, width, 112, dim);
             inline for (0..2) |i| account_field(i, cx, 391 + 46 * d.fl(i), width - 26, 44, 1, @intFromBool(zh));
+            hide(2);
             h.fitted(cx, 506, 21, width + 30, cream, copy.both_lines);
             h.fitted(cx, 536, 20, width + 30, dim, copy.shown_once);
             h.button(in, finish, copy.saved);

@@ -10,6 +10,15 @@ var status: login.Status = .ready;
 var after_receipt: login.Status = .ready;
 var focused: c_int = -1;
 var keyboard_top: f32 = 720;
+const FieldState = struct { x: f32 = 0, y: f32 = 0, visible: c_int = 0 };
+var fields: [3]FieldState = @splat(.{});
+
+export fn account_field(id: c_int, x: f32, y: f32, _: f32, _: f32, visible: c_int, _: c_int) void {
+    if (id >= 0 and id < 3) fields[@intCast(id)] = .{ .x = x, .y = y, .visible = visible };
+}
+export fn glyph(_: u32) c_int {
+    return 1;
+}
 
 export fn account_status() login.Status {
     return status;
@@ -125,4 +134,57 @@ test "language switch works while a request is pending and disabled form never s
     try expect(door.waiting(&g, lang) and g.locale() != old);
     status = .denied;
     try expect(door.waiting(&g, tap(562)));
+}
+
+test "switch account resets retry timer and modal or sending statuses take precedence over compact draw" {
+    const vertices = try std.testing.allocator.alloc(d.Vertex, 40000);
+    defer std.testing.allocator.free(vertices);
+    defer d.scene = .{};
+    var frame = d.Frame{ .vertices = vertices.ptr, .count = 0, .split = 0, .camera = undefined, .quit = 0 };
+    d.scene.out = &frame;
+
+    var g = r.Game{};
+    var door = login.Door{ .attempts = 3, .retry_in = 0.25 };
+    status = .retry_restore;
+    try expect(door.waiting(&g, tap(650)));
+    try expect(door.attempts == 0 and door.retry_in == 2 and status == .ready);
+
+    focused = 0;
+    keyboard_top = 300;
+    defer {
+        focused = -1;
+        keyboard_top = 720;
+    }
+    var touch = std.mem.zeroes(d.Input);
+    touch.touch = 1;
+
+    // Editable state uses compact layout when touch keyboard covers bottom field.
+    status = .name;
+    fields = @splat(.{});
+    frame.count = 0;
+    door.draw(&g, touch);
+    try expect(fields[0].visible == 1 and fields[0].y == 112 and fields[1].visible == 0 and fields[2].visible == 0);
+
+    // Receipt shows both recovery code lines instead of compact field.
+    status = .receipt;
+    fields = @splat(.{});
+    frame.count = 0;
+    door.draw(&g, touch);
+    try expect(fields[0].visible == 1 and fields[0].y == 391 and fields[1].visible == 1 and fields[1].y == 437 and fields[2].visible == 0);
+
+    // Restore/logout/notice modals hide all native fields even while keyboard reports open.
+    for ([_]login.Status{ .restoring, .retry_restore, .clear_failed, .session_only, .save_failed }) |modal| {
+        status = modal;
+        fields = @splat(.{});
+        frame.count = 0;
+        door.draw(&g, touch);
+        try expect(fields[0].visible == 0 and fields[1].visible == 0 and fields[2].visible == 0);
+    }
+
+    // Sending bypasses compact editor so the connecting state matches waiting().
+    status = .sending;
+    fields = @splat(.{});
+    frame.count = 0;
+    door.draw(&g, touch);
+    try expect(fields[0].visible == 1 and fields[0].y == 330 and fields[1].visible == 1 and fields[1].y == 436);
 }

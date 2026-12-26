@@ -58,13 +58,19 @@ const Rig = struct {
 };
 const swapTime: f32 = 1.58;
 const initial = Rig{ .pivot = d.zero, .back = 3.53, .rise = 3.5, .ahead = 3.34, .zoom = 1.53 };
+const defaultView = journey.View{
+    .eye = v(0, initial.rise, initial.back),
+    .yaw = initial.yaw,
+    .pitch = 0.4712322,
+    .zoom = initial.zoom,
+};
 
 extern fn impact_crest(power: f32) void;
 
 pub const State = struct {
     rig: Rig = initial,
-    previousView: journey.View = undefined,
-    setupStart: journey.View = undefined,
+    previousView: journey.View = defaultView,
+    setupStart: journey.View = defaultView,
     fromRange: ?journey.View = null,
     previousTurn: Rig = initial,
     exchange: f32 = 0,
@@ -257,6 +263,25 @@ pub fn obstructs(g: *const r.Game, index: usize) bool {
     var parts = g.bodies[index].solids();
     while (parts.next()) |part| if (crosses(eye, ray, part.frame, part.half)) return true;
     return false;
+}
+
+pub fn seed(g: *r.Game) void {
+    if (g.riichi()) {
+        g.camera.previousView = @import("riichi_world.zig").view(g);
+        g.camera.setupStart = g.camera.previousView;
+        return;
+    }
+    switch (g.phase) {
+        .opening, .welcome, .choose, .walk, .wait, .arrive => {
+            g.camera.previousView = journey.enter(g);
+        },
+        else => {
+            g.camera.rig = seat(g, g.localPlayer());
+            const shot = g.camera.rig;
+            g.camera.previousView = .{ .eye = shot.eye(), .yaw = shot.yaw, .pitch = std.math.atan2(shot.rise, shot.back + shot.ahead), .zoom = shot.zoom };
+        },
+    }
+    g.camera.setupStart = g.camera.previousView;
 }
 
 pub fn update(g: *r.Game, f: *d.Frame, dt: f32) void {

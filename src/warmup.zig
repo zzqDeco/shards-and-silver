@@ -9,13 +9,18 @@ const View = @import("journey.zig").View;
 extern fn physics_clear() void;
 
 // Keep the last presented view fixed in the inn if matchmaking rotates the board.
-fn viewAt(play: *const r.Game, lobby: *const r.Game) View {
-    var view = play.camera.previousView;
-    if (r.stageYaw(play) != r.stageYaw(lobby)) {
-        view.eye = r.boardPoint(lobby, r.stage(play).at(view.eye));
-        view.yaw += r.stageYaw(lobby) - r.stageYaw(play);
+pub fn reframe(view: View, oldStage: d.T, oldYaw: f32, target: *const r.Game) View {
+    var out = view;
+    const newYaw = r.stageYaw(target);
+    if (oldYaw != newYaw) {
+        out.eye = r.boardPoint(target, oldStage.at(view.eye));
+        out.yaw += newYaw - oldYaw;
     }
-    return view;
+    return out;
+}
+
+fn viewAt(play: *const r.Game, lobby: *const r.Game) View {
+    return reframe(play.camera.previousView, r.stage(play), r.stageYaw(play), lobby);
 }
 
 pub const Range = struct {
@@ -70,7 +75,18 @@ pub const Range = struct {
         if (lobby.phase != .wait) {
             const view = viewAt(play, lobby);
             if (lobby.phase == .arrive or lobby.riichi()) lobby.camera.fromRange = view;
-            if (lobby.phase == .returning) lobby.camera.previousView = view;
+            if (lobby.phase == .returning) {
+                lobby.camera.previousView = view;
+                if (play.phase == .setting) {
+                    lobby.leftFrom = .setting;
+                    lobby.leftAt = play.time;
+                    lobby.training = true;
+                    lobby.practiceSeat = play.practiceSeat;
+                    lobby.placed = play.placed;
+                    lobby.n = play.n;
+                    lobby.bodies = play.bodies;
+                }
+            }
             // The host has already rebuilt the world. Guests use snapshots.
             if (lobby.net.mode == .guest or lobby.phase == .returning) physics_clear();
             self.active = false;

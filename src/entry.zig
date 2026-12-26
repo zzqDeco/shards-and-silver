@@ -53,7 +53,8 @@ fn innSign(t: T, time: f32) void {
     m.badge(disc.move(0, 0.166, 0), 0, 0.124, 0xffdf92);
 }
 
-fn street(g: *const r.Game) void {
+fn street() void {
+    const time = d.scene.out.camera.eye[3];
     const wall = layout.facade;
     // Snowmelt catches the light of the inn on the clear path between drifts.
     rect(wall, 0, -2.587, 4.4, 22, 0.217, 9.81, black, .stone);
@@ -83,7 +84,7 @@ fn street(g: *const r.Game) void {
         }
         const lamp = layout.porch[@intFromBool(s > 0)];
         const scale: f32 = if (s < 0) 0.711 else 0.845;
-        m.lamp(lamp.scale(scale), g.clock);
+        m.lamp(lamp.scale(scale), time);
         rect(lamp, 0, 2.814 * scale, -0.291, 0.118, 0.115, 1.33, iron, .metal);
     }
     rect(wall, 0, 4.653, 0.344, 22, 0.432, 0.791, timber, .wood);
@@ -95,7 +96,7 @@ fn street(g: *const r.Game) void {
     }
     art.draw(wall, .house_winter);
     art.draw(wall, .house_wain);
-    innSign(wall.move(-3.888, 1.394, 1.127).scale(0.693), g.clock);
+    innSign(wall.move(-3.888, 1.394, 1.127).scale(0.693), time);
     m.barrel(wall.move(-4.582, -2.435, 1.94));
     m.barrel(wall.move(-5.496, -2.433, 1.14));
     // The alley turns on each side. A roof and two returns fill the outer
@@ -111,8 +112,8 @@ fn street(g: *const r.Game) void {
     // Snow drifts across the end of the awning, outside the hinge sweep.
     for (0..112) |i| {
         const k = d.rand(17 * i);
-        const y = @mod(7.09 * d.rand(5 * i) + g.clock * (1.04 + 0.68 * k), 7.09);
-        const wind = 0.187 * @sin(0.86 * g.clock + 7.1 * k) + 0.069 * @sin(3.14 * y);
+        const y = @mod(7.09 * d.rand(5 * i) + time * (1.04 + 0.68 * k), 7.09);
+        const wind = 0.187 * @sin(0.86 * time + 7.1 * k) + 0.069 * @sin(3.14 * y);
         const snow = wall.move((d.rand(i * 7) - 0.5) * 12.73 - y * 0.153 + wind, 4.67 - y, 2.94 + d.rand(11 * i) * 3.34);
         if (d.dot(snow.p - d.scene.eye, d.scene.front) <= 1.1) continue;
         const size = 0.014 + k * 0.022;
@@ -131,5 +132,5 @@ pub fn door(g: *const r.Game) void {
         for ([_]f32{ -1.94, 0.19, 2.324 }) |y| rect(frame, 1.89 * s, y, -0.057, 0.465, 0.182, 0.705, iron, .metal);
     }
     art.draw(journey.door(g), .house_mainleaf);
-    if (g.phase == .opening and d.scene.eye[2] > layout.south - 0.42) street(g);
+    if (g.phase == .opening and d.scene.eye[2] > layout.south - 0.42) street();
 }

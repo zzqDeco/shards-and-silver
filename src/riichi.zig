@@ -27,7 +27,7 @@ pub const State = struct {
     called: [4][32]bool = @splat(@splat(false)),
     melds: [4][4]Meld = @splat(@splat(.{})),
     dora: [5]u8 = @splat(255),
-    choices: [48]Action = @splat(.{}),
+    choices: [32]Action = @splat(.{}),
     selected: ?usize = null,
     declaring: bool = false,
     result: u8 = 0,
@@ -36,6 +36,7 @@ pub const State = struct {
     delta: [4]i32 = @splat(0),
     han: [4]u8 = @splat(0),
     fu: [4]u8 = @splat(0),
+    yakuman: [4]u8 = @splat(0),
     recap: f32 = 0,
     acted: bool = false,
 
@@ -54,7 +55,7 @@ pub const State = struct {
             .hand = b[11],
             .honba = b[12],
             .sticks = b[13],
-            .remaining = b[14],
+            .remaining = @min(b[14], 70),
             .last = b[15],
             .draw = b[16],
             .furiten = b[17] == 1,
@@ -75,6 +76,8 @@ pub const State = struct {
             if (s.counts[i] > 14 or (s.ready_at[i] >= 32 and s.ready_at[i] != 255)) return false;
             s.han[i] = b[76 + i];
             s.fu[i] = b[80 + i];
+            const won = (s.winners & (@as(u8, 1) << @intCast(i))) != 0;
+            s.yakuman[i] = if (b[28 + i] != 0) b[28 + i] else if (won and s.han[i] == 0 and s.fu[i] == 0) 1 else 0;
             for (0..32) |j| {
                 const v = b[112 + 32 * i + j];
                 if (v == 255) continue;
@@ -94,17 +97,29 @@ pub const State = struct {
         @memcpy(&s.dora, b[98..103]);
         for (s.tiles, 0..) |v, i| if (!tile(v) or (v == 255) != (i >= s.counts[role - 1])) return false;
         for (s.dora) |v| if (!tile(v)) return false;
-        for (&s.choices, 0..) |*act, i| {
+        var n: usize = 0;
+        for (0..48) |i| {
             const k = 288 + i * 2;
             if (b[k] == 0) break;
             if (std.mem.indexOfScalar(u8, "drtwxcpka", b[k]) == null or !tile(b[k + 1])) return false;
             const id = b[k + 1];
             if ((b[k] == 'x') != (id == 255) or (b[k] == 'c' and (id >= 27 or id % 9 >= 7))) return false;
-            act.* = .{ .kind = b[k], .tile = b[k + 1] };
+            const act = Action{ .kind = b[k], .tile = id };
+            const seen = for (s.choices[0..n]) |prior| {
+                if (prior.kind == act.kind and prior.tile == act.tile) break true;
+            } else false;
+            if (seen) continue;
+            if (n < s.choices.len) {
+                s.choices[n] = act;
+                n += 1;
+            }
         }
-        if (self.serial == s.serial and s.phase != 'e' and s.choices[0].kind != 0) {
+        const same_decision = self.serial == s.serial and self.phase == s.phase and s.phase != 'e';
+        if (same_decision and s.choices[0].kind != 0) {
             s.selected = self.selected;
             s.declaring = self.declaring;
+            s.acted = self.acted;
+        } else if (same_decision and s.phase == 'r') {
             s.acted = self.acted;
         }
         self.* = s;
@@ -152,4 +167,54 @@ test "a private East snapshot is bound to seat and map, choices expire by serial
     try std.testing.expect(s.accept(&b, 2, 1) and s.selected == null);
     b[84] = 34;
     try std.testing.expect(!s.accept(&b, 2, 1));
+}
+
+test "yakuman decoding, partial reaction acted retention, wall clamp and choice dedup" {
+    const expect = std.testing.expect;
+    var b: [bytes]u8 = @splat(0);
+    @memcpy(b[0..3], "MJ\x01");
+    b[3] = 2;
+    b[4] = 5;
+    b[8] = 'r';
+    b[14] = 250;
+    b[20] = 1;
+    b[22] = 0b0111; // seats 0, 1, 2 won
+    b[28 + 0] = 2; // explicit double yakuman
+    b[28 + 1] = 0; // fallback yakuman: winner with 0 han, 0 fu
+    b[76 + 2] = 3; // normal 3 han 40 fu winner
+    b[80 + 2] = 40;
+    b[72] = 1;
+    @memset(b[85..103], 255);
+    @memset(b[112..240], 255);
+    // Duplicate and >32 unique choices in wire slots.
+    b[288] = 'p';
+    b[289] = 5;
+    b[290] = 'p';
+    b[291] = 5;
+    for (0..36) |i| {
+        const k = 292 + i * 2;
+        b[k] = if (i < 34) 'd' else 'r';
+        b[k + 1] = @intCast(i % 34);
+    }
+
+    var s: State = .{};
+    try expect(s.accept(&b, 2, 1));
+    try expect(s.remaining == 70);
+    try expect(s.yakuman[0] == 2 and s.yakuman[1] == 1 and s.yakuman[2] == 0 and s.yakuman[3] == 0);
+    // Deduplicated and capped at 32 unique choices.
+    try expect(s.choices[0].kind == 'p' and s.choices[0].tile == 5);
+    try expect(s.choices[1].kind == 'd' and s.choices[1].tile == 0);
+    try expect(s.choices[31].kind == 'd' and s.choices[31].tile == 30);
+
+    // Partial 'r' update removes choices for this seat but keeps acted = true.
+    s.acted = true;
+    @memset(b[288..384], 0);
+    try expect(s.accept(&b, 2, 1));
+    try expect(s.choices[0].kind == 0 and s.acted);
+
+    // Advancing serial clears acted.
+    b[4] = 6;
+    b[8] = 'd';
+    try expect(s.accept(&b, 2, 1));
+    try expect(!s.acted);
 }
