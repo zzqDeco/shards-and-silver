@@ -34,13 +34,16 @@ struct GPUClock {
     void end() {
         if(!pool)return;
         vkCmdWriteTimestamp(vk.cmd,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,pool,2);
-        pending=true;
+    }
+    void markSubmitted() {
+        if(pool)pending=true;
     }
     void collect() {
-        if(!pending)return;
+        if(!pool || !pending)return;
         pending=false;
         uint64_t ticks[3]{};
-        VK(vkGetQueryPoolResults(vk.dev,pool,0,3,sizeof(ticks),ticks,sizeof(uint64_t),VK_QUERY_RESULT_64_BIT));
+        if(vkGetQueryPoolResults(vk.dev,pool,0,3,sizeof(ticks),ticks,sizeof(uint64_t),
+                                 VK_QUERY_RESULT_64_BIT|VK_QUERY_RESULT_WAIT_BIT)!=VK_SUCCESS) return;
         auto ms=[&](uint64_t end){
             const uint64_t elapsed=(end-ticks[0])&(UINT64_MAX>>(64-bits));
             return double(elapsed)*period/1e6;
@@ -58,10 +61,16 @@ struct GPUClock {
             std::sort(shadows.begin(),shadows.end());
             printf("GPU through shadows ms p50=%.3f p95=%.3f p99=%.3f\n",
                    shadows[(n-1)/2],shadows[(95*n-1)/100],shadows[(99*n-1)/100]);
-            std::sort(uploads.begin(),uploads.end());
-            printf("Dynamic geometry bytes p50=%zu p95=%zu max=%zu\n",
-                   uploads[(n-1)/2],uploads[(95*n-1)/100],uploads.back());
+            if(!uploads.empty()) {
+                std::sort(uploads.begin(),uploads.end());
+                const auto m=uploads.size();
+                printf("Dynamic geometry bytes p50=%zu p95=%zu max=%zu\n",
+                       uploads[(m-1)/2],uploads[(95*m-1)/100],uploads.back());
+            }
         }
-        vkDestroyQueryPool(vk.dev,pool,nullptr);
+        if(pool) {
+            vkDestroyQueryPool(vk.dev,pool,nullptr);
+            pool=VK_NULL_HANDLE;
+        }
     }
 } gpuClock;

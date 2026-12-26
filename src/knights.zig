@@ -291,12 +291,14 @@ pub const Windup = struct {
 // restore the pose, but does not start another gesture or a local timer.
 fn confidence(g: *const r.Game, id: usize) f32 {
     if (g.net.paused) return 0;
-    if (g.phase == .settle) {
-        const age = g.time - 0.08 * fl(id);
+    const phase = if (g.phase == .returning) g.leftFrom else g.phase;
+    const elapsed = if (g.phase == .returning) g.leftAt else g.time;
+    if (phase == .settle) {
+        const age = elapsed - 0.08 * fl(id);
         const nod = d.ease(age / 0.34) * (1 - d.ease((age - 0.48) / 0.79));
         return if (g.gains[id] == 0) -0.42 * nod else nod * @min(0.69, fl(g.gains[id]) * 0.21);
     }
-    if (g.phase != .finish or (g.net.matchID != 0 and !g.net.receivedReceipt)) return 0;
+    if (phase != .finish or (g.net.matchID != 0 and !g.net.receivedReceipt)) return 0;
     if (g.riichi()) {
         if (g.forfeited(id)) return -1;
         var tied = false;
@@ -326,27 +328,29 @@ fn impact(g: *const r.Game, id: usize) f32 {
 }
 
 fn respond(g: *const r.Game, id: usize, base: T, distance: f32, a: *Motion) void {
-    if (g.phase == .setting and g.time < staging.letGo + 0.36) {
-        const lift = d.ease((g.time - staging.drawStart) / 0.58);
-        const release = d.ease((g.time - staging.letGo) / 0.36);
-        const frame = @min(staging.letGo, @max(staging.drawStart, g.time));
+    const phase = if (g.phase == .returning) g.leftFrom else g.phase;
+    const elapsed = if (g.phase == .returning) g.leftAt else g.time;
+    if (phase == .setting and elapsed < staging.letGo + 0.36) {
+        const lift = d.ease((elapsed - staging.drawStart) / 0.58);
+        const release = d.ease((elapsed - staging.letGo) / 0.36);
+        const frame = @min(staging.letGo, @max(staging.drawStart, elapsed));
         if (staging.swordHand(g, id, frame)) |shaft| {
-            a.pinch = d.ease(g.time / staging.drawStart) * (1 - release);
+            a.pinch = d.ease(elapsed / staging.drawStart) * (1 - release);
             a.sword = swordPalm(shaft);
             a.gaze -= (0.39 - 0.16 * lift) * a.pinch;
             a.nod += (0.24 - 0.32 * lift) * a.pinch;
             a.tilt += (0.12 - 0.19 * lift) * a.pinch;
-            a.lean += 0.14 * d.ease((g.time - 0.63) / 0.33) * (1 - release);
+            a.lean += 0.14 * d.ease((elapsed - 0.63) / 0.33) * (1 - release);
         }
     }
-    if (g.phase == .aim or g.phase == .rolling) {
+    if (phase == .aim or phase == .rolling) {
         // Follow the travel of the crest. Spectators glance at
         // the shooter between turns, each with a different rhythm.
         const active = g.player == id;
         const beat = g.clock + 1.73 * fl(id);
-        if (!active and g.phase == .aim) {
+        if (!active and phase == .aim) {
             const other = d.norm(localPoint(base, table.seat(g, g.player).p));
-            const glance = d.ease((@sin(beat * 2.12) - 0.22) * 1.8) * d.ease(g.time / 0.29) * (1 - g.power);
+            const glance = d.ease((@sin(beat * 2.12) - 0.22) * 1.8) * d.ease(elapsed / 0.29) * (1 - g.power);
             a.gaze += (0.68 * other[0] - a.gaze) * glance;
             a.nod -= 0.19 * glance;
         }
@@ -370,7 +374,7 @@ pub fn actors(g: *r.Game, dt: f32) void {
         else => return,
     }
     const stage = r.stage(g);
-    const target = if (!g.riichi() and (g.phase == .aim or g.phase == .rolling)) stage.at(g.bodies[g.player].pos()) else stage.p;
+    const target = if (!g.riichi() and (phase == .aim or phase == .rolling)) stage.at(g.bodies[g.player].pos()) else stage.p;
     if (!g.riichi() and g.phase == .aim and g.player != g.localPlayer()) {
         if (g.power > 0) {
             // The knight's metal thumb is life-size while the crest uses
@@ -416,7 +420,8 @@ pub fn actors(g: *r.Game, dt: f32) void {
             .finger = localPoint(base, g.windup.contactPoint),
             .legs = d.ease((age - 0.52) / 0.33),
         };
-        if (arriving and !g.riichi()) staging.wear(id, base.move(0, hipHeight - hipDrop * sit, 0), 1 - sit);
+        const belted = arriving or (phase == .setting and elapsed < staging.drawStart);
+        if (belted and !g.riichi()) staging.wear(id, base.move(0, hipHeight - hipDrop * sit, 0), 1 - sit);
         respond(g, id, base, length(local), &motion);
         figure(base, id, g.clock, motion);
         if (age < 0.39) materialize(first, base, id, age);

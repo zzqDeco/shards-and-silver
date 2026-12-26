@@ -297,6 +297,9 @@ void vk_frame(const Frame &f,const char* capture) {
     si.signalSemaphoreCount=1; si.pSignalSemaphores=&vk.ready[vk.indexNow];
     VK(vkResetFences(vk.dev,1,&vk.fence));
     VK(vkQueueSubmit(vk.queue,1,&si,vk.fence));
+#ifdef SHARDS_TEST
+    gpuClock.markSubmitted();
+#endif
     VkPresentInfoKHR pi{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
     pi.waitSemaphoreCount=1; pi.pWaitSemaphores=&vk.ready[vk.indexNow];
     pi.swapchainCount=1; pi.pSwapchains=&vk.swap; pi.pImageIndices=&vk.indexNow;
@@ -320,9 +323,10 @@ void vk_frame(const Frame &f,const char* capture) {
     }
 }
 void vk_stop() {
+    if(vk.dev) vkDeviceWaitIdle(vk.dev);
     if(vk.swap)dropSwap();
 #ifdef SHARDS_TEST
-    gpuClock.finish();
+    try { gpuClock.finish(); } catch(...) {}
 #endif
     freePasses();
     meshes.destroy();

@@ -54,7 +54,8 @@ class Model:
 
 
 def srgb(v):
-    return round(255 * (12.92 * v if v <= .0031308 else 1.055 * v ** (1 / 2.4) - .055))
+    v = min(1.0, max(0.0, v))
+    return min(255, max(0, round(255 * (12.92 * v if v <= .0031308 else 1.055 * v ** (1 / 2.4) - .055))))
 
 
 # All three sheets share the same 4x4 UV layout in Blender. Keep a single
@@ -165,7 +166,7 @@ def bake(out):
             animations.append(bake_clips(model, asset.stem))
     bank = [
         'pub const Id = enum { ' + ','.join(spans) + ' };',
-        *bake_meshes(out, triangles, spans, surfaces, TRIANGLE),
+        *bake_meshes(out, triangles, spans, surfaces, TRIANGLE, update),
         'pub const pixels = @embedFile("art_pixels.bin").*;',
         *animations,
     ]

@@ -366,7 +366,7 @@ vec3 sill(vec3 col,vec2 uv) {
         vec3 delta=pos-panes[i];
         if(dot(delta.xz,delta.xz)<dot(local.xz,local.xz)) local=delta;
     }
-    float x=abs(dot(local.xz,vec2(n.z,-n.x)));
+    float x=abs(dot(local.xz,vec2(N.z,-N.x)));
     float edge=paneRadius-length(vec2(x,max(0.,local.y-paneSpring)));
     float crystals=hash(floor(uv*46.));
     float rim=1.-smoothstep(.0,.157,edge+.05*crystals);
@@ -378,10 +378,10 @@ vec3 sill(vec3 col,vec2 uv) {
 }
 
 vec3 village(vec3 view) {
-    vec3 across=cross(vec3(0.,1.,0.),n);
-    float side=3.*n.x+7.*n.z;
+    vec3 across=cross(vec3(0.,1.,0.),N);
+    float side=3.*N.x+7.*N.z;
     vec2 uv=vec2(dot(pos,across)+side*3.62,pos.y-roomFloor);
-    vec2 ray=vec2(dot(-view,across),-view.y)/max(.066,dot(view,n));
+    vec2 ray=vec2(dot(-view,across),-view.y)/max(.066,dot(view,N));
     float ground=uv.y/max(.001,-ray.y);
     vec3 col=ground<35. ? lane(vec2(uv.x+ray.x*ground,ground),side)*.89
                         : ridge(ray,uv+ray*39.,side);
@@ -396,6 +396,7 @@ vec3 village(vec3 view) {
     if(ground>3.) col=mix(col,powder,.79*snowFlakes(uv+ray*3.,3.));
     col=mix(col,vec3(1.),snowFlakes(uv+ray*1.16,1.16));
     col=sill(col,uv);
-    float glaze=.089+.189*pow(1.-abs(dot(n,view)),3.);
+    float f=max(0.,1.-abs(dot(N,view)));
+    float glaze=.089+.189*f*f*f;
     return mix(col,tint.rgb,glaze);
 }
