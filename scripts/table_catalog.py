@@ -148,7 +148,10 @@ def validate_catalog(doc):
         game = games[entry["game"]]
         tables[key] = dict(entry, builtin_key=builtin, match_key=key, rules=game["rules"], game_title=game["title"])
     for key, (name, target) in ALIASES.items():
+        require(target in tables, f"Unknown alias target {target}")
+        require(key not in tables, "Duplicate map key")
         tables[key] = dict(tables[target], key=key, id=name)
+    require(all(key in tables for key in range(len(tables))), "Non-contiguous table keys")
     return [tables[key] for key in range(len(tables))]
 
 

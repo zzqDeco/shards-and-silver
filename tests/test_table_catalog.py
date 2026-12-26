@@ -94,6 +94,9 @@ class TableCatalog(unittest.TestCase):
             entry["modes"].append("ranked")
             with self.assertRaises(ValueError):
                 catalog.validate_catalog(self.doc)
+        with patch.dict(catalog.ALIASES, {3: ("ember_court", 99)}):
+            with self.assertRaises(ValueError):
+                catalog.validate_catalog(copy.deepcopy(self.doc))
 
     def test_reject_untrusted_claims_and_executable_content(self):
         proposal = dict(self.doc["maps"][2], id="willow", source="community", modes=["casual"])
